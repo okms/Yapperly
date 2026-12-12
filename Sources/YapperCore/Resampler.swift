@@ -41,12 +41,8 @@ public final class Resampler: @unchecked Sendable {
       throw Problem("Could not convert microphone audio.")
     }
     let count = Int(output.frameLength)
-    let sum = UnsafeBufferPointer(start: samples, count: count).reduce(Float(0)) { acc, value in
-      let f = Float(value) / 32768
-      return acc + f * f
-    }
-    return Frame(
-      pcm: Data(bytes: samples, count: count * 2), level: sqrt(sum / Float(max(1, count))))
+    let pcm = Data(bytes: samples, count: count * 2)
+    return Frame(pcm: pcm, level: MicrophoneHistory.rms(pcm))
   }
 }
 
