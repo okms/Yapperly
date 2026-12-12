@@ -46,7 +46,7 @@ struct YapperlyApp: App {
       if let app = NSWorkspace.shared.frontmostApplication,
         app.processIdentifier != ProcessInfo.processInfo.processIdentifier
       {
-        recorder.destination = app.processIdentifier
+        recorder.destination = MacTarget(app.processIdentifier)
       }
       recorder.start()
     }

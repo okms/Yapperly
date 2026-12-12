@@ -26,7 +26,8 @@ final class Recorder {
   #if os(iOS)
     private var background = UIBackgroundTaskIdentifier.invalid
   #else
-    var destination: pid_t?
+    var destination: MacTarget?
+    var shortcutResult = ""
   #endif
 
   func save(_ value: Options) throws {
@@ -39,6 +40,12 @@ final class Recorder {
     guard let id = try? flow.begin() else { return }
     self.keyboard = keyboard
     notice = ""
+    #if os(macOS)
+      if destination != nil {
+        shortcutResult = "Cancelled"
+        CapturePanel.show(self)
+      }
+    #endif
     work = Task { await self.record(id, options) }
   }
 
@@ -114,6 +121,10 @@ final class Recorder {
     } catch {
       await current?.close()
       guard flow.id == id else { return }
+      #if os(macOS)
+        shortcutResult =
+          error is Problem ? error.localizedDescription : "Couldn’t finish. Open Yapperly."
+      #endif
       cancel()
       notice = error.localizedDescription
     }
@@ -169,6 +180,7 @@ final class Recorder {
       if keyboard { Bridge.clear() }
       endBackground()
     #else
+      if destination != nil { CapturePanel.finish() }
       destination = nil
     #endif
   }
@@ -188,10 +200,17 @@ final class Recorder {
     #else
       if let destination {
         self.destination = nil
-        if !MacAccess.insert(text, into: destination) {
+        switch destination.deliver(text) {
+        case .insert: shortcutResult = "Inserted"
+        case .clipboard:
           copyText(text)
+          shortcutResult = "Copied to clipboard"
           notice = "Couldn’t insert at the cursor. Copied to clipboard."
+        case .review:
+          shortcutResult = "Review in Yapperly"
+          notice = "The field changed or is protected. Review and copy the text here."
         }
+        CapturePanel.finish()
       }
     #endif
   }
