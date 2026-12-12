@@ -7,6 +7,11 @@ import YapperCore
   private let status = UILabel()
   private let preview = UITextView()
   private let body = UIStackView()
+  private let model = UIButton(type: .system)
+  private let choicesView = UIScrollView()
+  private let rows = UIStackView()
+  private var pickerRevision: UUID?
+  private var displayedRevision: UUID?
   private var poll: Task<Void, Never>?
   private var work: Task<Void, Never>?
   private var stopCapture: (() -> Void)?
@@ -33,7 +38,10 @@ import YapperCore
     status.adjustsFontForContentSizeCategory = true
     status.adjustsFontSizeToFitWidth = true
     status.minimumScaleFactor = 0.75
-    let header = UIStackView(arrangedSubviews: [globe, status, cancel])
+    model.accessibilityIdentifier = "keyboardModel"
+    model.addTarget(self, action: #selector(toggleChoices), for: .touchUpInside)
+    model.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let header = UIStackView(arrangedSubviews: [globe, model, cancel])
     for button in [globe, cancel] { button.widthAnchor.constraint(equalToConstant: 44).isActive = true }
     action.addTarget(self, action: #selector(tap), for: .touchUpInside)
     action.accessibilityIdentifier = "voiceAction"
@@ -50,6 +58,7 @@ import YapperCore
     preview.isHidden = true
     body.axis = .vertical
     body.spacing = 6
+    body.addArrangedSubview(status)
     body.addArrangedSubview(preview)
     body.addArrangedSubview(action)
     let stack = UIStackView(arrangedSubviews: [header, body])
@@ -57,9 +66,26 @@ import YapperCore
     stack.spacing = 6
     stack.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(stack)
+    choicesView.translatesAutoresizingMaskIntoConstraints = false
+    choicesView.isHidden = true
+    rows.axis = .vertical
+    rows.spacing = 5
+    rows.translatesAutoresizingMaskIntoConstraints = false
+    choicesView.addSubview(rows)
+    view.addSubview(choicesView)
+    let content = choicesView.contentLayoutGuide
     let height = view.heightAnchor.constraint(equalToConstant: 206)
     height.priority = .defaultHigh
     NSLayoutConstraint.activate([
+      choicesView.topAnchor.constraint(equalTo: body.topAnchor),
+      choicesView.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+      choicesView.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+      choicesView.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+      rows.topAnchor.constraint(equalTo: content.topAnchor),
+      rows.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+      rows.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+      rows.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+      rows.widthAnchor.constraint(equalTo: choicesView.frameLayoutGuide.widthAnchor),
       height, stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
       stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12),
       stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
@@ -75,6 +101,7 @@ import YapperCore
 
   private func displayPreview(_ text: String) {
     preview.isHidden = text.isEmpty
+    status.isHidden = !text.isEmpty
     guard preview.text != text else { return }
     preview.text = text
     preview.accessibilityValue = text
@@ -83,6 +110,86 @@ import YapperCore
     preview.layoutIfNeeded()
     let offset = max(0, preview.contentSize.height - preview.bounds.height)
     preview.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+  }
+
+  private func setPickerVisible(_ visible: Bool) {
+    choicesView.isHidden = !visible
+    body.alpha = visible ? 0 : 1
+    body.accessibilityElementsHidden = visible
+    body.isUserInteractionEnabled = !visible
+    if !visible { pickerRevision = nil }
+  }
+
+  private func updateModel(_ choice: KeyboardChoice?, canSwitch: Bool) {
+    if pickerRevision != nil && (!canSwitch || pickerRevision != displayedRevision) { setPickerVisible(false) }
+    let title = choice.map { Self.mode($0.route) } ?? "Yapperly"
+    let symbol = canSwitch ? (choicesView.isHidden ? "chevron.down" : "chevron.up") : nil
+    let subtitle = choice?.model
+    if model.configuration?.title == title, model.configuration?.subtitle == subtitle,
+      model.isUserInteractionEnabled == canSwitch, model.isSelected == !choicesView.isHidden { return }
+    var config = UIButton.Configuration.plain()
+    config.title = title
+    config.subtitle = subtitle
+    config.titleAlignment = .center
+    config.baseForegroundColor = choice?.route.isLive == true ? .systemIndigo : .label
+    config.image = symbol.flatMap { UIImage(systemName: $0) }
+    config.imagePlacement = .trailing
+    config.imagePadding = 7
+    config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .caption1)
+    config.contentInsets = .zero
+    model.configuration = config
+    model.isUserInteractionEnabled = canSwitch
+    model.isSelected = !choicesView.isHidden
+    model.accessibilityTraits = canSwitch ? .button : .staticText
+    model.accessibilityHint = canSwitch ? "Choose a keyboard model" : nil
+    model.titleLabel?.lineBreakMode = .byTruncatingTail
+    model.subtitleLabel?.lineBreakMode = .byTruncatingMiddle
+  }
+
+  private static func mode(_ route: Route) -> String {
+    if route.isLocal { return "On-device" }
+    return route.provider + (route.isLive ? " · Live" : " · Batch")
+  }
+
+  @objc private func toggleChoices() {
+    guard choicesView.isHidden else {
+      setPickerVisible(false)
+      refresh()
+      return
+    }
+    guard hasFullAccess, take.id == nil, Bridge.read() == nil,
+      let menu = Bridge.keyboardMenu, displayedRevision == menu.revision else { refresh(); return }
+    let revision = menu.revision
+    let choices = menu.choices
+    guard choices.count > 1 else { refresh(); return }
+    pickerRevision = revision
+    for row in rows.arrangedSubviews { row.removeFromSuperview() }
+    for choice in choices {
+      var config = UIButton.Configuration.gray()
+      config.title = Self.mode(choice.route)
+      config.subtitle = choice.model
+      config.image = UIImage(systemName: choice.route == menu.route ? "checkmark.circle.fill" : "circle")
+      config.imagePadding = 10
+      config.titleAlignment = .leading
+      let row = UIButton(configuration: config)
+      row.addAction(UIAction { [weak self] _ in
+        guard let self, self.pickerRevision == revision else { return }
+        self.setPickerVisible(false)
+        guard self.hasFullAccess, self.take.id == nil, Bridge.read() == nil else { self.refresh(); return }
+        do {
+          try Bridge.selectKeyboard(choice.route, revision: revision)
+          self.message = nil
+        } catch { self.message = KeyboardNotice.setup.errorDescription }
+        self.refresh()
+      }, for: .touchUpInside)
+      row.contentHorizontalAlignment = .leading
+      row.accessibilityIdentifier = "keyboardModel." + choice.route.rawValue
+      row.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+      rows.addArrangedSubview(row)
+    }
+    choicesView.setContentOffset(.zero, animated: false)
+    setPickerVisible(true)
+    refresh()
   }
 
   override func viewWillAppear(_ animated: Bool) {
@@ -101,6 +208,7 @@ import YapperCore
     poll?.cancel()
     if take.id != nil { reset(hasFullAccess ? Bridge.keyboardNotice : nil) }
     current = nil
+    setPickerVisible(false)
     status.text = nil
     displayPreview("")
     super.viewWillDisappear(animated)
@@ -113,9 +221,12 @@ import YapperCore
     cancel.alpha = cancellable ? 1 : 0
     cancel.isEnabled = cancellable
     action.isEnabled = enabled
-    if action.configuration?.title == title { return }
+    let timer = take.phase == .listening ? String(format: "%d:%02d", take.seconds / 60, take.seconds % 60) : nil
+    if action.configuration?.title == title && action.configuration?.subtitle == timer { return }
     var config = UIButton.Configuration.filled()
     config.title = title
+    config.subtitle = timer
+    config.titleAlignment = .center
     config.image = UIImage(systemName: symbol)
     config.imagePadding = 12
     config.cornerStyle = .large
@@ -128,23 +239,28 @@ import YapperCore
   private func refresh() {
     let access = hasFullAccess
     current = access ? Bridge.read() : nil
-    if take.id != nil && (!access || revision != Bridge.keyboardRevision
+    let menu = access && current == nil ? Bridge.keyboardMenu : nil
+    displayedRevision = menu?.revision
+    if take.id != nil && (!access || revision != displayedRevision
       || take.document != textDocumentProxy.documentIdentifier || current != nil) {
       reset(.destination)
     }
+    let choices = menu?.choices ?? []
+    let selected = provider?.choice ?? choices.first { $0.route == menu?.route }
+    updateModel(selected, canSwitch: take.id == nil && choices.count > 1)
     displayPreview(take.previewText)
     guard access else {
       show("Dictate", "mic.fill", "Turn on Allow Full Access for Yapperly in Settings.", enabled: false)
       return
     }
-    let route = Bridge.keyboardRoute
+    let route = selected?.route
     switch take.phase {
     case .starting:
       show("Starting…", "mic", "Wait for the microphone", enabled: false, cancellable: true)
       return
     case .listening:
       show("Finish and insert", "stop.fill",
-        String(format: "Listening · %@ · %d:%02d", provider?.options.route.provider ?? "", take.seconds / 60, take.seconds % 60), cancellable: true)
+        route?.isLive == true ? "Listening · Waiting for live text…" : "Listening", cancellable: true)
       return
     case .transcribing:
       show("Transcribing…", "waveform", provider?.options.route.provider ?? "Transcribing", enabled: false, cancellable: true)
@@ -164,7 +280,7 @@ import YapperCore
       }
     } else if #available(iOS 26.0, *) {
       let detail = route.map { route in
-        route.isLocal ? "On-device" : route.provider + (route.isLive ? " · Streams as you speak" : " · Sends when you finish")
+        route.isLocal ? "Transcribes on this device" : (route.isLive ? "Streams as you speak" : "Sends when you finish")
       }
       show(message == nil ? "Dictate" : "Try again", "mic.fill",
         message ?? detail ?? "Open Yapperly to set up your provider.")
@@ -179,7 +295,7 @@ import YapperCore
   }
 
   @objc private func tap() {
-    guard hasFullAccess else { refresh(); return }
+    guard hasFullAccess, choicesView.isHidden else { refresh(); return }
     if let id = take.id {
       if #available(iOS 26.0, *), take.phase == .listening { finish(id) }
       return
@@ -236,7 +352,7 @@ import YapperCore
   private func start() {
     message = nil
     do {
-      let revision = Bridge.keyboardRevision
+      let revision = displayedRevision
       let selected = try Bridge.keyboardProvider()
       guard let revision, revision == Bridge.keyboardRevision else { throw KeyboardNotice.setup }
       self.revision = revision
@@ -292,7 +408,7 @@ import YapperCore
                 for await transcript in updates {
                   guard let self, !Task.isCancelled, self.take.id == id else { return }
                   self.take.preview(transcript, id: id)
-                  self.refresh()
+                  self.displayPreview(self.take.previewText)
                 }
               }
               defer {
