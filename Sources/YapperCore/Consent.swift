@@ -1,0 +1,77 @@
+import Foundation
+
+public enum MicAccess: Sendable { case unknown, allowed, denied, restricted }
+
+/// This policy never requests access. Only a user-initiated recording may do so.
+public struct Consent: Sendable {
+  public enum Action: Sendable { case provider, request, record, settings, restricted }
+  public let hasKey: Bool
+  public let microphone: MicAccess
+
+  public init(hasKey: Bool, microphone: MicAccess) {
+    self.hasKey = hasKey
+    self.microphone = microphone
+  }
+  public func showWelcome(previouslySeen: Bool, savedOptions: Bool) -> Bool {
+    !previouslySeen && !savedOptions && !hasKey
+  }
+  public var next: Action {
+    guard hasKey else { return .provider }
+    switch microphone {
+    case .unknown: return .request
+    case .allowed: return .record
+    case .denied: return .settings
+    case .restricted: return .restricted
+    }
+  }
+}
+
+extension Options {
+  public var disclosure: String {
+    let host = (try? Wire.endpoint(base).host()) ?? "your server"
+    var detail =
+      switch route {
+      case .live: "Audio streams to Google as you speak."
+      case .batch: "Audio goes to Google when you finish."
+      case .compatible: "Audio goes to \(host) when you finish."
+      }
+    if polish {
+      detail +=
+        " \(editor == .google ? "Google" : host) receives your transcript and cleanup instructions."
+    }
+    return detail
+  }
+}
+
+/// Keep typed secrets separate from the Codable settings object.
+public struct ProviderDraft {
+  public private(set) var options: Options
+  public var secret = ""
+  public init(_ options: Options = Options()) { self.options = options }
+
+  public var route: Route {
+    get { options.route }
+    set {
+      if (options.route == .compatible) != (newValue == .compatible) { secret = "" }
+      options.route = newValue
+    }
+  }
+  public var base: String {
+    get { options.base }
+    set {
+      if newValue != options.base { secret = "" }
+      options.base = newValue
+    }
+  }
+  public var model: String {
+    get { options.model }
+    set { options.model = newValue }
+  }
+  public func credential() throws -> String {
+    let key = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !key.isEmpty, !key.contains(where: { $0.isWhitespace }) else {
+      throw Problem("Enter an API key without spaces.")
+    }
+    return key
+  }
+}
