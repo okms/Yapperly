@@ -27,3 +27,21 @@ import Testing
   #expect(style.selected(for: nil) == nil)
   #expect(style.selected(for: "com.apple.Mail") == nil)
 }
+
+@Test func historyDefaultsToOffAndBoundsStorage() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = TakeStore(folder: directory, limit: 2)
+  try store.save("Private", audio: Data([1,2]), mode: .off)
+  #expect(!FileManager.default.fileExists(atPath: directory.path))
+  try store.save("First", audio: Data([1,2]), mode: .audio)
+  let first = try #require(store.entries().first)
+  #expect(try store.audio(first) == Data([1,2]))
+  try store.save("Next", audio: Data([1,2]), mode: .text)
+  try store.save("Last", audio: Data([1,2]), mode: .text)
+  #expect(try store.entries().map(\.text) == ["Last","Next"])
+  #expect(try store.entries().allSatisfy { !$0.hasAudio })
+  #expect(throws: (any Error).self) { try store.audio(first) }
+  try store.erase()
+  #expect(try store.entries().isEmpty)
+}
