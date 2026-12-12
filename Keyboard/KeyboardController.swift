@@ -52,6 +52,7 @@ import YapperCore
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
+    if hasFullAccess { message = Bridge.keyboardNotice?.errorDescription }
     poll?.cancel()
     poll = Task { [weak self] in
       while !Task.isCancelled {
@@ -63,7 +64,7 @@ import YapperCore
 
   override func viewWillDisappear(_ animated: Bool) {
     poll?.cancel()
-    reset()
+    if take.id != nil { reset(hasFullAccess ? Bridge.keyboardNotice : nil) }
     current = nil
     status.text = nil
     super.viewWillDisappear(animated)
@@ -72,6 +73,7 @@ import YapperCore
   private func show(_ title: String, _ symbol: String, _ detail: String,
                     enabled: Bool = true, cancellable: Bool = false) {
     status.text = detail
+    cancel.accessibilityLabel = "Cancel dictation"
     cancel.alpha = cancellable ? 1 : 0
     cancel.isEnabled = cancellable
     action.isEnabled = enabled
@@ -91,7 +93,7 @@ import YapperCore
     let access = hasFullAccess
     current = access ? Bridge.read() : nil
     if take.id != nil && (!access || take.document != textDocumentProxy.documentIdentifier || current != nil) {
-      reset("Dictation cancelled because the destination changed.")
+      reset(.destination)
     }
     guard access else {
       show("Dictate", "mic.fill", "Turn on Allow Full Access for Yapperly in Settings.", enabled: false)
@@ -123,7 +125,13 @@ import YapperCore
       }
     } else if #available(iOS 26.0, *) {
       let language = Locale.current.localizedString(forIdentifier: Bridge.keyboardLocale.identifier)
-      show("Dictate", "mic.fill", message ?? "On-device · " + (language ?? Bridge.keyboardLocale.identifier))
+      show(message == nil ? "Dictate" : "Try again", "mic.fill",
+        message ?? "On-device · " + (language ?? Bridge.keyboardLocale.identifier))
+      if message != nil {
+        cancel.alpha = 1
+        cancel.isEnabled = true
+        cancel.accessibilityLabel = "Dismiss keyboard status"
+      }
     } else {
       show("Dictate", "mic.fill", "Run Toggle Yapperly Dictation in Shortcuts or start in Yapperly.", enabled: false)
     }
@@ -160,7 +168,7 @@ import YapperCore
   }
 
   @objc private func discard() {
-    if take.id != nil { reset() }
+    if take.id != nil || current == nil { reset() }
     else if let job = current, let fresh = Bridge.read(), fresh.id == job.id, fresh.action == job.action {
       if job.action == .recording { send(.cancel, job.id) }
       if job.action == .deliver { Bridge.invalidateDelivery(job.id) }
@@ -168,14 +176,15 @@ import YapperCore
     refresh()
   }
 
-  private func reset(_ reason: String? = nil) {
+  private func reset(_ reason: KeyboardNotice? = nil) {
     take.cancel()
     deadline?.cancel()
     work?.cancel()
     work = nil
     stopCapture?()
     stopCapture = nil
-    message = reason
+    if hasFullAccess { Bridge.keyboardNotice = reason }
+    message = reason?.errorDescription
   }
 
   @available(iOS 26.0, *)
@@ -185,10 +194,12 @@ import YapperCore
     do {
       let id = try take.start(document: textDocumentProxy.documentIdentifier,
         fullAccess: hasFullAccess, hostBusy: Bridge.read() != nil)
+      Bridge.keyboardNotice = .checkingLanguage
       work = Task { [weak self, locale] in
         do {
           try await KeyboardSpeech.check(locale: locale)
           guard let self, take.id == id, hasFullAccess else { return }
+          Bridge.keyboardNotice = .openingMicrophone
           let capture = VoiceCapture()
           stopCapture = { capture.stop() }
           capture.start(in: view, onFrame: { [weak self] frame in
@@ -197,22 +208,24 @@ import YapperCore
               let first = self.take.phase == .starting
               try self.take.append(frame, id: id)
               if first {
+                Bridge.keyboardNotice = .listening
                 self.refresh()
+                guard self.take.id == id else { return }
                 self.deadline = Task { [weak self] in
                   do { try await Task.sleep(for: .seconds(600)) } catch { return }
                   self?.finish(id)
                 }
               }
               if self.take.atLimit { self.finish(id) }
-            } catch { self.reset(error.localizedDescription) }
+            } catch { self.reset(.audio) }
           }, onFailure: { [weak self] reason in
             if self?.take.id == id { self?.reset(reason) }
           })
         } catch {
-          if self?.take.id == id { self?.reset(error.localizedDescription) }
+          if self?.take.id == id { self?.reset(error as? KeyboardNotice ?? .recognition) }
         }
       }
-    } catch { message = error.localizedDescription }
+    } catch { reset(.destination) }
   }
 
   @available(iOS 26.0, *)
@@ -223,6 +236,7 @@ import YapperCore
     stopCapture = nil
     do {
       let pcm = try take.finish(id: id)
+      Bridge.keyboardNotice = .transcribing
       refresh()
       guard take.id == id else { return }
       work = Task { [weak self, locale] in
@@ -232,12 +246,13 @@ import YapperCore
           refresh()
           guard let result = take.complete(text, id: id, document: textDocumentProxy.documentIdentifier)
           else { return }
+          Bridge.keyboardNotice = nil
           insert(result)
           refresh()
         } catch {
-          if self?.take.id == id { self?.reset(error.localizedDescription) }
+          if self?.take.id == id { self?.reset(error as? KeyboardNotice ?? .recognition) }
         }
       }
-    } catch { reset(error.localizedDescription) }
+    } catch { reset(.audio) }
   }
 }

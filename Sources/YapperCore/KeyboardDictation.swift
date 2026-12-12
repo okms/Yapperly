@@ -54,3 +54,45 @@ public struct KeyboardTake: Sendable {
 
   public mutating func cancel() { self = Self() }
 }
+
+/// Only a fixed code may cross the app boundary, even for errors from system frameworks.
+public enum KeyboardNotice: String, LocalizedError, Sendable {
+  case checkingLanguage, openingMicrophone, listening, transcribing
+  case unsupportedLanguage, missingLanguage, permission, unsupported, ended, format, busy
+  case interrupted, timeout, audio, destination, noSpeech, recognition
+
+  public var errorDescription: String? {
+    switch self {
+    case .checkingLanguage: "Last step — checking the speech language."
+    case .openingMicrophone: "Last step — starting the microphone."
+    case .listening: "Last step — receiving microphone audio."
+    case .transcribing: "Last step — transcribing on device."
+    case .unsupportedLanguage: "Apple dictation is unavailable for this language. Choose another in Yapperly."
+    case .missingLanguage: "In Yapperly Settings, tap Prepare keyboard dictation."
+    case .permission: "Open Yapperly and allow microphone access, then retry."
+    case .unsupported: "iOS did not expose a microphone to the keyboard."
+    case .ended: "iOS ended microphone capture. Tap to retry."
+    case .format: "Unsupported audio format. Try the built-in microphone."
+    case .busy: "Microphone unavailable. End other recordings and retry."
+    case .interrupted: "Microphone interrupted. Try again."
+    case .timeout: "No audio arrived within 25 seconds. Check microphone access."
+    case .audio: "Keyboard audio failed. Tap to retry."
+    case .destination: "Dictation cancelled because the destination changed."
+    case .noSpeech: "No speech recognized. Try again."
+    case .recognition: "Speech recognition failed. Check the language in Yapperly."
+    }
+  }
+
+  public static func read(_ file: URL) -> Self? {
+    guard let code = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+    return Self(rawValue: code)
+  }
+
+  public static func save(_ notice: Self?, to file: URL) {
+    if let notice {
+      try? Data(notice.rawValue.utf8).write(to: file, options: .atomic)
+    } else {
+      try? FileManager.default.removeItem(at: file)
+    }
+  }
+}

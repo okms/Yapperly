@@ -10,11 +10,11 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
   private static let origin = URL(string: "https://keyboard.yapperly.invalid/")!
   private weak var page: WKWebView?
   private var frame: ((Data) -> Void)?
-  private var failure: ((String) -> Void)?
+  private var failure: ((KeyboardNotice) -> Void)?
   private var watchdog: Task<Void, Never>?
   private var lastFrame: ContinuousClock.Instant?
 
-  func start(in parent: UIView, onFrame: @escaping (Data) -> Void, onFailure: @escaping (String) -> Void) {
+  func start(in parent: UIView, onFrame: @escaping (Data) -> Void, onFailure: @escaping (KeyboardNotice) -> Void) {
     stop()
     let config = WKWebViewConfiguration()
     config.allowsInlineMediaPlayback = true
@@ -39,11 +39,11 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
         guard let self else { return }
         if let lastFrame {
           if lastFrame.duration(to: .now) > .seconds(3) {
-            fail("Microphone interrupted. Try again.")
+            fail(.interrupted)
             return
           }
         } else if start.duration(to: .now) > .seconds(25) {
-          fail("Microphone unavailable. Check access or start recording in Yapperly.")
+          fail(.timeout)
           return
         }
       }
@@ -65,7 +65,7 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
     web.removeFromSuperview()
   }
 
-  private func fail(_ description: String) {
+  private func fail(_ description: KeyboardNotice) {
     let report = failure
     stop()
     report?(description)
@@ -98,7 +98,7 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    if webView === page { fail("Recording interrupted. Try again.") }
+    if webView === page { fail(.interrupted) }
   }
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -108,12 +108,12 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
       !bytes.isEmpty, bytes.count.isMultiple(of: 2)
     else {
       switch payload {
-      case "!permission": fail("Open Yapperly and allow microphone access, then retry.")
-      case "!unsupported": fail("iOS did not expose a microphone to the keyboard.")
-      case "!ended": fail("iOS ended microphone capture. Tap to retry.")
-      case "!format": fail("Unsupported audio format. Try the built-in microphone.")
-      case "!busy": fail("Microphone unavailable. End other recordings and retry.")
-      default: fail("Keyboard audio failed to start. Tap to retry.")
+      case "!permission": fail(.permission)
+      case "!unsupported": fail(.unsupported)
+      case "!ended": fail(.ended)
+      case "!format": fail(.format)
+      case "!busy": fail(.busy)
+      default: fail(.audio)
       }
       return
     }

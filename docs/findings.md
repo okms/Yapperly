@@ -60,3 +60,7 @@ Yapperly creates a transient local page only after a tap, restricts microphone a
 ## Keyboard startup, build 7
 
 Build 6 stopped immediately in a simulated temporary [mute event](https://developer.mozilla.org/en-US/docs/Web/API/MediaStreamTrack/mute_event). The synthetic track now resumes delivery after unmuting. Track end still stops the take. A keyboard already running during app setup can also have stale local permission state, as observed in [Hex’s capture flow](https://github.com/anomalyco/hex/blob/dev/ios/HEXKeyboard/KeyboardLocalDictation.swift). The app refreshes its permission flag on activation and after a microphone request. The local page still needs system authorization. Neither failure has been confirmed as the cause of the reported physical-device stop.
+
+## Keyboard status, build 8
+
+Build 7 cleared the visible message when the keyboard disappeared. A brief message alone cannot distinguish a normal startup label from an error or extension exit. The keyboard now writes one status code to the App Group before checking language support, opening the microphone, receiving audio and transcribing. A known failure replaces the step. After a restart the last step identifies where progress stopped without claiming a particular cause.

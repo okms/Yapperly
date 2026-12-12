@@ -91,3 +91,18 @@ import JavaScriptCore
   #expect(js.exception == nil)
 }
 #endif
+
+@Test func keyboardNoticeSurvivesRestartWithoutStoringArbitraryText() throws {
+  let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: file) }
+  KeyboardNotice.save(.checkingLanguage, to: file)
+  #expect(KeyboardNotice.read(file) == .checkingLanguage)
+  KeyboardNotice.save(.permission, to: file)
+  #expect(KeyboardNotice.read(file) == .permission)
+  #expect(try String(contentsOf: file, encoding: .utf8) == "permission")
+  try Data("unexpected free text".utf8).write(to: file)
+  #expect(KeyboardNotice.read(file) == nil)
+  KeyboardNotice.save(.openingMicrophone, to: file)
+  KeyboardNotice.save(nil, to: file)
+  #expect(!FileManager.default.fileExists(atPath: file.path))
+}

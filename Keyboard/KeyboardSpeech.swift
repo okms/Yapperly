@@ -31,9 +31,9 @@ enum KeyboardSpeech {
       if preferred == nil { preferred = module }
     }
     guard let preferred else {
-      throw Problem("Apple dictation is unavailable for this language. Choose another in Yapperly.")
+      throw KeyboardNotice.unsupportedLanguage
     }
-    guard allowMissing else { throw Problem("Open Yapperly to prepare this dictation language.") }
+    guard allowMissing else { throw KeyboardNotice.missingLanguage }
     return preferred
   }
 
@@ -76,7 +76,7 @@ enum KeyboardSpeech {
         try await analyzer.finalizeAndFinishThroughEndOfInput()
         let output = try await transcript.value
         try Task.checkCancellation()
-        guard !output.isEmpty else { throw Problem("No speech recognized. Try again.") }
+        guard !output.isEmpty else { throw KeyboardNotice.noSpeech }
         return output
       } catch {
         transcript.cancel()

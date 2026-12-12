@@ -229,12 +229,18 @@ struct ExtrasGuide: View {
 #if os(iOS)
 @available(iOS 26.0, *)
 struct KeyboardSetup: View {
+  @Environment(\.scenePhase) private var phase
+  @State private var notice: KeyboardNotice?
   @State private var language = Bridge.keyboardLocale.identifier
   @State private var preparing = false
   @State private var message = ""
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text("On-device keyboard language").font(.subheadline.bold())
+      if let notice {
+        Text("Last keyboard status").font(.caption.bold())
+        Text(notice.localizedDescription).font(.footnote).textSelection(.enabled)
+      }
       TextField("Language code, e.g. nb-NO", text: $language)
         .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
         .disabled(preparing).onChange(of: language) { message = "" }
@@ -257,6 +263,10 @@ struct KeyboardSetup: View {
         }
       }.disabled(preparing || language.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       if !message.isEmpty { Text(message).font(.footnote) }
+    }
+    .onAppear { notice = Bridge.keyboardNotice }
+    .onChange(of: phase) { _, value in
+      if value == .active { notice = Bridge.keyboardNotice }
     }
   }
 }

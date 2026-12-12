@@ -25,6 +25,16 @@
       return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
         .appending(path: "handoff.json")
     }
+    static var keyboardNotice: KeyboardNotice? {
+      get {
+        guard let url = file?.deletingLastPathComponent().appending(path: "keyboard-status") else { return nil }
+        return KeyboardNotice.read(url)
+      }
+      set {
+        guard let url = file?.deletingLastPathComponent().appending(path: "keyboard-status") else { return }
+        KeyboardNotice.save(newValue, to: url)
+      }
+    }
     private static var previewFile: URL? {
       file?.deletingLastPathComponent().appending(path: "preview.json")
     }
