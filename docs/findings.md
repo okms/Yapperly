@@ -45,7 +45,7 @@ The original Gemini discovery code removed every ID without a transcription subs
 ### Checkpoint follow-up
 
 - The MCP server could block on a short request until its caller closed stdin. The regression test leaves the pipe open and waits for a ping reply. The CLI now reads bounded chunks as they arrive and collects apply input through EOF or the first byte over the limit.
-- Direct insertion returned immediately on failure, so the optional Mac paste path was unreachable. The delivery tests exercise the order of attempts and preserve review when a paste aborts. Actual editor behavior still requires an Accessibility session.
+- Build 5 returned immediately on direct insertion failure, so the optional Mac paste path was unreachable. The build 11 changes below supersede the earlier review-only behavior.
 - Nearby messages are capped at 1,000,000 encoded bytes. A recording contains at most 19,200,000 bytes of 16 kHz mono PCM in complete 16-bit samples. The sender and receiver enforce the bounds. A later pairing cannot inherit an unfinished microphone transfer.
 - An expired iOS background task can interrupt only its own finishing take. Apple Speech checks include the separately enabled cleanup provider, which receives a sample sentence during an explicit connection test.
 
@@ -76,3 +76,13 @@ The build 8 preparation message came from the Apple asset check before capture. 
 Build 9 discarded the transport’s transcript callbacks. A simulated Live session delivered no preview for three updates until the keyboard forwarded the callback. The extension now consumes the latest complete snapshot, with a rolling preview bounded to 256 characters. Final delivery still comes from the transport’s finish result. Preview timing depends on when the provider emits interim text.
 
 The model picker reads public labels and a revision from shared preferences. Exact destinations and credentials stay in Keychain. The app publishes the active provider’s Live and Batch profiles where supported. Other saved routes require opt-in. A switch rotates the keyboard revision without changing the app’s provider. Opening the app once after upgrading publishes the new profile format.
+
+## Mac delivery and Live preview, build 11
+
+The old Mac shortcut could finish without any delivery path when there was no frontmost external app. A changed or protected element led to review only. A successful [Accessibility write](https://developer.apple.com/documentation/applicationservices/1460434-axuielementsetattributevalue) or a posted paste event alone was insufficient evidence that the editor had applied the change.
+
+The Mac now compares the focused element, selection and character count before an edit. It checks the resulting cursor or length and, where supported, the [string at the inserted range](https://developer.apple.com/documentation/applicationservices/kaxstringforrangeparameterizedattribute). The range uses UTF-16 offsets. These checks are local and do not collect the entire document. A timed-out or unconfirmed write may still land, so it cannot trigger a second insertion.
+
+The clipboard fallback checks the written text and [pasteboard change count](https://developer.apple.com/documentation/appkit/nspasteboard/changecount). A later copy wins. When a previous item advertises a format it cannot supply, other readable representations still survive a confirmed paste. On macOS 26 and later, Yapperly skips the previous-content snapshot if [programmatic access](https://developer.apple.com/documentation/appkit/nspasteboard/accessbehavior-swift.enum) could prompt or be denied. The panel reports when a confirmed paste leaves the transcript on the clipboard.
+
+The old panel used a fixed height and only the provisional part of each update. A provider publishing committed words without a draft left it blank. The panel and iOS keyboard now use the same trailing 256-character window and join revised partial text with the committed prefix. The Mac panel grows upward and retains the latest lines while finishing. Timing depends on the provider's updates. The Mac model menu uses local Keychain presence checks and the saved model for each speech route. Choosing a route changes the Mac selection only.

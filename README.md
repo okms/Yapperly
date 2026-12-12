@@ -14,7 +14,7 @@ Yapperly turns speech into text on Mac and iPhone. Use a selected cloud provider
 
 Unzip the download, drag Yapperly into Applications and open it. The signed, notarized app runs on Apple silicon and Intel Macs with macOS 15 or later.
 
-The download is the published 0.3.0 (3) release. The repository source is ahead of that binary; features described below may require building the current source until a newer release is published. The iPhone beta will be distributed through TestFlight. There’s no public invite link yet.
+The published Mac download is [0.3.1 (4)](https://github.com/okms/Yapperly/releases/tag/v0.3.1). The Mac menu, expanding Live preview and delivery checks below require 0.4.0 build 11 or later. The iPhone beta will be distributed through TestFlight. There’s no public invite link yet.
 
 ## Dictate your first note
 
@@ -30,9 +30,15 @@ The download is the published 0.3.0 (3) release. The repository source is ahead 
 
 Leave Yapperly running and place the cursor where you want to write. Tap **Right Command** to start, then tap again to finish. You can also hold it for at least a quarter second, wait for **Listening**, speak and release. Releasing while it connects cancels the recording.
 
-Single modifier shortcuts and direct insertion require Accessibility permission. For clipboard delivery without that permission, choose **Control–Option–Space** under **Settings → Dictation shortcut**. You can also start from the menu bar. Current source includes meeting capture, configurable launch behavior, writing rules and a local MCP/CLI interface.
+Allow Yapperly in **System Settings → Privacy & Security → Accessibility** for single modifier shortcuts and cursor insertion. For clipboard delivery without that permission, choose **Control–Option–Space** under **Settings → Dictation shortcut** or use **Dictate at cursor** in the menu bar.
 
-If insertion fails, Yapperly normally copies the transcript. Enable **Paste when cursor insertion fails** to request a paste in the original field and restore the clipboard if it is still unchanged. If you switch apps or fields, check Yapperly for the result.
+**Switch models** from Yapperly’s menu bar icon between recordings. Under **Speech model**, choose a saved provider’s Live or Batch model, or On-device. The checkmark shows your current choice. Use **Settings** to save another key or change the model ID for a mode. The choice applies to the Mac app and its shortcut. Language and cleanup settings stay in effect.
+
+The floating panel shows the provider, mode and model. In Live mode it grows to show the latest lines as the provider sends updates. Only the final text goes into the document. Batch waits until you finish.
+
+Stay at the original cursor until insertion finishes. If you switch apps, change fields or move the selection, Yapperly copies the text instead. **Copied to clipboard** means you can press **⌘V** to paste. You can also copy the result from the main window.
+
+**Paste when cursor insertion fails** is on by default. When an editor rejects direct insertion, Yapperly tries ⌘V only in the original unprotected text field. After a confirmed paste it restores readable clipboard contents if you haven’t copied anything else. If Yapperly can’t verify an edit, check the field before pasting again.
 
 ### iPhone
 
