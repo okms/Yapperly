@@ -133,10 +133,25 @@ public enum Wire {
       if let text = dict["text"] as? String ?? dict["transcript"] as? String { return [text] }
       return extract(dict["content"] ?? dict["parts"] ?? dict["outputs"] ?? dict["steps"])
     }
-    let text = extract(obj).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else {
+    let segments = extract(obj)
+    guard !segments.isEmpty else {
       throw Problem("No transcript returned. Try speaking a little longer.")
     }
+    return segments.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  public static func compatibleTranscript(_ data: Data) throws -> String {
+    guard let object = try JSONSerialization.jsonObject(with: data) as? Object,
+      let text = object["text"] as? String
+    else { throw Problem("The transcription provider returned no text field.") }
     return text
+  }
+
+  public static func recordingTranscript(_ data: Data, route: Route) throws -> String {
+    switch route {
+    case .live: throw Problem("Live transcription uses a WebSocket response.")
+    case .batch: try transcript(data)
+    case .compatible: try compatibleTranscript(data)
+    }
   }
 }

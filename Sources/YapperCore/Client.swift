@@ -45,11 +45,20 @@ public enum Client {
   public static func batch(_ options: Options, key: String, pcm: Data, check: Bool = false)
     async throws -> String
   {
+    try await batch(options, key: key, pcm: pcm, check: check) { request in
+      try await send(request)
+    }
+  }
+
+  static func batch(
+    _ options: Options, key: String, pcm: Data, check: Bool = false,
+    send response: @Sendable (URLRequest) async throws -> Data
+  ) async throws -> String {
     let request = try Wire.recording(
       options.route, model: options.model, base: options.base, language: options.language, pcm: pcm)
-    let data = try await send(authorize(request, key: key, google: options.route == .batch))
-    if check { return "" }
-    return try Wire.transcript(data)
+    let data = try await response(authorize(request, key: key, google: options.route == .batch))
+    let text = try Wire.recordingTranscript(data, route: options.route)
+    return check ? "" : text
   }
 
   public static func polish(_ text: String, options: Options, key: String) async throws -> String {
