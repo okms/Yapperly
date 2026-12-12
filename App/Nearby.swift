@@ -1,4 +1,3 @@
-import AVFoundation
 @preconcurrency import MultipeerConnectivity
 import SwiftUI
 import YapperCore
@@ -6,31 +5,32 @@ import YapperCore
 @MainActor
 final class NearbyLink: NSObject, ObservableObject {
   static let serviceType = "yapperly"
+  private static let pairingContext = Data("explicit-pairing".utf8)
   @Published private(set) var peers: [MCPeerID] = []
   @Published private(set) var connected: [MCPeerID] = []
   @Published private(set) var status = "Nearby devices are off."
   @Published private(set) var invitationName: String?
-  @Published private(set) var pendingStyle: StudioStyle?
-  @Published private(set) var pendingPCM: Data?
   @Published private(set) var recording = false
   @Published private(set) var requestingMicrophone = false
   var displayName: String { localPeer.displayName }
+  var isBrowsing: Bool { browser != nil }
+  var pendingStyle: StudioStyle? { incoming.pendingStyle }
+  var pendingPCM: Data? { incoming.pendingRecording }
 
   private let localPeer: MCPeerID
-  private let session: MCSession
+  private var session: MCSession?
   private var browser: MCNearbyServiceBrowser?
   private var advertiser: MCNearbyServiceAdvertiser?
   private var invitation: InvitationBox?
-  private var connectingPeer: MCPeerID?
+  private var pairedPeer: MCPeerID?
   private var invitationTimeout: Task<Void, Never>?
+  private var connectionTimeout: Task<Void, Never>?
+  private var incoming = NearbyTransfer.Receiver()
+  #if os(iOS)
   private let microphone = Microphone()
   private var capture: Task<Void, Never>?
   private var captured = Data()
-  private var incomingID: UUID?
-  private var incomingCount = 0
-  private var incomingNext = 0
-  private var incomingPCM = Data()
-  var onPCM: ((Data) -> Void)?
+  #endif
 
   override init() {
     let key = "nearbyPeerID"
@@ -42,9 +42,7 @@ final class NearbyLink: NSObject, ObservableObject {
       UserDefaults.standard.set(suffix, forKey: key)
     }
     localPeer = MCPeerID(displayName: "Yapperly-\(suffix)")
-    session = MCSession(peer: localPeer, securityIdentity: nil, encryptionPreference: .required)
     super.init()
-    session.delegate = self
   }
 
   func start() {
@@ -66,51 +64,35 @@ final class NearbyLink: NSObject, ObservableObject {
     advertiser?.stopAdvertisingPeer()
     browser = nil
     advertiser = nil
-    invitationTimeout?.cancel()
-    invitationTimeout = nil
-    if let invitation { invitation.handler(false, nil) }
-    invitation = nil
-    invitationName = nil
-    #if os(iOS)
-    if recording { cancelRecording() }
-    #endif
-    session.disconnect()
+    declineInvitation()
+    closeConnection()
     peers = []
-    connected = []
-    connectingPeer = nil
-    pendingPCM = nil
-    pendingStyle = nil
-    resetIncoming()
     status = "Nearby devices are off."
   }
 
   func connect(_ peer: MCPeerID) {
-    guard session.connectedPeers.isEmpty, connectingPeer == nil, invitation == nil else {
+    guard let browser, peers.contains(peer) else { return }
+    guard session == nil, invitation == nil else {
       status = "Disconnect the current peer before connecting to another device."
       return
     }
-    connectingPeer = peer
-    browser?.invitePeer(peer, to: session, withContext: Data("explicit-pairing".utf8), timeout: 25)
+    let session = openConnection(to: peer)
+    browser.invitePeer(peer, to: session, withContext: Self.pairingContext, timeout: 25)
     status = "Waiting for \(peer.displayName) to accept."
-    Task { [weak self] in
-      try? await Task.sleep(for: .seconds(26))
-      guard let self, self.connectingPeer == peer, self.session.connectedPeers.isEmpty else { return }
-      self.connectingPeer = nil
-      self.status = "The pairing request expired."
-    }
   }
 
   func acceptInvitation() {
-    guard let pending = invitation, session.connectedPeers.isEmpty, connectingPeer == nil else {
+    guard let pending = invitation, advertiser != nil, session == nil else {
       declineInvitation()
       return
     }
     invitationTimeout?.cancel()
     invitationTimeout = nil
-    connectingPeer = pending.peer
-    pending.handler(true, session)
     invitation = nil
     invitationName = nil
+    let session = openConnection(to: pending.peer)
+    status = "Connecting to \(pending.peer.displayName)…"
+    pending.handler(true, session)
   }
 
   func declineInvitation() {
@@ -121,41 +103,93 @@ final class NearbyLink: NSObject, ObservableObject {
     invitationName = nil
   }
 
-  func sendStyle(_ style: StudioStyle) throws {
-    guard session.connectedPeers.count == 1 else {
-      throw Problem("Connect exactly one nearby device first.")
+  private func openConnection(to peer: MCPeerID) -> MCSession {
+    let session = MCSession(peer: localPeer, securityIdentity: nil, encryptionPreference: .required)
+    session.delegate = self
+    self.session = session
+    pairedPeer = peer
+    connectionTimeout = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(26))
+      guard !Task.isCancelled, let self, self.session === session, connected.isEmpty else { return }
+      closeConnection()
+      status = "The pairing request expired."
     }
-    let data = try JSONEncoder().encode(style.validated())
-    let packet = try JSONEncoder().encode(Packet(kind: .style, id: UUID(), index: 0, count: 1, data: data))
-    try session.send(packet, toPeers: session.connectedPeers, with: .reliable)
+    return session
+  }
+
+  private func closeConnection() {
+    let closing = session
+    session = nil
+    pairedPeer = nil
+    connectionTimeout?.cancel()
+    connectionTimeout = nil
+    #if os(iOS)
+    if capture != nil { cancelRecording() }
+    #endif
+    closing?.disconnect()
+    connected = []
+    incoming = NearbyTransfer.Receiver()
+  }
+
+  private var activeConnection: (session: MCSession, peer: MCPeerID)? {
+    guard let session, let pairedPeer, connected == [pairedPeer],
+      session.connectedPeers == [pairedPeer] else { return nil }
+    return (session, pairedPeer)
+  }
+
+  func sendStyle(_ style: StudioStyle) {
+    guard let connection = activeConnection else {
+      status = "Connect exactly one nearby device first."
+      return
+    }
+    do {
+      let packet = try NearbyTransfer.encodeStyle(style)
+      try connection.session.send(packet, toPeers: [connection.peer], with: .reliable)
+      status = "Writing settings sent for review."
+    } catch {
+      status = error.localizedDescription
+    }
   }
 
   func acceptStyle(using recorder: Recorder) {
-    guard let style = pendingStyle else { return }
+    guard activeConnection != nil, let style = pendingStyle else { return }
+    guard !recorder.busy else {
+      status = "Finish the current Yapperly recording before saving nearby writing settings."
+      return
+    }
     do {
       try recorder.saveStyle(style)
-      pendingStyle = nil
+      incoming.discardStyle()
       status = "Writing settings received and saved."
     } catch {
       status = error.localizedDescription
     }
   }
 
-  func acceptRecording() {
-    guard let pcm = pendingPCM else { return }
-    pendingPCM = nil
-    onPCM?(pcm)
+  func discardStyle() {
+    incoming.discardStyle()
+    status = "The nearby writing settings were discarded."
+  }
+
+  func acceptRecording(using recorder: Recorder) {
+    guard activeConnection != nil, let pcm = pendingPCM else { return }
+    guard !recorder.busy else {
+      status = "Finish the current Yapperly recording before transcribing the nearby recording."
+      return
+    }
+    recorder.importPCM(pcm)
+    incoming.discardRecording()
     status = "Recording sent to Yapperly for transcription."
   }
 
   func discardRecording() {
-    pendingPCM = nil
+    incoming.discardRecording()
     status = "The nearby recording was discarded."
   }
 
   #if os(iOS)
   func beginRemoteRecording() {
-    guard !session.connectedPeers.isEmpty else {
+    guard let connection = activeConnection else {
       status = "Connect to your Mac before starting the remote microphone."
       return
     }
@@ -165,9 +199,16 @@ final class NearbyLink: NSObject, ObservableObject {
     status = "Requesting microphone access."
     capture = Task { [weak self] in
       guard let self else { return }
+      defer {
+        if !Task.isCancelled { clearRecording() }
+      }
       let access = await AccessGuide.requestMicrophone()
       guard !Task.isCancelled, requestingMicrophone else { return }
       requestingMicrophone = false
+      guard activeConnection?.session === connection.session else {
+        status = "The receiving device disconnected."
+        return
+      }
       guard access == .allowed else {
         status = "Microphone access is required. Check Settings."
         return
@@ -178,24 +219,27 @@ final class NearbyLink: NSObject, ObservableObject {
         status = "Remote microphone is listening."
         for try await frame in frames {
           try Task.checkCancellation()
-          if captured.count > 19_200_000 - frame.pcm.count {
+          if captured.count > NearbyTransfer.maximumRecordingBytes - frame.pcm.count {
             status = "Ten-minute limit reached. Sending this recording."
             microphone.stop()
             break
           }
           captured.append(frame.pcm)
         }
-        guard !Task.isCancelled, !captured.isEmpty else { return }
-        try sendPCM(captured)
-        captured.removeAll(keepingCapacity: false)
-        recording = false
+        try Task.checkCancellation()
+        guard !captured.isEmpty else {
+          status = "No remote audio was recorded."
+          return
+        }
+        try NearbyTransfer.sendRecording(captured) { packet in
+          guard activeConnection?.session === connection.session else {
+            throw Problem("The receiving device disconnected.")
+          }
+          try connection.session.send(packet, toPeers: [connection.peer], with: .reliable)
+        }
         status = "Recording sent to the connected device."
       } catch {
-        microphone.stop()
-        captured.removeAll(keepingCapacity: false)
-        recording = false
-        requestingMicrophone = false
-        status = error.localizedDescription
+        if !Task.isCancelled { status = error.localizedDescription }
       }
     }
   }
@@ -212,109 +256,32 @@ final class NearbyLink: NSObject, ObservableObject {
 
   func cancelRecording() {
     capture?.cancel()
+    clearRecording()
+    status = "Remote recording cancelled."
+  }
+
+  private func clearRecording() {
     capture = nil
     requestingMicrophone = false
     microphone.stop()
     captured.removeAll(keepingCapacity: false)
     recording = false
-    status = "Remote recording cancelled."
   }
   #endif
 
-  func sendPCM(_ pcm: Data) throws {
-    guard session.connectedPeers.count == 1 else {
-      throw Problem("Connect exactly one receiving device first.")
-    }
-    guard !pcm.isEmpty, pcm.count <= 19_200_000 else {
-      throw Problem("Remote recordings are limited to ten minutes.")
-    }
-    let chunkSize = 256 * 1024
-    let count = (pcm.count + chunkSize - 1) / chunkSize
-    let id = UUID()
-    for index in 0..<count {
-      let lower = index * chunkSize
-      let upper = min(lower + chunkSize, pcm.count)
-      let chunk = Packet(kind: .pcm, id: id, index: index, count: count, data: pcm.subdata(in: lower..<upper))
-      try session.send(JSONEncoder().encode(chunk), toPeers: session.connectedPeers, with: .reliable)
-    }
-  }
-
-  private func receive(_ data: Data, from peer: MCPeerID) {
-    guard data.count <= 1_000_000 else {
-      resetIncoming()
-      status = "Nearby message exceeded the size limit."
-      return
-    }
-    guard session.connectedPeers.count == 1, session.connectedPeers[0] == peer else {
-      resetIncoming()
-      status = "Ignored a message from an unpaired device."
-      return
-    }
-    guard let packet = try? JSONDecoder().decode(Packet.self, from: data) else {
-      status = "Received an invalid nearby message."
-      return
-    }
-    switch packet.kind {
-    case .style:
-      guard let style = try? JSONDecoder().decode(StudioStyle.self, from: packet.data),
-        let safe = try? style.validated() else {
-        status = "The nearby device sent invalid writing settings."
-        return
+  private func receive(_ data: Data, on session: MCSession, from peer: MCPeerID) {
+    guard let connection = activeConnection, connection.session === session,
+      connection.peer == peer else { return }
+    do {
+      switch try incoming.receive(data) {
+      case .style: status = "Writing settings are ready. Review and accept them to save."
+      case .recording: status = "Recording received. Confirm before sending it for transcription."
+      case .receivingRecording: status = "Receiving nearby recording…"
+      case nil: break
       }
-      pendingStyle = safe
-      status = "Writing settings are ready. Review and accept them to save."
-    case .pcm:
-      if incomingID == nil, pendingPCM != nil {
-        status = "Review or discard the received recording before receiving another."
-        return
-      }
-      guard packet.count > 0, packet.count <= 74, packet.index >= 0,
-        packet.index < packet.count, packet.data.count <= 256 * 1024 else {
-        resetIncoming()
-        status = "The nearby recording was invalid."
-        return
-      }
-      if incomingID != packet.id {
-        guard packet.index == 0 else { return }
-        incomingID = packet.id
-        incomingCount = packet.count
-        incomingNext = 0
-        incomingPCM = Data()
-        incomingPCM.reserveCapacity(min(packet.count * 256 * 1024, 19_200_000))
-      }
-      guard incomingCount == packet.count, packet.index == incomingNext,
-        incomingPCM.count <= 19_200_000 - packet.data.count else {
-        resetIncoming()
-        status = "The nearby recording arrived out of order."
-        return
-      }
-      incomingPCM.append(packet.data)
-      incomingNext += 1
-      if incomingNext == incomingCount {
-        pendingPCM = incomingPCM
-        resetIncoming()
-        status = "Recording received. Confirm before sending it for transcription."
-      } else {
-        status = "Receiving nearby recording…"
-      }
+    } catch {
+      status = error.localizedDescription
     }
-    _ = peer
-  }
-
-  private func resetIncoming() {
-    incomingID = nil
-    incomingCount = 0
-    incomingNext = 0
-    incomingPCM.removeAll(keepingCapacity: false)
-  }
-
-  private struct Packet: Codable {
-    enum Kind: String, Codable { case style, pcm }
-    let kind: Kind
-    let id: UUID
-    let index: Int
-    let count: Int
-    let data: Data
   }
 
   private final class InvitationBox: @unchecked Sendable {
@@ -334,14 +301,19 @@ extension NearbyLink: MCNearbyServiceBrowserDelegate, MCNearbyServiceAdvertiserD
     _ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID,
     withDiscoveryInfo info: [String: String]?
   ) {
-    Task { @MainActor [weak self] in
-      guard let self, peerID != localPeer, !peers.contains(peerID) else { return }
+    guard info?["v"] == "1" else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.browser === browser, peerID != localPeer,
+        !peers.contains(peerID) else { return }
       peers.append(peerID)
     }
   }
 
   nonisolated func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
-    Task { @MainActor [weak self] in self?.peers.removeAll { $0 == peerID } }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.browser === browser else { return }
+      peers.removeAll { $0 == peerID }
+    }
   }
 
   nonisolated func advertiser(
@@ -349,10 +321,9 @@ extension NearbyLink: MCNearbyServiceBrowserDelegate, MCNearbyServiceAdvertiserD
     withContext context: Data?, invitationHandler: @escaping (Bool, MCSession?) -> Void
   ) {
     let box = InvitationBox(peer: peerID, invitationHandler)
-    Task { @MainActor [weak self] in
-      guard let self else { box.handler(false, nil); return }
-      guard self.session.connectedPeers.isEmpty, self.connectingPeer == nil,
-        self.invitation == nil
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.advertiser === advertiser, context == Self.pairingContext,
+        self.session == nil, self.invitation == nil
       else { box.handler(false, nil); return }
       self.invitation = box
       self.invitationName = peerID.displayName
@@ -360,7 +331,7 @@ extension NearbyLink: MCNearbyServiceBrowserDelegate, MCNearbyServiceAdvertiserD
       self.invitationTimeout?.cancel()
       self.invitationTimeout = Task { [weak self] in
         try? await Task.sleep(for: .seconds(30))
-        guard let self, self.invitation?.id == box.id else { return }
+        guard !Task.isCancelled, let self, self.invitation?.id == box.id else { return }
         self.declineInvitation()
         self.status = "The pairing request expired."
       }
@@ -370,33 +341,32 @@ extension NearbyLink: MCNearbyServiceBrowserDelegate, MCNearbyServiceAdvertiserD
   nonisolated func advertiser(
     _ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: Error
   ) {
-    Task { @MainActor [weak self] in self?.status = error.localizedDescription }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.advertiser === advertiser else { return }
+      status = error.localizedDescription
+    }
   }
 
   nonisolated func session(
     _ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState
   ) {
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      connected = session.connectedPeers
-      if connected.count > 1 {
-        status = "Multiple peers connected. Closing this session."
-        session.disconnect()
-        connected = []
-        connectingPeer = nil
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.session === session else { return }
+      guard peerID == pairedPeer, session.connectedPeers.count <= 1 else {
+        closeConnection()
+        status = "An unexpected device joined. The nearby connection was closed."
         return
       }
       switch state {
       case .connected:
-        connectingPeer = nil
+        connectionTimeout?.cancel()
+        connectionTimeout = nil
+        connected = [peerID]
         status = "Connected securely to \(peerID.displayName)."
       case .connecting: status = "Connecting to \(peerID.displayName)…"
       case .notConnected:
-        connectingPeer = nil
-        resetIncoming()
-        pendingPCM = nil
-        pendingStyle = nil
-        status = "Nearby device disconnected. Incomplete audio was discarded."
+        closeConnection()
+        status = "Nearby device disconnected. Unsaved transfers were discarded."
       @unknown default: status = "Nearby connection changed."
       }
     }
@@ -405,7 +375,7 @@ extension NearbyLink: MCNearbyServiceBrowserDelegate, MCNearbyServiceAdvertiserD
   nonisolated func session(
     _ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID
   ) {
-    Task { @MainActor [weak self] in self?.receive(data, from: peerID) }
+    DispatchQueue.main.async { [weak self] in self?.receive(data, on: session, from: peerID) }
   }
 
   nonisolated func session(
@@ -416,7 +386,7 @@ extension NearbyLink: MCNearbyServiceBrowserDelegate, MCNearbyServiceAdvertiserD
   nonisolated func session(
     _ session: MCSession, didStartReceivingResourceWithName resourceName: String,
     fromPeer peerID: MCPeerID, with progress: Progress
-  ) {}
+  ) { progress.cancel() }
 
   nonisolated func session(
     _ session: MCSession, didFinishReceivingResourceWithName resourceName: String,
@@ -433,12 +403,14 @@ struct NearbyView: View {
         Label("Nearby device", systemImage: "dot.radiowaves.left.and.right")
           .font(.headline)
         Spacer()
-        Button("Stop") { link.stop() }.controlSize(.small)
+        if link.isBrowsing {
+          Button("Stop") { link.stop() }.controlSize(.small)
+        }
       }
       Text("This device is \(link.displayName). Select a discovered peer to pair.")
         .font(.caption).foregroundStyle(.secondary)
       Text(link.status).font(.footnote).foregroundStyle(.secondary)
-      if link.peers.isEmpty && link.connected.isEmpty {
+      if !link.isBrowsing {
         Button("Find nearby Yapperly devices", systemImage: "antenna.radiowaves.left.and.right") {
           link.start()
         }.buttonStyle(.bordered)
@@ -455,13 +427,32 @@ struct NearbyView: View {
           Label("Connected securely to \(peer.displayName)", systemImage: "lock.shield")
             .font(.subheadline)
         }
-        Button("Send writing settings") { try? link.sendStyle(recorder.style) }
+        Button("Send writing settings") { link.sendStyle(recorder.style) }
           .buttonStyle(.bordered)
         if let style = link.pendingStyle {
-          Text("\(style.presets.count) presets and \(style.vocabulary.split(whereSeparator: \.isNewline).count) vocabulary terms are ready to import.")
-            .font(.footnote)
-          Button("Accept and save settings") { link.acceptStyle(using: recorder) }
-            .buttonStyle(.borderedProminent)
+          DisclosureGroup("Review incoming writing settings") {
+            VStack(alignment: .leading, spacing: 8) {
+              Text("Saving replaces the presets, vocabulary and writing rules on this device.")
+              ForEach(style.presets) { preset in
+                DisclosureGroup {
+                  if !preset.bundleID.isEmpty { Text("App identifier: \(preset.bundleID)") }
+                  Text(verbatim: preset.instruction.isEmpty ? "No cleanup instruction." : preset.instruction)
+                } label: {
+                  Text(verbatim: preset.id == style.active ? "\(preset.name) (active)" : preset.name)
+                }
+              }
+              if !style.vocabulary.isEmpty {
+                DisclosureGroup("Vocabulary") { Text(verbatim: style.vocabulary) }
+              }
+              if !style.rules.isEmpty {
+                DisclosureGroup("Replacement rules") { Text(verbatim: style.rules) }
+              }
+              Button("Accept and save settings") { link.acceptStyle(using: recorder) }
+                .buttonStyle(.borderedProminent)
+            }.font(.footnote)
+          }
+          Button("Discard writing settings", role: .destructive) { link.discardStyle() }
+            .buttonStyle(.bordered)
         }
         if let pcm = link.pendingPCM {
           Text("Received \(pcm.count / 32_000) seconds of audio. It stays on this device until you accept.")
@@ -470,23 +461,22 @@ struct NearbyView: View {
             .font(.footnote).foregroundStyle(.secondary)
           HStack {
             Button("Send to transcription", systemImage: "checkmark") {
-              link.acceptRecording()
+              link.acceptRecording(using: recorder)
             }.buttonStyle(.borderedProminent)
             Button("Discard", role: .destructive) { link.discardRecording() }
               .buttonStyle(.bordered)
           }
         }
         #if os(iOS)
-        if recorder.busy {
-          Text("Finish the current Yapperly recording before using the remote microphone.")
-            .font(.footnote).foregroundStyle(.secondary)
-        } else if link.requestingMicrophone {
+        if link.requestingMicrophone {
           HStack {
             Text("Waiting for microphone permission…").font(.footnote)
             Button("Cancel", role: .destructive) { link.cancelRecording() }
               .buttonStyle(.bordered)
           }
-        } else {
+        } else if link.recording || !recorder.busy {
+          Text("The audio goes to the paired device when you finish or reach the ten-minute limit.")
+            .font(.footnote).foregroundStyle(.secondary)
           HStack {
             Button(link.recording ? "Finish remote recording" : "Start remote microphone") {
               link.recording ? link.finishRemoteRecording() : link.beginRemoteRecording()
@@ -495,16 +485,15 @@ struct NearbyView: View {
               Button("Cancel", role: .destructive) { link.cancelRecording() }.buttonStyle(.bordered)
             }
           }
+        } else {
+          Text("Finish the current Yapperly recording before using the remote microphone.")
+            .font(.footnote).foregroundStyle(.secondary)
         }
         #endif
       } else {
-        Text("Pairing requests must be accepted on both devices. Connection data is encrypted. No account or cloud service is used.")
+        Text("Both devices must agree to pair. Pairing uses a direct encrypted connection between your devices.")
           .font(.caption).foregroundStyle(.secondary)
       }
-    }
-    .onAppear {
-      link.start()
-      link.onPCM = { recorder.importPCM($0) }
     }
     .onDisappear { link.stop() }
     .confirmationDialog(
@@ -519,11 +508,16 @@ struct NearbyView: View {
   }
 
   private var receivedAudioDisclosure: String {
-    let speech = recorder.options.route.isLocal
+    let options = recorder.style.configured(recorder.options)
+    let compatibleHost = URL(string: options.base)?.host
+    let provider = options.route == .compatible
+      ? (compatibleHost ?? "your configured compatible provider") : options.route.provider
+    let speech = options.route.isLocal
       ? "After you accept, Apple Speech transcribes the audio on this device."
-      : "After you accept, the audio goes to \(recorder.options.route.provider) for transcription."
-    let cleanup = recorder.options.polish
-      ? " Cleanup sends the transcript and instructions to \(recorder.options.editor == .google ? "Google" : "your configured compatible provider")."
+      : "After you accept, the audio goes to \(provider) for transcription."
+    let editor = options.editor == .google ? "Google" : (compatibleHost ?? "your configured compatible provider")
+    let cleanup = options.polish
+      ? " Cleanup sends the transcript and instructions to \(editor)."
       : " Cleanup is off."
     return speech + cleanup
   }
