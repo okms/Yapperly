@@ -186,7 +186,7 @@ import YapperCore
     if language.hasPrefix("es") { return ("qwertyuiop", "asdfghjklñ", "zxcvbnm") }
     if language.hasPrefix("it") { return ("qwertyuiop", "asdfghjkl", "zxcvbnm") }
     if language.hasPrefix("no") { return ("qwertyuiop", "asdfghjklæ", "øzxcvbnmå") }
-    if language.hasPrefix("da") { return ("qwertyuiop", "asdfghjklæ", "øzxcvbnm") }
+    if language.hasPrefix("da") { return ("qwertyuiop", "asdfghjklæ", "øzxcvbnmå") }
     if language.hasPrefix("sv") { return ("qwertyuiop", "asdfghjklö", "äzxcvbnmå") }
     return ("qwertyuiop", "asdfghjkl", "zxcvbnm")
   }
