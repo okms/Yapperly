@@ -21,14 +21,16 @@ If App Store Connect shows **Request Access** under Users and Access → Integra
 - `APPLE_TEAM_ID` for the app, keyboard and Live Activity
 - `ASC_KEY_ID` and `ASC_ISSUER_ID` for a dedicated App Store Connect team API key
 - `ASC_PRIVATE_KEY` with the complete multiline contents of its .p8 file
+- `DIST_P12_BASE64` with the base64-encoded password-protected Apple Distribution identity and `DIST_P12_PASSWORD` with its password
+- `PROFILE_APP_BASE64`, `PROFILE_KEYBOARD_BASE64` and `PROFILE_ACTIVITY_BASE64` with the base64-encoded App Store Connect profiles for the corresponding targets
 
-The team needs access to automatic provisioning for all three identifiers and cloud-managed distribution signing. Confirm the key's permissions with the account holder. [Team keys apply across apps](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/). Keep all credentials out of Git. Revoke unused keys.
+Use a dedicated Apple Distribution certificate and include it in all three profiles. Renew the certificate and profiles before expiration. Xcode archives with automatic development signing. The export step imports the distribution identity into a temporary keychain on a disposable runner and selects each profile by UUID. Keep a private backup of the encrypted identity outside the repository. The API key needs access to provisioning and uploads. [Team keys apply across apps](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/). Keep all credentials out of Git. Revoke unused keys.
 
 ### Release from main
 
 1. Increment `CURRENT_PROJECT_VERSION` in `project.yml` for each upload. Regenerate with XcodeGen, commit both files and push to main.
 2. In GitHub Actions, **TestFlight → Run workflow** runs verification only. It checks the project version, Swift tests, Apple builds, embedded extensions and onboarding on a disposable simulator.
-3. From a clean checkout of the intended main commit, run the following once. For example, version 0.4.0 build 14 yields `testflight-0.4.0-14`.
+3. From a clean checkout of the intended main commit, run the following once. For example, version 0.4.0 build 15 yields `testflight-0.4.0-15`.
 
 ```sh
 tag=$(Scripts/testflight-tag.sh) && git tag -a "$tag" -m "$tag" && git push origin "refs/tags/$tag"
