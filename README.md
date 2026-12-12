@@ -7,9 +7,9 @@ Dictate with your own provider key on Mac or iPhone. Yapperly sends speech strai
 ## Start here
 
 1. Open `Yapperly.xcodeproj` with Xcode 27.2 or a compatible Swift 6 toolchain. Run **YapperlyMac** on macOS 15+ or **YapperlyPhone** on iOS 18+. Device signing is described below.
-2. Open the sliders in the top right. Choose a speech route and enter the corresponding key. For Google, the default uses `gemini-transcribe-live-1`.
-3. Choose **Test connection**, then **Save**. A test opens a Live session or sends one second of silence. With cleanup enabled, it also submits a sample sentence. Provider usage can cost money.
-4. Tap **Start dictation**, wait for **Listening**, speak, then choose **Finish**. You can edit, copy or clear the result. Starting a new recording replaces it.
+2. On first launch, choose **Set up dictation**, select a provider and enter its key. Google starts with `gemini-transcribe-live-1`. Your key is saved in Keychain. Choose **Later** to explore the app and configure a provider from Settings at any time.
+3. Choose **Save and continue**, then **Start dictation**. Yapperly asks for microphone access when you start, with the reason shown beside the control. The first recording begins after consent.
+4. Wait for **Listening**, speak, then choose **Finish**. You can edit, copy or clear the result. Starting a new recording replaces it. A provider connection test is available in provider settings. It opens a Live session or sends one second of silence. With cleanup enabled, it also submits a sample sentence. Provider usage can cost money.
 
 | Route | Example | When audio leaves the device |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ Choose the transport explicitly for custom IDs. Google IDs accept one optional `
 
 **Mac.** Leave Yapperly running. Focus a text field, press Control–Option–Space, wait for the listening indicator, then press the shortcut again to finish. Grant Accessibility to insert directly. If insertion is unavailable, the result replaces the clipboard. If focus moved to another app or a detected field changed, review the text in Yapperly. The menu bar provides a second way to start, cancel and reopen the window.
 
-**iPhone.** You can always copy from the main app. For keyboard delivery, add Yapperly in Settings → General → Keyboard → Keyboards and grant Full Access for the shared group. Choose **Start keyboard recording** in the main app. Wait for **Listening**, switch to the destination, select Yapperly with the globe key, then finish and insert. The extension cannot start microphone capture on its own. Secure fields and some apps disallow third-party keyboards.
+**iPhone.** You can always copy from the main app. In the keyboard guide, tap **Open Yapperly Settings**. Open **Keyboards**, enable Yapperly, then turn on **Allow Full Access** to let the keyboard and app share a transcript for insertion. If Yapperly is not listed, use Settings → General → Keyboard → Keyboards → Add New Keyboard. Full Access is optional. Choose **Start keyboard recording** in the main app, wait for **Listening**, switch to the destination, select Yapperly with the globe key, then finish and insert. The extension cannot start microphone capture on its own. Secure fields and some apps disallow third-party keyboards.
 
 ## Build
 

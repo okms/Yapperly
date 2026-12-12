@@ -21,3 +21,9 @@
 3. On a signed iPhone, exercise background recording, keyboard insertion, cancellation, expiry, interruptions and Full Access denial. Check insertion cannot repeat. Test protected fields.
 4. Test short and multi-turn speech, silence, word corrections, slow connections, text-provider failure and speech in the intended languages. Live completion uses a quiet interval after stream end because separate turn-completion events are not guaranteed. Check the final words before sending.
 5. Sign and notarize a Mac distribution build or provision iOS for the intended audience. The local builds are for development.
+
+## Onboarding checks
+
+`Scripts/test-onboarding.sh` runs the first-use path on a disposable simulator. It checks that setup can be skipped, saved settings survive relaunch, and microphone denial leads to the app Settings action. The test types a placeholder key into the simulator and never contacts a provider. It does not verify permission acceptance, hardware capture, or keyboard settings on a physical iPhone.
+
+For a manual keyboard setup check, open the in-app keyboard guide and follow **Open Yapperly Settings**. Confirm iOS opens Yapperly's app Settings page. Enable the extension and, if transcript insertion is desired, Allow Full Access. Return to Yapperly and verify the guide remains usable. This does not change microphone permission.
