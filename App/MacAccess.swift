@@ -452,6 +452,7 @@
       case .preparing: "Connecting…"
       case .recording: "Listening · \(recorder.seconds)s"
       case .finishing: "Finishing…"
+      case .delivering: "Inserting…"
       case .idle: recorder.shortcutResult
       }
     }
@@ -484,7 +485,7 @@
                 .frame(width: 32, height: 32).background(.orange, in: Circle())
             }.accessibilityLabel("Finish dictation").help("Finish dictation")
           }
-          if phase != .idle {
+          if phase != .idle && recorder.flow.canCancel {
             Button("Cancel recording", systemImage: "xmark.circle.fill") { recorder.cancel() }
               .labelStyle(.iconOnly).font(.title2).help("Cancel recording")
           }

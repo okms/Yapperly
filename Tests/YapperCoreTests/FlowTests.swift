@@ -105,3 +105,24 @@ import YapperCore
   flow.cancel()
   #expect(flow.livePreview(route: .live, text: words, draft: "ord").isEmpty)
 }
+
+@Test func aDispatchedCursorEditRemainsOwnedUntilItsOutcomeIsKnown() throws {
+  var flow = Flow()
+  let id = try flow.begin()
+  #expect(flow.beginDelivery(id) == false)
+  #expect(flow.started(id) == true)
+  #expect(flow.beginDelivery(id) == false)
+  #expect(flow.stop() == true)
+  #expect(flow.canCancel)
+  #expect(flow.beginDelivery(UUID()) == false)
+  #expect(flow.beginDelivery(id) == true)
+  #expect(flow.beginDelivery(id) == false)
+  #expect(!flow.canCancel)
+  #expect(flow.livePreview(route: .live, text: "final", draft: "") == "final")
+  // Once delivery has started a cancellation cannot undo the external edit.
+  flow.cancel()
+  #expect(flow.id == id)
+  #expect(throws: Problem.self) { try flow.begin() }
+  #expect(flow.complete(id) == true)
+  #expect(flow.complete(id) == false)
+}

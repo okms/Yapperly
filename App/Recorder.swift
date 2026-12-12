@@ -296,7 +296,7 @@ final class Recorder {
       if !corrected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = corrected }
       #if os(macOS)
         // Keep the take busy while the destination processes the edit.
-        guard flow.id == id, flow.phase == .finishing else { return }
+        if destination != nil, !flow.beginDelivery(id) { return }
         let delivery = await destination?.deliver(text)
       #endif
       guard flow.complete(id) else { return }
@@ -404,6 +404,7 @@ final class Recorder {
   }
 
   func cancel() {
+    guard flow.canCancel else { return }
     flow.cancel()
     clock?.cancel()
     work?.cancel()
