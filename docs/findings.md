@@ -12,3 +12,9 @@ Direct Google experiments using generated speech established that both dedicated
 - [Recorded audio](https://aistudio.google.com/docs/transcribe) uses Interactions. Support nested response steps and avoid storing the interaction.
 - [OpenAI audio](https://platform.openai.com/docs/guides/speech-to-text) accepts multipart audio. Compatible servers vary in authentication, model names and response formats.
 - [Apple keyboard extensions](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/CustomKeyboard.html) cannot record directly. Keep microphone capture in the containing app.
+
+## Testing silence
+
+A second live check through the new Swift client confirmed that Gemini Live acknowledges setup without audio. On 12 December, a one-second silent WAV sent to Gemini Transcribe 1 returned HTTP 200 and `status: completed` without a steps array. A successful connection check can therefore have no words. A real dictation still requires nonblank text before cleanup or insertion.
+
+Google cleanup uses the [OpenAI-compatible chat endpoint](https://aistudio.google.com/docs/openai) with the Google credential. This is distinct from the user-configured compatible server and its separately scoped credential.

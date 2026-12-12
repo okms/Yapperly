@@ -29,7 +29,7 @@ Choose the transport explicitly for custom IDs. Google IDs accept one optional `
 
 ## Build
 
-The generated project is committed. XcodeGen 2.49.1 is needed only to regenerate it from `project.yml`. The app has no third-party runtime packages.
+Run `Scripts/verify.sh` for the full offline build and test pass. The generated project is committed. XcodeGen 2.49.1 is needed only to regenerate it from `project.yml`. The app has no third-party runtime packages.
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer

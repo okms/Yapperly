@@ -6,3 +6,9 @@
 - Run `swift test` and both Xcode builds described in README.md. Regenerate the committed project with XcodeGen when changing targets or files.
 - Never commit keys, personal audio, transcripts, account references or signing settings. Use simulated responses in tests. No real provider calls in automated tests.
 - Keep changes local unless the owner requests publication.
+
+## Collaboration
+
+Use independent agents for implementation, research, verification and review where parallel work helps. Assign separate paths and test build directories, and stage only owned files. Keep architecture, integration and final verification with the primary agent. Prefer economical models for bounded tasks when available and permitted.
+
+Use `Scripts/verify.sh` for final verification. For simultaneous focused tests use `swift test --scratch-path .build/<task> --filter <test>`. Regenerate icon assets with `bash Art/build-icons.sh` (ImageMagick 7).

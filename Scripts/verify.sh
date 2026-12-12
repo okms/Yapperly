@@ -1,0 +1,31 @@
+#!/bin/bash
+# Local, offline checks. No signing team or provider credentials required.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+swift test
+build() {
+  local name=$1 configuration=$2 platform=$3 folder=$4 signing=$5
+  local project=Yapperly.xcodeproj
+  grep -q 'BuildableName = "Yapperly.app"' "$project/xcshareddata/xcschemes/$name.xcscheme"
+  xcodebuild -quiet -project "$project" -scheme "$name" -configuration "$configuration" \
+    -destination "generic/platform=$platform" -derivedDataPath ".build/$folder" "$signing" build
+}
+
+build YapperlyMac Release macOS ReleaseMac CODE_SIGN_IDENTITY=-
+mac=.build/ReleaseMac/Build/Products/Release/Yapperly.app
+codesign --verify --strict --deep "$mac"
+test -s "$mac/Contents/Resources/AppIcon.icns"
+build YapperlyPhone Debug 'iOS Simulator' Phone CODE_SIGNING_ALLOWED=NO
+build YapperlyPhone Release iOS ReleasePhone CODE_SIGNING_ALLOWED=NO
+
+for folder in .build/Phone/Build/Products/Debug-iphonesimulator .build/ReleasePhone/Build/Products/Release-iphoneos; do
+  app="$folder/Yapperly.app"
+  keyboard="$app/PlugIns/YapperlyKeyboard.appex"
+  test -s "$keyboard/YapperlyKeyboard"
+  plutil -extract NSMicrophoneUsageDescription raw "$app/Info.plist" >/dev/null
+  group=$(plutil -extract SharedGroup raw "$app/Info.plist")
+  test "$group" = "$(plutil -extract SharedGroup raw "$keyboard/Info.plist")"
+  test "$group" != '$(SHARED_GROUP)'
+done
+echo 'Core tests, Mac signature, Apple builds and keyboard embedding passed.'
