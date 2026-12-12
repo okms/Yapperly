@@ -66,3 +66,19 @@ actor MockSocket: Channel {
 extension MockSocket {
   func enqueueReady() { queue.append(.ready) }
 }
+
+@Test func bilingualGoogleLiveSetupAndAuto() async throws {
+  for codes in [["nb-NO", "en-US"], [], ["de-DE"]] {
+    var options = Options()
+    options.languageChoices = codes
+    let mock = MockSocket([.ready])
+    let session = StreamSession(channel: mock)
+    try await session.open(options)
+    await session.close()
+    let sent = await mock.sent
+    let frame = try #require(JSONSerialization.jsonObject(with: Data(sent[0].utf8)) as? Wire.Object)
+    let setup = try #require(frame["setup"] as? Wire.Object)
+    let speech = try #require(setup["inputAudioTranscription"] as? Wire.Object)
+    #expect(speech["languageCodes"] as? [String] == codes)
+  }
+}

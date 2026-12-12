@@ -54,7 +54,7 @@ public actor StreamSession {
     async throws
   {
     guard options.route == .live else { throw Problem("Select a Live route.") }
-    let setup = try Wire.setup(options.model, language: options.language)
+    let setup = try Wire.setup(options.model, languages: options.languageChoices)
     guard phase == .new else { throw Problem("Create a new Live session.") }
     phase = .connecting
     let deadline = Task { [channel] in

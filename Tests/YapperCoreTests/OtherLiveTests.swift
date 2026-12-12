@@ -9,7 +9,7 @@ import Testing
 
 @Test func xaiLiveRequestUsesOfficialRealtimeTranscriptionEndpoint() throws {
   let request = try OtherLive.request(
-    provider: .xai, key: "test-key", model: "grok-voice-transcribe-2.0", language: "nb-NO"
+    provider: .xai, key: "test-key", model: "grok-voice-transcribe-2.0", languages: ["nb-NO"]
   )
   let url = try #require(request.url)
   #expect(url.host == "api.x.ai")
@@ -27,7 +27,7 @@ import Testing
 
 @Test func deepgramLiveRequestUsesRawLinearPCMAndTokenAuthentication() throws {
   let request = try OtherLive.request(
-    provider: .deepgram, key: "test-key", model: "nova-3", language: "nb-NO"
+    provider: .deepgram, key: "test-key", model: "nova-3", languages: ["nb-NO"]
   )
   let url = try #require(request.url)
   #expect(url.host == "api.deepgram.com")
@@ -74,4 +74,18 @@ import Testing
     #"{"type":"Results","is_final":true,"speech_final":true,"channel":{"alternatives":[{"transcript":"hello there"}]}}"#
   #expect(try OtherLive.event(.string(interim), provider: .deepgram) == .partial("hello", false))
   #expect(try OtherLive.event(.string(final), provider: .deepgram) == .partial("hello there", true))
+}
+
+@Test func bilingualLiveUsesNovaHintsAndKeepsSingleLanguageProvidersAutomatic() throws {
+  for codes in [["nb-NO", "en-US"], []] {
+    let nova = try OtherLive.request(provider: .deepgram, key: "mock", model: "nova-3", languages: codes)
+    let url = try #require(nova.url)
+    let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+    #expect(query.contains(URLQueryItem(name: "language", value: "multi")))
+    let hints = query.filter { $0.name == "language_hint" }.compactMap(\.value)
+    #expect(hints == (codes.isEmpty ? [] : ["no", "en"]))
+    let grok = try OtherLive.request(
+      provider: .xai, key: "mock", model: "grok-voice-transcribe-2.0", languages: codes)
+    #expect(grok.url?.absoluteString.contains("language=") == false)
+  }
 }

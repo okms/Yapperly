@@ -55,11 +55,13 @@ actor OpenAILive: LiveTransport {
     do {
       let created = try await receiveWithTimeout()
       try validateServerEvent(created, expected: "session.created")
-      var transcription: Wire.Object = ["model": try Route.openAILive.resolve(options.model)]
-      if !options.language.isEmpty {
-        let language = options.language.lowercased()
-        let base = String(language.prefix(while: { $0 != "-" }))
-        transcription["languages"] = [base == "zh" ? language : base]
+      let model = try Route.openAILive.resolve(options.model)
+      var transcription: Wire.Object = ["model": model]
+      let hints = Wire.languageHints(options.languageChoices)
+      if !hints.isEmpty && (model == "gpt-live-transcribe" || model == "gpt-transcribe") {
+        transcription["languages"] = hints
+      } else if hints.count == 1 {
+        transcription["language"] = hints[0]
       }
       let session: Wire.Object = [
         "type": "transcription",

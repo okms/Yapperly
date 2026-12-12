@@ -81,3 +81,19 @@ private final class TranscriptCapture: @unchecked Sendable {
     stored.append(value)
   }
 }
+
+@Test func bilingualOpenAILiveSetup() async throws {
+  let channel = FakeOpenAIChannel([#"{"type":"session.created"}"#, #"{"type":"session.updated"}"#])
+  let live = OpenAILive(channel: channel)
+  var options = Options()
+  options.route = .openAILive
+  try await live.open(options)
+  await live.close()
+  let sent = await channel.sent
+  let frame = try #require(JSONSerialization.jsonObject(with: Data(sent[0].utf8)) as? Wire.Object)
+  let session = try #require(frame["session"] as? Wire.Object)
+  let audio = try #require(session["audio"] as? Wire.Object)
+  let input = try #require(audio["input"] as? Wire.Object)
+  let speech = try #require(input["transcription"] as? Wire.Object)
+  #expect(speech["languages"] as? [String] == ["no", "en"])
+}

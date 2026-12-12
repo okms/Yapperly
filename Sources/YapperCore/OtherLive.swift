@@ -82,7 +82,7 @@ actor OtherLive: LiveTransport {
     default: throw Problem("Select xAI or Deepgram Live.")
     }
     let request = try Self.request(
-      provider: selected, key: key, model: model, language: options.language)
+      provider: selected, key: key, model: model, languages: options.languageChoices)
     let task = Client.session.webSocketTask(with: request)
     let connection = OtherSocket(task)
     self.socket = connection
@@ -235,7 +235,7 @@ actor OtherLive: LiveTransport {
     }
   }
 
-  static func request(provider: Provider, key: String, model: String, language: String) throws
+  static func request(provider: Provider, key: String, model: String, languages: [String]) throws
     -> URLRequest
   {
     var components: URLComponents
@@ -249,9 +249,8 @@ actor OtherLive: LiveTransport {
         URLQueryItem(name: "interim_results", value: "true"),
         URLQueryItem(name: "endpointing", value: "400"),
       ]
-      let languageCode = language.split(separator: "-").first.map(String.init) ?? ""
-      if !languageCode.isEmpty {
-        components.queryItems?.append(URLQueryItem(name: "language", value: languageCode))
+      if languages.count == 1, let code = languages[0].split(separator: "-").first {
+        components.queryItems?.append(URLQueryItem(name: "language", value: String(code)))
       }
     case .deepgram:
       components = URLComponents(string: "wss://api.deepgram.com/v1/listen")!
@@ -265,9 +264,7 @@ actor OtherLive: LiveTransport {
         URLQueryItem(name: "punctuate", value: "true"),
         URLQueryItem(name: "smart_format", value: "true"),
       ]
-      if !language.isEmpty {
-        components.queryItems?.append(URLQueryItem(name: "language", value: language))
-      }
+      components.queryItems?.append(contentsOf: Wire.deepgramLanguages(model: model, languages: languages))
     }
     guard let url = components.url else {
       throw Problem("Could not create the provider connection.")

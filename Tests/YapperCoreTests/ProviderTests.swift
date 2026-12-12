@@ -80,3 +80,33 @@ import Testing
   let migrated = try JSONDecoder().decode(Options.self, from: JSONSerialization.data(withJSONObject: legacy))
   #expect(migrated.languageChoices == ["da-DK"])
 }
+
+@Test func bilingualBatchUsesProviderSpecificLanguageHints() async throws {
+  for route in [Route.batch, .openAIBatch, .deepgramBatch, .compatible, .xaiBatch] {
+    var options = Options()
+    options.route = route
+    _ = try await Client.batch(options, key: "mock", pcm: Data([1, 2])) { request in
+      let body = try #require(request.httpBody)
+      switch route {
+      case .batch:
+        let payload = try #require(JSONSerialization.jsonObject(with: body) as? Wire.Object)
+        let config = try #require(payload["generation_config"] as? Wire.Object)
+        let speech = try #require(config["transcription_config"] as? Wire.Object)
+        #expect(speech["language_codes"] as? [String] == ["nb-NO", "en-US"])
+      case .deepgramBatch:
+        let url = try #require(request.url)
+        let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(query.contains(URLQueryItem(name: "language", value: "multi")))
+        #expect(query.filter { $0.name == "language_hint" }.compactMap(\.value) == ["no", "en"])
+        return Data(#"{"results":{"channels":[{"alternatives":[{"transcript":"ok"}]}]}}"#.utf8)
+      case .openAIBatch:
+        let fields = String(decoding: body, as: UTF8.self)
+        #expect(fields.contains("name=\"languages[]\"\r\n\r\nno\r\n"))
+        #expect(fields.contains("name=\"languages[]\"\r\n\r\nen\r\n"))
+      default:
+        #expect(!String(decoding: body, as: UTF8.self).contains("name=\"language"))
+      }
+      return Data(#"{"text":"ok"}"#.utf8)
+    }
+  }
+}

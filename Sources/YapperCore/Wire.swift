@@ -20,8 +20,12 @@ public enum Wire {
   }
 
   public static func setup(_ model: String, language: String) throws -> String {
+    try setup(model, languages: language.isEmpty ? [] : [language])
+  }
+
+  static func setup(_ model: String, languages: [String]) throws -> String {
     let id = try Route.live.resolve(model)
-    let settings: Object = ["mode": "SMART", "languageCodes": language.isEmpty ? [] : [language]]
+    let settings: Object = ["mode": "SMART", "languageCodes": languages]
     return try json([
       "setup": [
         "model": "models/" + id, "generationConfig": ["responseModalities": ["TEXT"]],
@@ -80,6 +84,30 @@ public enum Wire {
   public static func recording(
     _ route: Route, model: String, base: String, language: String, pcm: Data
   ) throws -> URLRequest {
+    try recording(route, model: model, base: base, languages: language.isEmpty ? [] : [language], pcm: pcm)
+  }
+
+  static func languageHints(_ languages: [String]) -> [String] {
+    var hints = [String]()
+    for code in languages {
+      let tag = code.lowercased()
+      let base = String(tag.prefix { $0 != "-" })
+      let hint = base == "nb" || base == "nn" ? "no" : (base == "zh" ? tag : base)
+      if !hints.contains(hint) { hints.append(hint) }
+    }
+    return hints
+  }
+
+  static func deepgramLanguages(model: String, languages: [String]) -> [URLQueryItem] {
+    if languages.count == 1 { return [URLQueryItem(name: "language", value: languages[0])] }
+    guard model == "nova-3" else { return [] }
+    return [URLQueryItem(name: "language", value: "multi")]
+      + languageHints(languages).map { URLQueryItem(name: "language_hint", value: $0) }
+  }
+
+  static func recording(
+    _ route: Route, model: String, base: String, languages: [String], pcm: Data
+  ) throws -> URLRequest {
     let id = try route.resolve(model)
     guard !route.isLocal else { throw Problem("Apple speech runs on this device.") }
     let audio = wav(pcm)
@@ -89,16 +117,17 @@ public enum Wire {
     case .batch:
       let input = ["type": "audio", "mime_type": "audio/wav", "data": audio.base64EncodedString()]
       var body: Object = ["input": [input], "model": id, "store": false]
-      if !language.isEmpty {
-        body["generation_config"] = ["transcription_config": ["language_codes": [language]]]
+      if !languages.isEmpty {
+        body["generation_config"] = ["transcription_config": ["language_codes": languages]]
       }
       return try post("https://generativelanguage.googleapis.com/v1beta/interactions", body)
     case .deepgramBatch:
       var items = [
         URLQueryItem(name: "model", value: id), URLQueryItem(name: "smart_format", value: "true"),
       ]
-      if !language.isEmpty {
-        items.append(URLQueryItem(name: "language", value: language))
+      let hints = deepgramLanguages(model: id, languages: languages)
+      if !hints.isEmpty {
+        items += hints
       } else {
         items.append(URLQueryItem(name: "detect_language", value: "true"))
       }
@@ -128,7 +157,11 @@ public enum Wire {
             .utf8)
       }
       field("model", id)
-      if !language.isEmpty { field("language", String(language.prefix(while: { $0 != "-" }))) }
+      if languages.count == 1 {
+        field("language", String(languages[0].prefix(while: { $0 != "-" })))
+      } else if route == .openAIBatch && id == "gpt-transcribe" {
+        for hint in languageHints(languages) { field("languages[]", hint) }
+      }
       body += Data(
         "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
           .utf8)
