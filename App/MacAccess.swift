@@ -152,7 +152,7 @@
           let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
           let id = key.id
           MainActor.assumeIsolated {
-            if id == generation { MacAccess.event(pressed ? .down : .up) }
+            if id == MacAccess.generation { MacAccess.event(pressed ? .down : .up) }
           }
           return noErr
         }, 2, &specs, nil, &handler) == noErr

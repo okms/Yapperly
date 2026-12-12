@@ -147,7 +147,7 @@ struct ExtrasGuide: View {
           Text(
             trusted
               ? "Accessibility is allowed."
-              : "Allow Accessibility for cursor insertion. Otherwise the shortcut copies the result to your clipboard."
+              : "Allow Accessibility for single modifier shortcuts and cursor insertion in other apps. For clipboard delivery without access, choose ⌃⌥Space in Settings."
           )
           .font(.caption)
           .foregroundStyle(.secondary)
