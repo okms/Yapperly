@@ -16,6 +16,7 @@ struct Welcome: View {
   }
 
   private var usesGoogle: Bool { draft.route == .live || draft.route == .batch }
+  private var usesLocalSpeech: Bool { draft.route.isLocal }
   @State private var stored = false
   private func checkKeychain() {
     stored = (try? draft.options.account).map { Vault.contains($0) } ?? false
@@ -50,6 +51,7 @@ struct Welcome: View {
                 )
                 .accessibilityLabel("API base URL")
               }
+              if !usesLocalSpeech {
               DisclosureGroup(isExpanded: $expanded) {
                 TextField("Speech model", text: $draft.model).textFieldStyle(.roundedBorder)
                   .padding(.top, 6)
@@ -60,7 +62,9 @@ struct Welcome: View {
                 Text(draft.model.isEmpty ? "Choose a speech model" : draft.model)
                   .font(.callout.monospaced()).foregroundStyle(ink).lineLimit(2)
               }.tint(ink)
+              }
               Divider()
+              if !usesLocalSpeech {
               HStack {
                 Image(systemName: "key.fill").foregroundStyle(ink).accessibilityHidden(true)
                 SecureField(
@@ -74,6 +78,13 @@ struct Welcome: View {
                   Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 }
               }.frame(minHeight: 44)
+              } else {
+                Label(
+                  "No API key is needed. Speech Recognition permission is requested when you start. Audio stays on this device.",
+                  systemImage: "iphone.and.arrow.forward"
+                )
+                .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+              }
               if let error {
                 Text(error).font(.callout).foregroundStyle(.red).fixedSize(
                   horizontal: false, vertical: true)
@@ -93,10 +104,14 @@ struct Welcome: View {
               RoundedRectangle(cornerRadius: 20).stroke(
                 editing ? ink.opacity(0.7) : Color.secondary.opacity(0.15), lineWidth: 1))
             VStack(alignment: .leading, spacing: 9) {
-              Label(draft.options.disclosure, systemImage: "paperplane")
               Label(
-                "Your key is saved in Keychain and sent only to your provider. Usage may cost money.",
-                systemImage: "lock")
+                usesLocalSpeech ? "Audio is transcribed on this device." : draft.options.disclosure,
+                systemImage: usesLocalSpeech ? "iphone.and.arrow.forward" : "paperplane")
+              if !usesLocalSpeech {
+                Label(
+                  "Your key is saved in Keychain and sent only to your provider. Usage may cost money.",
+                  systemImage: "lock")
+              }
             }.foregroundStyle(.primary.opacity(0.8)).font(.subheadline).fixedSize(
               horizontal: false, vertical: true)
             VStack(spacing: 8) {
@@ -109,7 +124,9 @@ struct Welcome: View {
                 .foregroundStyle(.white).background(Color.song, in: Capsule())
               }.buttonStyle(.plain)
                 .accessibilityIdentifier("setupSave")
-              Text("We’ll ask for microphone access when you start dictating.").font(.caption)
+              Text(usesLocalSpeech
+                ? "We’ll ask for microphone and Speech Recognition access when you start."
+                : "We’ll ask for microphone access when you start dictating.").font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
@@ -169,14 +186,14 @@ struct Welcome: View {
   }
 
   private func save() {
-    guard hasCredential else {
+    guard hasCredential || usesLocalSpeech else {
       error = "Enter your API key to continue."
       editing = true
       return
     }
     do {
       let settings = try draft.options.forStorage()
-      if !draft.secret.isEmpty || !stored {
+      if !usesLocalSpeech && (!draft.secret.isEmpty || !stored) {
         try Vault.save(draft.credential(), for: settings.account)
       }
       try recorder.save(settings)

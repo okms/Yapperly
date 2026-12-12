@@ -81,8 +81,10 @@ public enum Wire {
     _ route: Route, model: String, base: String, language: String, pcm: Data
   ) throws -> URLRequest {
     let id = try route.resolve(model)
+    guard !route.isLocal else { throw Problem("Apple speech runs on this device.") }
     let audio = wav(pcm)
     switch route {
+    case .apple: throw Problem("Apple speech runs on this device.")
     case .live, .openAILive, .deepgramLive, .xaiLive: throw Problem("Live requires a WebSocket.")
     case .batch:
       let input = ["type": "audio", "mime_type": "audio/wav", "data": audio.base64EncodedString()]
@@ -185,6 +187,7 @@ public enum Wire {
 
   static func validateConnection(_ data: Data, route: Route) throws {
     switch route {
+    case .apple: throw Problem("Apple speech runs on this device.")
     case .live, .openAILive, .deepgramLive, .xaiLive:
       throw Problem("Live transcription uses a WebSocket response.")
     case .batch:
@@ -201,6 +204,7 @@ public enum Wire {
   static func recordingTranscript(_ data: Data, route: Route) throws -> String {
     let text: String
     switch route {
+    case .apple: throw Problem("Apple speech runs on this device.")
     case .live, .openAILive, .deepgramLive, .xaiLive:
       throw Problem("Live transcription uses a WebSocket response.")
     case .batch: text = try transcript(data)

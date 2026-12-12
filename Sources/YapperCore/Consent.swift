@@ -30,10 +30,15 @@ extension Options {
   public var disclosure: String {
     let host = (try? Wire.endpoint(base).host()) ?? "your server"
     let destination = route == .compatible ? host : route.provider
-    var detail =
-      route.isLive
-      ? "Audio streams to \(destination) as you speak."
-      : "Audio goes to \(destination) when you finish."
+    var detail: String
+    if route.isLocal {
+      detail = "Audio is transcribed on this device and is not uploaded."
+    } else {
+      detail =
+        route.isLive
+        ? "Audio streams to \(destination) as you speak."
+        : "Audio goes to \(destination) when you finish."
+    }
     if polish {
       detail +=
         " \(editor == .google ? "Google" : host) receives your transcript and cleanup instructions."

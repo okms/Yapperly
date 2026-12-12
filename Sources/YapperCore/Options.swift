@@ -69,6 +69,7 @@ public struct Options: Codable, Sendable, Equatable {
       switch route {
       case .compatible: try compatibleAccount
       case .openAILive, .openAIBatch: "https://api.openai.com/v1"
+      case .apple: "on-device"
       default: route.provider.lowercased()
       }
     }

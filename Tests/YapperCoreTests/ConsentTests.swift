@@ -36,6 +36,12 @@ import Testing
   #expect(o.disclosure.contains("Google") && o.disclosure.contains("transcript"))
   o.base = "https://user:secret@example.com/api?key=secret"
   #expect(!o.disclosure.contains("secret"))
+  o.route = .apple
+  o.polish = false
+  #expect(try o.account == "on-device")
+  #expect(o.disclosure.contains("on this device") && o.disclosure.contains("not uploaded"))
+  o.polish = true
+  #expect(o.disclosure.contains("Google") && o.disclosure.contains("cleanup instructions"))
 }
 
 @Test func secretDraftNeverFollowsChangedDestination() throws {

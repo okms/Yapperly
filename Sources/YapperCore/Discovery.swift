@@ -9,6 +9,7 @@ enum ModelDiscovery {
     let url: URL
     let auth: Auth
     switch options.route {
+    case .apple: throw Problem("On-device speech does not use a model catalog.")
     case .live, .batch:
       url = googleURL()
       auth = .google
@@ -188,6 +189,7 @@ extension ModelDiscovery {
     let all: [String]
     let candidates: [String]
     switch route {
+    case .apple: throw Problem("On-device speech does not use a model catalog.")
     case .live, .batch:
       candidates = try google(data, live: route.isLive)
       let entries = try jsonObject(data)["models"] as? [Wire.Object] ?? []

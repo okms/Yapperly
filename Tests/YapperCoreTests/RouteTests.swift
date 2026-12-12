@@ -2,6 +2,11 @@ import Testing
 import YapperCore
 
 @Test func explicitRouting() throws {
+  #expect(Route.apple.provider == "On-device")
+  #expect(Route.apple.isLocal)
+  #expect(!Route.apple.isLive)
+  #expect(try Route.apple.resolve(" apple-speech ") == "apple-speech")
+  #expect(throws: (any Error).self) { try Route.apple.resolve("cloud-model") }
   for model in ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live", "custom-stream"] {
     #expect(try Route.live.resolve(" models/\(model) ") == model)
     #expect(try Route.live.resolve(model) == model)
