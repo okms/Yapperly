@@ -213,18 +213,14 @@
       let sameField = field.map { original in now.map { CFEqual(original, $0) } ?? false } ?? false
       let choice = Delivery.choose(
         sameApp: sameApp, sameField: sameField, secure: secure, canInsert: field != nil)
-      if choice == .insert, let field {
-        let status = AXUIElementSetAttributeValue(
-          field, kAXSelectedTextAttribute as CFString, text as CFString)
-        return status == .success ? .insert : .clipboard
-      }
-      if choice == .clipboard,
-        UserDefaults.standard.bool(forKey: "pasteFallback"), sameField, !secure,
-        let field, Self.paste(text, to: pid, field: field)
-      {
-        return .pasteRequested
-      }
-      return choice
+      guard let field else { return choice }
+      return choice.perform(
+        allowPaste: UserDefaults.standard.bool(forKey: "pasteFallback"),
+        insert: {
+          AXUIElementSetAttributeValue(
+            field, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+        },
+        paste: { Self.paste(text, to: pid, field: field) })
     }
 
     private static func paste(_ text: String, to pid: pid_t, field: AXUIElement) -> Bool {
@@ -258,7 +254,8 @@
         return false
       }
       let writtenCount = board.changeCount
-      guard writtenCount == clearedCount + 1, board.string(forType: .string) == text else {
+      guard writtenCount == clearedCount || writtenCount == clearedCount + 1,
+        board.string(forType: .string) == text else {
         return false
       }
 

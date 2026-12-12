@@ -14,3 +14,26 @@ import YapperCore
   #expect(
     Delivery.choose(sameApp: false, sameField: false, secure: false, canInsert: false) == .review)
 }
+
+@Test func fallbackPasteRequiresFailedInsertionAndExplicitConsent() {
+  var attempts = [String]()
+  func deliver(_ choice: Delivery, enabled: Bool, inserted: Bool = false, pasted: Bool = true) -> Delivery {
+    choice.perform(allowPaste: enabled, insert: {
+      attempts.append("insert")
+      return inserted
+    }, paste: {
+      attempts.append("paste")
+      return pasted
+    })
+  }
+  #expect(deliver(.review, enabled: true) == .review)
+  #expect(deliver(.clipboard, enabled: true) == .clipboard)
+  #expect(attempts.isEmpty)
+  #expect(deliver(.insert, enabled: false) == .clipboard)
+  #expect(deliver(.insert, enabled: true, inserted: true) == .insert)
+  #expect(attempts == ["insert", "insert"])
+  attempts.removeAll()
+  #expect(deliver(.insert, enabled: true) == .pasteRequested)
+  #expect(deliver(.insert, enabled: true, pasted: false) == .review)
+  #expect(attempts == ["insert", "paste", "insert", "paste"])
+}
