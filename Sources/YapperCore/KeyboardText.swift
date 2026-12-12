@@ -20,7 +20,7 @@ public enum KeyboardText {
     guard let before else {
       return (0, mark + (mark == "," || mark == "." || mark == "?" || mark == "!" ? " " : ""))
     }
-    let spaces = before.reversed().prefix(while: \.isWhitespace).count
+    let spaces = before.reversed().prefix { $0 == " " }.count
     let automaticSpace = [",", ".", "?", "!", ":", ";"].contains(mark) ? " " : ""
     return (spaces, mark + automaticSpace)
   }
@@ -104,8 +104,11 @@ public struct KeyboardUndoState: Sendable {
 
   public func matches(before: String?, after: String?) -> Bool {
     guard !inserted.isEmpty, let before, let after else { return false }
-    let afterMatches = expectedAfterPrefix.isEmpty ? after.isEmpty : after.hasPrefix(expectedAfterPrefix)
-    return before.hasSuffix(expectedBeforeSuffix + inserted) && afterMatches
+    let expected = expectedBeforeSuffix + inserted
+    let beforeMatches = expectedBeforeSuffix.count < 16 ? before == expected : before.hasSuffix(expected)
+    let afterMatches = expectedAfterPrefix.count < 16
+      ? after == expectedAfterPrefix : after.hasPrefix(expectedAfterPrefix)
+    return beforeMatches && afterMatches
   }
 
   public mutating func take(before: String?, after: String?) -> KeyboardUndoAction? {

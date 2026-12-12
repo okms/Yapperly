@@ -16,6 +16,7 @@ import YapperCore
   private var symbols = false
   private var emojiMode = false
   private var undoState = KeyboardUndoState()
+  private var undoDocument: UUID?
   private var languageOverride: String?
   private var letterButtons: [UIButton] = []
 
@@ -237,6 +238,7 @@ import YapperCore
     shift.alpha = symbols ? 0.45 : 1
   }
   private func insert(_ text: String) {
+    undoDocument = textDocumentProxy.documentIdentifier
     let before = textDocumentProxy.documentContextBeforeInput
     let after = textDocumentProxy.documentContextAfterInput
     if text == " ",
@@ -251,6 +253,7 @@ import YapperCore
     undoState.record(inserted: text, beforeContext: before, afterContext: after)
   }
   private func insertPunctuation(_ mark: String) {
+    undoDocument = textDocumentProxy.documentIdentifier
     let before = textDocumentProxy.documentContextBeforeInput
     let after = textDocumentProxy.documentContextAfterInput
     let change = KeyboardText.punctuation(mark, before: before)
@@ -264,6 +267,7 @@ import YapperCore
     refreshKeys()
   }
   private func insertDictation(_ text: String) {
+    undoDocument = textDocumentProxy.documentIdentifier
     let before = textDocumentProxy.documentContextBeforeInput
     let after = textDocumentProxy.documentContextAfterInput
     let value = KeyboardText.dictation(text, before: before)
@@ -272,10 +276,13 @@ import YapperCore
   }
   private func undoLastInput() {
     guard !undoState.isEmpty else { return }
-    guard let change = undoState.take(
+    guard undoDocument == textDocumentProxy.documentIdentifier,
+      textDocumentProxy.selectedText?.isEmpty != false,
+      let change = undoState.take(
       before: textDocumentProxy.documentContextBeforeInput,
       after: textDocumentProxy.documentContextAfterInput)
     else {
+      undoState.clear()
       status.text = "Undo unavailable because the cursor moved."
       return
     }
@@ -285,6 +292,7 @@ import YapperCore
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
+    refreshKeys()
     poll?.cancel()
     poll = Task { [weak self] in
       while !Task.isCancelled {
@@ -295,6 +303,8 @@ import YapperCore
   }
   override func viewWillDisappear(_ animated: Bool) {
     poll?.cancel()
+    undoState.clear()
+    undoDocument = nil
     current = nil
     preview.text = nil
     super.viewWillDisappear(animated)

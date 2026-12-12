@@ -42,3 +42,16 @@ import YapperCore
   undo.record(inserted: "word", beforeContext: "prefix ", afterContext: "after")
   #expect(undo.take(before: "prefix word", after: "moved") == nil)
 }
+
+@Test func undoRejectsRepeatedTextAtDifferentShortBoundaries() {
+  var undo = KeyboardUndoState()
+  undo.record(inserted: "go", beforeContext: "", afterContext: "")
+  #expect(undo.take(before: "go go", after: "") == nil)
+  undo.record(inserted: "go", beforeContext: "a ", afterContext: "!")
+  #expect(undo.take(before: "a go", after: "! more") == nil)
+}
+
+@Test func punctuationKeepsParagraphBreaks() {
+  #expect(KeyboardText.punctuation(".", before: "line\n  ").remove == 2)
+  #expect(KeyboardText.punctuation(",", before: "line\n").remove == 0)
+}
