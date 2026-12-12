@@ -27,14 +27,16 @@ public enum KeyboardText {
 }
 
 public enum KeyboardLayout {
-  public static let identifiers = ["en", "fr", "de", "es", "it", "no", "da", "sv"]
+  public static let identifiers = ["en", "fr", "de", "es", "it", "nb", "nn", "no", "da", "sv"]
 
   public enum Mode: Sendable { case letters, symbols, emoji }
 
   public static func identifier(for languageTag: String?) -> String {
     guard let languageTag else { return "en" }
     let language = languageTag.lowercased().split(separator: "-").first.map(String.init) ?? "en"
-    return identifiers.contains(language) ? language : "en"
+    if identifiers.contains(language) { return language }
+    if language == "no" { return "nb" }
+    return "en"
   }
 
   public static func next(after identifier: String) -> String {
@@ -48,7 +50,7 @@ public enum KeyboardLayout {
     case "de": ["qwertzuiop", "asdfghjkl", "yxcvbnm"]
     case "es": ["qwertyuiop", "asdfghjklñ", "zxcvbnm"]
     case "it": ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
-    case "no": ["qwertyuiop", "asdfghjklæ", "øzxcvbnmå"]
+    case "nb", "nn", "no": ["qwertyuiop", "asdfghjklæ", "øzxcvbnmå"]
     case "da": ["qwertyuiop", "asdfghjklæ", "øzxcvbnmå"]
     case "sv": ["qwertyuiop", "asdfghjklö", "äzxcvbnmå"]
     default: ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
@@ -58,7 +60,10 @@ public enum KeyboardLayout {
   public static func keyTitles(language: String, mode: Mode) -> [String] {
     let titles: [String]
     switch mode {
-    case .letters: titles = rows(for: identifier(for: language)).flatMap { $0.map(String.init) }
+    case .letters:
+      titles = rows(for: identifier(for: language)).enumerated().flatMap { index, row in
+        Array(row.map(String.init)) + Array(repeating: "", count: max(0, [10, 10, 9][index] - row.count))
+      }
     case .symbols: titles = Array("1234567890@#$&-+()/\\\"':;!?".map(String.init))
     case .emoji:
       titles = [
@@ -93,14 +98,14 @@ public struct KeyboardUndoState: Sendable {
     let retained = beforeContext.dropLast(min(replacingTrailing, beforeContext.count))
     self.inserted = inserted
     self.restore = restore
-    expectedBeforeSuffix = String((String(retained) + inserted).suffix(16))
+    expectedBeforeSuffix = String(retained.suffix(16))
     expectedAfterPrefix = String(afterContext.prefix(16))
   }
 
   public func matches(before: String?, after: String?) -> Bool {
     guard !inserted.isEmpty, let before, let after else { return false }
     let afterMatches = expectedAfterPrefix.isEmpty ? after.isEmpty : after.hasPrefix(expectedAfterPrefix)
-    return before.hasSuffix(expectedBeforeSuffix) && afterMatches
+    return before.hasSuffix(expectedBeforeSuffix + inserted) && afterMatches
   }
 
   public mutating func take(before: String?, after: String?) -> KeyboardUndoAction? {

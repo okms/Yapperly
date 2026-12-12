@@ -13,3 +13,25 @@ import YapperCore
   #expect(KeyboardText.punctuation(".", before: "hello").insert == ". ")
   #expect(KeyboardText.punctuation("?", before: nil).insert == "? ")
 }
+
+@Test func keyboardLayoutsIncludeNorwegianVariantsAndHideUnusedKeys() {
+  #expect(KeyboardLayout.identifier(for: "nb-NO") == "nb")
+  #expect(KeyboardLayout.identifier(for: "nn-NO") == "nn")
+  #expect(KeyboardLayout.keyTitles(language: "en", mode: .letters).filter { !$0.isEmpty }.count == 26)
+  #expect(KeyboardLayout.keyTitles(language: "es", mode: .letters).filter { !$0.isEmpty }.count == 27)
+  #expect(KeyboardLayout.keyTitles(language: "nb", mode: .letters).count == 29)
+  #expect(KeyboardLayout.keyTitles(language: "nb", mode: .letters).filter { !$0.isEmpty }.count == 29)
+}
+
+@Test func keyboardUndoRequiresWholeInsertionAndUnchangedCursorContext() {
+  var undo = KeyboardUndoState()
+  undo.record(inserted: " replacement phrase", restore: " ", beforeContext: "A ", afterContext: "tail", replacingTrailing: 1)
+  let action = undo.take(before: "A replacement phrase", after: "tail")
+  #expect(action?.deleteCount == 19)
+  #expect(action?.restore == " ")
+
+  undo.record(inserted: "a very long dictation result", beforeContext: "prefix ", afterContext: "after")
+  #expect(undo.take(before: "other a very long dictation result", after: "after") == nil)
+  undo.record(inserted: "word", beforeContext: "prefix ", afterContext: "after")
+  #expect(undo.take(before: "prefix word", after: "moved") == nil)
+}

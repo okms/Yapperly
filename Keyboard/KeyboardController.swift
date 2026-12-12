@@ -9,14 +9,14 @@ import YapperCore
   private let shift = UIButton(type: .system)
   private let symbol = UIButton(type: .system)
   private let space = UIButton(type: .system)
+  private let languageButton = UIButton(type: .system)
   private var poll: Task<Void, Never>?
   private var current: Handoff?
   private var shifted = true
   private var symbols = false
   private var emojiMode = false
-  private var lastInsert = ""
-  private var lastUndoCount = 0
-  private var restoreOnUndo = ""
+  private var undoState = KeyboardUndoState()
+  private var languageOverride: String?
   private var letterButtons: [UIButton] = []
 
   override func viewDidLoad() {
@@ -42,6 +42,10 @@ import YapperCore
         self.refreshKeys()
       }, for: .touchUpInside)
     emoji.widthAnchor.constraint(equalToConstant: 34).isActive = true
+    languageButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
+    languageButton.accessibilityLabel = "Change keyboard language"
+    languageButton.addAction(UIAction { [weak self] _ in self?.cycleLanguage() }, for: .touchUpInside)
+    languageButton.widthAnchor.constraint(equalToConstant: 34).isActive = true
     cancel.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
     cancel.accessibilityLabel = "Cancel dictation"
     cancel.addAction(UIAction { [weak self] _ in self?.cancelRecording() }, for: .touchUpInside)
@@ -58,7 +62,7 @@ import YapperCore
     action.configuration?.cornerStyle = .capsule
     action.configuration?.baseBackgroundColor = .systemIndigo
     action.addTarget(self, action: #selector(tap), for: .touchUpInside)
-    let head = UIStackView(arrangedSubviews: [globe, emoji, status, cancel, action])
+    let head = UIStackView(arrangedSubviews: [globe, emoji, languageButton, status, cancel, action])
     head.axis = .horizontal
     head.alignment = .center
     head.spacing = 8
@@ -81,9 +85,8 @@ import YapperCore
   private var controlsStack: UIStackView!
 
   private func buildKeyboard() {
-    let alphabet = alphabetRows()
-    let row1 = makeLetters(Array(alphabet.0))
-    let row2 = makeLetters(Array(alphabet.1))
+    let row1 = makeLetters(10)
+    let row2 = makeLetters(10)
     let row3 = UIStackView()
     row3.axis = .horizontal
     row3.spacing = 4
@@ -96,16 +99,14 @@ import YapperCore
       }, for: .touchUpInside)
     styleKey(shift, prominent: true)
     row3.addArrangedSubview(shift)
-    row3.addArrangedSubview(makeLetters(Array(alphabet.2)))
+    row3.addArrangedSubview(makeLetters(9))
     let remove = UIButton(type: .system)
     remove.setTitle("⌫", for: .normal)
     remove.accessibilityLabel = "Delete backward"
     remove.addAction(
       UIAction { [weak self] _ in
         self?.textDocumentProxy.deleteBackward()
-        self?.lastInsert = ""
-        self?.lastUndoCount = 0
-        self?.restoreOnUndo = ""
+        self?.undoState.clear()
       }, for: .touchUpInside)
     styleKey(remove, prominent: true)
     row3.addArrangedSubview(remove)
@@ -177,31 +178,26 @@ import YapperCore
     refreshKeys()
   }
 
-  private func alphabetRows() -> (String, String, String) {
-    let language =
-      (textDocumentProxy.documentInputMode?.primaryLanguage ?? textInputMode?.primaryLanguage
-      ?? "en").lowercased()
-    if language.hasPrefix("fr") { return ("azertyuiop", "qsdfghjklm", "wxcvbn") }
-    if language.hasPrefix("de") { return ("qwertzuiop", "asdfghjkl", "yxcvbnm") }
-    if language.hasPrefix("es") { return ("qwertyuiop", "asdfghjklñ", "zxcvbnm") }
-    if language.hasPrefix("it") { return ("qwertyuiop", "asdfghjkl", "zxcvbnm") }
-    if language.hasPrefix("no") { return ("qwertyuiop", "asdfghjklæ", "øzxcvbnmå") }
-    if language.hasPrefix("da") { return ("qwertyuiop", "asdfghjklæ", "øzxcvbnmå") }
-    if language.hasPrefix("sv") { return ("qwertyuiop", "asdfghjklö", "äzxcvbnmå") }
-    return ("qwertyuiop", "asdfghjkl", "zxcvbnm")
+  private var selectedLanguage: String {
+    languageOverride
+      ?? KeyboardLayout.identifier(
+        for: textDocumentProxy.documentInputMode?.primaryLanguage ?? textInputMode?.primaryLanguage)
   }
-
-  private func makeLetters(_ letters: [Character]) -> UIStackView {
+  private func cycleLanguage() {
+    languageOverride = KeyboardLayout.next(after: selectedLanguage)
+    refreshKeys()
+  }
+  private func makeLetters(_ count: Int) -> UIStackView {
     let stack = UIStackView()
     stack.axis = .horizontal
     stack.spacing = 3
-    for letter in letters {
+    for _ in 0..<count {
       let key = UIButton(type: .system)
-      key.accessibilityLabel = String(letter)
+      key.accessibilityLabel = ""
       key.addAction(
         UIAction { [weak self, weak key] _ in
           guard let self else { return }
-          let title = key?.currentTitle ?? String(letter)
+          guard let title = key?.currentTitle, !title.isEmpty else { return }
           self.insert(title)
           if self.shifted {
             self.shifted = false
@@ -226,25 +222,23 @@ import YapperCore
     button.setTitleColor(.label, for: .normal)
   }
   private func refreshKeys() {
-    let alphabet = alphabetRows()
-    let letters = (Array(alphabet.0) + Array(alphabet.1) + Array(alphabet.2)).map(String.init)
-    let map =
-      emojiMode
-      ? [
-        "😀", "😂", "🙂", "😉", "😍", "🥰", "😎", "🤔", "😴", "😢", "😭", "😡", "👍", "👎", "👏", "🙏", "❤️", "🔥",
-        "🎉", "💯", "✨", "🙌", "🤝", "✅", "❌", "👋",
-      ]
-      : symbols ? Array("1234567890@#$&-+()/\\\"':;!?".map(String.init)) : letters
-    for (index, key) in letterButtons.enumerated() where index < map.count {
-      let value = map[index]
-      key.setTitle(shifted && !symbols ? value.uppercased() : value, for: .normal)
-      key.accessibilityLabel =
-        emojiMode ? "Emoji \(value)" : symbols ? value : (shifted ? value.uppercased() : value)
+    let mode: KeyboardLayout.Mode = emojiMode ? .emoji : symbols ? .symbols : .letters
+    let map = KeyboardLayout.keyTitles(language: selectedLanguage, mode: mode)
+    for (index, key) in letterButtons.enumerated() {
+      let value = index < map.count ? map[index] : ""
+      let title = shifted && !symbols && !emojiMode ? value.uppercased() : value
+      key.setTitle(title.isEmpty ? nil : title, for: .normal)
+      key.isHidden = value.isEmpty
+      key.accessibilityLabel = value.isEmpty ? nil : emojiMode ? "Emoji \(value)" : title
     }
     symbol.setTitle(symbols ? "ABC" : "123", for: .normal)
+    languageButton.setTitle(selectedLanguage.uppercased(), for: .normal)
+    languageButton.accessibilityValue = selectedLanguage
     shift.alpha = symbols ? 0.45 : 1
   }
   private func insert(_ text: String) {
+    let before = textDocumentProxy.documentContextBeforeInput
+    let after = textDocumentProxy.documentContextAfterInput
     if text == " ",
       let previous = textDocumentProxy.documentContextBeforeInput?.reversed().first(where: {
         !$0.isWhitespace
@@ -254,44 +248,39 @@ import YapperCore
       refreshKeys()
     }
     textDocumentProxy.insertText(text)
-    lastInsert += text
-    lastUndoCount += text.count
-    restoreOnUndo = ""
+    undoState.record(inserted: text, beforeContext: before, afterContext: after)
   }
   private func insertPunctuation(_ mark: String) {
-    let change = KeyboardText.punctuation(
-      mark, before: textDocumentProxy.documentContextBeforeInput)
-    restoreOnUndo = String(
-      textDocumentProxy.documentContextBeforeInput?.suffix(change.remove) ?? "")
+    let before = textDocumentProxy.documentContextBeforeInput
+    let after = textDocumentProxy.documentContextAfterInput
+    let change = KeyboardText.punctuation(mark, before: before)
+    let restore = String(before?.suffix(change.remove) ?? "")
     for _ in 0..<change.remove { textDocumentProxy.deleteBackward() }
     textDocumentProxy.insertText(change.insert)
-    lastInsert = change.insert
-    lastUndoCount = change.insert.count
+    undoState.record(
+      inserted: change.insert, restore: restore, beforeContext: before,
+      afterContext: after, replacingTrailing: change.remove)
     shifted = [".", "?", "!"].contains(mark)
     refreshKeys()
   }
   private func insertDictation(_ text: String) {
-    let value = KeyboardText.dictation(text, before: textDocumentProxy.documentContextBeforeInput)
+    let before = textDocumentProxy.documentContextBeforeInput
+    let after = textDocumentProxy.documentContextAfterInput
+    let value = KeyboardText.dictation(text, before: before)
     textDocumentProxy.insertText(value)
-    lastInsert = value
-    lastUndoCount = value.count
-    restoreOnUndo = ""
+    undoState.record(inserted: value, beforeContext: before, afterContext: after)
   }
   private func undoLastInput() {
-    guard lastUndoCount > 0 else { return }
-    let suffix = String(lastInsert.suffix(12))
-    guard let before = textDocumentProxy.documentContextBeforeInput, before.hasSuffix(suffix) else {
+    guard !undoState.isEmpty else { return }
+    guard let change = undoState.take(
+      before: textDocumentProxy.documentContextBeforeInput,
+      after: textDocumentProxy.documentContextAfterInput)
+    else {
       status.text = "Undo unavailable because the cursor moved."
-      lastInsert = ""
-      lastUndoCount = 0
-      restoreOnUndo = ""
       return
     }
-    for _ in 0..<lastUndoCount { textDocumentProxy.deleteBackward() }
-    if !restoreOnUndo.isEmpty { textDocumentProxy.insertText(restoreOnUndo) }
-    lastInsert = ""
-    lastUndoCount = 0
-    restoreOnUndo = ""
+    for _ in 0..<change.deleteCount { textDocumentProxy.deleteBackward() }
+    if !change.restore.isEmpty { textDocumentProxy.insertText(change.restore) }
   }
 
   override func viewWillAppear(_ animated: Bool) {
