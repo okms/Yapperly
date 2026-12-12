@@ -178,7 +178,7 @@ private final class MeetingAudioWriter: @unchecked Sendable {
 
   func finish() async throws {
     let writer: AVAssetWriter = try withLock {
-      guard let writer else { throw Problem("Meeting audio writer is unavailable.") }
+      guard let writer = self.writer else { throw Problem("Meeting audio writer is unavailable.") }
       guard startedSession else {
         writer.cancelWriting()
         self.writer = nil
