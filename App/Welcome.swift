@@ -16,9 +16,9 @@ struct Welcome: View {
   }
 
   private var usesGoogle: Bool { draft.route != .compatible }
-  private var stored: Bool {
-    guard let account = try? draft.options.account else { return false }
-    return Vault.contains(account)
+  @State private var stored = false
+  private func checkKeychain() {
+    stored = (try? draft.options.account).map { Vault.contains($0) } ?? false
   }
   private var ink: Color { scheme == .dark ? .white : .song }
   private var hasCredential: Bool {
@@ -28,7 +28,8 @@ struct Welcome: View {
     GeometryReader { proxy in
       ScrollView {
         VStack(spacing: 0) {
-          banner
+          banner.clipShape(RoundedRectangle(cornerRadius: 25)).padding(.horizontal, 16).padding(
+            .top, 10)
           VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 6) {
               Text("Set up dictation").font(.system(.title, design: .rounded, weight: .bold))
@@ -64,12 +65,21 @@ struct Welcome: View {
                     ? "Saved in Keychain" : (usesGoogle ? "Google API key" : "Provider API key"),
                   text: $draft.secret
                 )
-                .textFieldStyle(.plain).focused($editing).onSubmit { if hasCredential { save() } }
+                .textFieldStyle(.plain).focused($editing).onSubmit { save() }
                 .accessibilityIdentifier("setupKey")
                 if stored && draft.secret.isEmpty {
                   Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 }
-              }.frame(minHeight: 34)
+              }.frame(minHeight: 44)
+              if let error {
+                Text(error).font(.callout).foregroundStyle(.red).fixedSize(
+                  horizontal: false, vertical: true)
+              }
+              if usesGoogle {
+                Link(destination: URL(string: "https://aistudio.google.com/apikey")!) {
+                  Label("Get a Gemini key", systemImage: "arrow.up.right.square")
+                }.font(.subheadline.weight(.medium)).accessibilityIdentifier("providerKeyHelp")
+              }
             }
             .padding(16)
             .background(
@@ -84,12 +94,8 @@ struct Welcome: View {
               Label(
                 "Your key is saved in Keychain and sent only to your provider. Usage may cost money.",
                 systemImage: "lock")
-            }.foregroundStyle(.secondary).font(.subheadline).fixedSize(
+            }.foregroundStyle(.primary.opacity(0.8)).font(.subheadline).fixedSize(
               horizontal: false, vertical: true)
-            if let error {
-              Text(error).font(.callout).foregroundStyle(.red).fixedSize(
-                horizontal: false, vertical: true)
-            }
             VStack(spacing: 8) {
               Button(action: save) {
                 HStack {
@@ -98,7 +104,7 @@ struct Welcome: View {
                 }
                 .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
                 .foregroundStyle(.white).background(Color.song, in: Capsule())
-              }.buttonStyle(.plain).disabled(!hasCredential).opacity(hasCredential ? 1 : 0.48)
+              }.buttonStyle(.plain)
                 .accessibilityIdentifier("setupSave")
               Text("Microphone access comes when you start dictating.").font(.caption)
                 .foregroundStyle(.secondary)
@@ -115,7 +121,11 @@ struct Welcome: View {
     #if os(iOS)
       .textInputAutocapitalization(.never)
     #endif
-    .onChange(of: draft.options) { error = nil }
+    .onAppear { checkKeychain() }
+    .onChange(of: draft.options) {
+      error = nil
+      checkKeychain()
+    }
     .onChange(of: draft.secret) { error = nil }
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: draft.route)
   }
@@ -153,6 +163,11 @@ struct Welcome: View {
   }
 
   private func save() {
+    guard hasCredential else {
+      error = "Enter your API key to continue."
+      editing = true
+      return
+    }
     do {
       let settings = try draft.options.forStorage()
       if !draft.secret.isEmpty || !stored {
@@ -161,6 +176,9 @@ struct Welcome: View {
       try recorder.save(settings)
       recorder.notice = ""
       recorder.exitSetup()
-    } catch { self.error = error.localizedDescription }
+    } catch {
+      expanded = true
+      self.error = error.localizedDescription
+    }
   }
 }
