@@ -50,9 +50,15 @@ public struct StudioStyle: Codable, Sendable, Equatable {
     return result
   }
   public func validated() throws -> Self {
-    guard presets.count <= 50, presets.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.instruction.utf8.count <= 16000 }),
+    guard presets.count <= 50, presets.allSatisfy({
+      $0.name.utf8.count <= 16000 && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        && $0.instruction.utf8.count <= 16000 && $0.bundleID.utf8.count <= 16000
+    }),
       Set(presets.map(\.id)).count == presets.count, vocabulary.utf8.count <= 16000
     else { throw Problem("Give each preset a name and use at most 50 presets and 16 KB per field.") }
+    if let active, !presets.contains(where: { $0.id == active }) {
+      throw Problem("Select an existing writing preset.")
+    }
     _ = try WritingRules(rules)
     return self
   }

@@ -62,3 +62,19 @@ import Testing
   #expect(ranges.reduce(into: Data()) { $0.append(signal[$1]) } == signal)
   #expect(AudioSegments.ranges(in: Data(), seconds: 45).isEmpty)
 }
+
+@Test func transferredPresetsValidateEveryFieldAndSelection() throws {
+  var style = StudioStyle()
+  let limit = String(repeating: "ø", count: 8000)
+  style.presets = [WritingPreset(name: limit, instruction: limit, bundleID: limit)]
+  style.active = style.presets[0].id
+  #expect(try style.validated() == style)
+  style.presets[0].name += "!"
+  #expect(throws: Problem.self) { try style.validated() }
+  style.presets[0].name = "Work"
+  style.presets[0].bundleID += "!"
+  #expect(throws: Problem.self) { try style.validated() }
+  style.presets[0].bundleID = ""
+  style.active = UUID()
+  #expect(throws: Problem.self) { try style.validated() }
+}
