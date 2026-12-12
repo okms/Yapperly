@@ -205,8 +205,8 @@ struct Welcome: View {
       if !usesLocalSpeech && (!draft.secret.isEmpty || !stored) {
         try Vault.save(draft.credential(), for: settings.account)
       }
-      try recorder.save(settings)
       recorder.notice = ""
+      try recorder.save(settings)
       recorder.exitSetup()
     } catch {
       expanded = true

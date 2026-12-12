@@ -247,9 +247,9 @@ struct Preferences: View {
           rollback.append { try Vault.save(previous, for: account) }
         }
         try TransactionalCommit.run(operations: operations, rollback: rollback)
-        recorder.refreshAccess()
       #endif
       recorder.notice = ""
+      recorder.refreshAccess()
       dismiss()
     } catch {
       failed = true
