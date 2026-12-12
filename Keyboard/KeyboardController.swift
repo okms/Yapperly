@@ -205,7 +205,7 @@ import YapperCore
       guard let revision, revision == Bridge.keyboardRevision else { throw KeyboardNotice.setup }
       self.revision = revision
       let id = try take.start(document: textDocumentProxy.documentIdentifier,
-        fullAccess: hasFullAccess, hostBusy: Bridge.read() != nil)
+        fullAccess: hasFullAccess, hostBusy: Bridge.read() != nil, streaming: selected.options.route.isLive)
       provider = selected
       work = Task { [weak self] in
         do {

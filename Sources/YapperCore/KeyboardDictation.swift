@@ -14,16 +14,19 @@ public struct KeyboardTake: Sendable {
   public private(set) var id: UUID?
   public private(set) var document: UUID?
   private var audio = Data()
-  public var seconds: Int { audio.count / 32_000 }
-  public var atLimit: Bool { audio.count == Self.maximumBytes }
+  private var streaming = false
+  private var byteCount = 0
+  public var seconds: Int { byteCount / 32_000 }
+  public var atLimit: Bool { byteCount == Self.maximumBytes }
   public static let maximumBytes = 600 * 32_000
   public init() {}
 
-  public mutating func start(document: UUID, fullAccess: Bool, hostBusy: Bool) throws -> UUID {
+  public mutating func start(document: UUID, fullAccess: Bool, hostBusy: Bool, streaming: Bool = false) throws -> UUID {
     guard fullAccess else { throw Problem("Enable Allow Full Access in Settings.") }
     guard phase == .idle, !hostBusy else { throw Problem("Finish the current dictation first.") }
     let token = UUID()
     self.document = document
+    self.streaming = streaming
     id = token
     phase = .starting
     return token
@@ -32,8 +35,9 @@ public struct KeyboardTake: Sendable {
   public mutating func append(_ frame: Data, id: UUID) throws {
     guard self.id == id, phase == .starting || phase == .listening else { return }
     guard !frame.isEmpty, frame.count.isMultiple(of: 2),
-      frame.count <= Self.maximumBytes - audio.count else { throw Problem("Invalid or oversized recording.") }
-    audio.append(frame)
+      frame.count <= Self.maximumBytes - byteCount else { throw Problem("Invalid or oversized recording.") }
+    byteCount += frame.count
+    if !streaming { audio.append(frame) }
     phase = .listening
   }
 
@@ -69,7 +73,7 @@ public enum KeyboardNotice: String, LocalizedError, Sendable {
     case .checkingLanguage: "Last step — checking the speech language."
     case .openingMicrophone: "Last step — starting the microphone."
     case .listening: "Last step — receiving microphone audio."
-    case .transcribing: "Last step — transcribing on device."
+    case .transcribing: "Last step — transcribing audio."
     case .unsupportedLanguage: "Apple dictation is unavailable for this language. Choose another in Yapperly."
     case .missingLanguage: "In Yapperly Settings, tap Prepare keyboard dictation."
     case .permission: "Open Yapperly and allow microphone access, then retry."

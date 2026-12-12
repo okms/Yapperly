@@ -163,3 +163,12 @@ private actor KeyboardSocket: LiveTransport {
   }
   #expect(text == "Jeg switcher back and forth")
 }
+
+@Test func keyboardLiveCountsAudioWithoutRetainingASecondRecording() throws {
+  var take = KeyboardTake()
+  let id = try take.start(document: UUID(), fullAccess: true, hostBusy: false, streaming: true)
+  try take.append(Data(repeating: 1, count: 32_000), id: id)
+  #expect(take.seconds == 1)
+  let retained = try take.finish(id: id)
+  #expect(retained.isEmpty)
+}
