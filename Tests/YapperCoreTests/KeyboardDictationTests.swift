@@ -49,3 +49,10 @@ import YapperCore
   take.cancel()
   #expect(take.phase == .idle)
 }
+
+@Test func keyboardRecoversFromStaleExtensionPermissionAfterAppSetup() {
+  #expect(KeyboardMicrophone.canRequest(extensionGranted: false, appGranted: true))
+  #expect(KeyboardMicrophone.canRequest(extensionGranted: true, appGranted: nil))
+  #expect(!KeyboardMicrophone.canRequest(extensionGranted: true, appGranted: false))
+  #expect(!KeyboardMicrophone.canRequest(extensionGranted: false, appGranted: false))
+}

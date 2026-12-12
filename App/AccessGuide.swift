@@ -25,7 +25,11 @@ enum AccessGuide {
   static func requestMicrophone() async -> MicAccess {
     guard microphone == .unknown else { return microphone }
     _ = await AVCaptureDevice.requestAccess(for: .audio)
-    return microphone
+    let result = microphone
+    #if os(iOS)
+      Bridge.microphoneAllowed = result == .allowed
+    #endif
+    return result
   }
 
   static var speechAuthorized: Bool { SFSpeechRecognizer.authorizationStatus() == .authorized }

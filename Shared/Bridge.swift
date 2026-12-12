@@ -9,6 +9,10 @@
       }
       return UserDefaults(suiteName: group)
     }
+    static var microphoneAllowed: Bool? {
+      get { preferences?.object(forKey: "microphoneAllowed") as? Bool }
+      set { preferences?.set(newValue, forKey: "microphoneAllowed") }
+    }
     static var keyboardLocale: Locale {
       get { preferences?.string(forKey: "keyboardLocale").map { Locale(identifier: $0) } ?? .current }
       set { preferences?.set(newValue.identifier, forKey: "keyboardLocale") }

@@ -1,5 +1,12 @@
 import Foundation
 
+/// The extension can outlive a change to the app's permission. iOS still authorizes capture.
+public enum KeyboardMicrophone {
+  public static func canRequest(extensionGranted: Bool, appGranted: Bool?) -> Bool {
+    appGranted ?? extensionGranted
+  }
+}
+
 /// One visible keyboard, one take. Late callbacks cannot complete another request.
 public struct KeyboardTake: Sendable {
   public enum Phase: Sendable { case idle, starting, listening, transcribing }

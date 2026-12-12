@@ -1,6 +1,7 @@
 import AVFAudio
 import UIKit
 import WebKit
+import YapperCore
 
 /// One explicit tap owns one local page. Only audio frames cross the page boundary.
 @available(iOS 26.0, *)
@@ -82,11 +83,10 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
       decisionHandler(.deny)
       return
     }
-    switch AVAudioApplication.shared.recordPermission {
-    case .granted: decisionHandler(.grant)
-    case .denied: decisionHandler(.deny)
-    default: decisionHandler(.prompt)
-    }
+    let allowed = KeyboardMicrophone.canRequest(
+      extensionGranted: AVAudioApplication.shared.recordPermission == .granted,
+      appGranted: Bridge.microphoneAllowed)
+    decisionHandler(allowed ? .grant : .deny)
   }
 
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -106,7 +106,7 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
     guard payload.utf8.count <= 8192, let bytes = Data(base64Encoded: payload),
       !bytes.isEmpty, bytes.count.isMultiple(of: 2)
     else {
-      fail(payload == "!permission" ? "Allow microphone access for Yapperly in Settings."
+      fail(payload == "!permission" ? "Open Yapperly and allow microphone access, then retry."
         : "Microphone unavailable. Start recording in Yapperly instead.")
       return
     }

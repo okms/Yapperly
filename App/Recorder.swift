@@ -47,7 +47,11 @@ final class Recorder {
 
   func refreshAccess() {
     let hasKey = options.route.isLocal || ((try? options.account).map(Vault.contains) ?? false)
-    consent = Consent(hasKey: hasKey, microphone: AccessGuide.microphone)
+    let microphone = AccessGuide.microphone
+    #if os(iOS)
+      Bridge.microphoneAllowed = microphone == .allowed
+    #endif
+    consent = Consent(hasKey: hasKey, microphone: microphone)
   }
 
   func exitSetup() {
