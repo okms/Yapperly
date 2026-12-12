@@ -8,6 +8,7 @@ public enum Event: Sendable, Equatable {
   case ready
   case draft(String)
   case final(String)
+  case turnComplete
   case other
 }
 
@@ -48,6 +49,10 @@ public enum Wire {
         let text = interim["text"] as? String
       {
         return .draft(text)
+      }
+      if content["turnComplete"] as? Bool == true || content["generationComplete"] as? Bool == true
+      {
+        return .turnComplete
       }
     }
     return .other

@@ -97,3 +97,57 @@ private final class TranscriptCapture: @unchecked Sendable {
   let speech = try #require(input["transcription"] as? Wire.Object)
   #expect(speech["languages"] as? [String] == ["no", "en"])
 }
+
+private actor DelayedOpenAIChannel: OpenAIChannel {
+  private var incoming: [String]
+  private let completionMessage: String
+  private let delay: Duration
+  private var commitArrived = false
+  private var commitWaiter: CheckedContinuation<Void, Never>?
+  private(set) var deliveredAt: ContinuousClock.Instant?
+
+  init(delay: Duration, transcript: String) {
+    self.incoming = [#"{"type":"session.created"}"#, #"{"type":"session.updated"}"#]
+    self.delay = delay
+    self.completionMessage =
+      #"{"type":"conversation.item.input_audio_transcription.completed","transcript":""#
+      + transcript + #""}"#
+  }
+
+  func send(_ text: String) {
+    if text.contains("input_audio_buffer.commit") {
+      commitArrived = true
+      commitWaiter?.resume()
+      commitWaiter = nil
+    }
+  }
+
+  func receive() async throws -> String {
+    if !incoming.isEmpty { return incoming.removeFirst() }
+    if deliveredAt == nil {
+      if !commitArrived {
+        await withCheckedContinuation { commitWaiter = $0 }
+      }
+      try await Task.sleep(for: delay)
+      deliveredAt = .now
+      return completionMessage
+    }
+    try await Task.sleep(for: .seconds(60))
+    throw CancellationError()
+  }
+
+  func close() {}
+}
+
+@Test func openAILiveFinishWakesPromptlyWithoutPolling() async throws {
+  let channel = DelayedOpenAIChannel(delay: .milliseconds(15), transcript: "fast wakeup")
+  let live = OpenAILive(channel: channel)
+  var options = Options()
+  options.route = .openAILive
+  try await live.open(options)
+  let text = try await live.finish()
+  let finishedAt = ContinuousClock.now
+  let deliveredAt = try #require(await channel.deliveredAt)
+  #expect(text == "fast wakeup")
+  #expect(finishedAt - deliveredAt < .milliseconds(15))
+}

@@ -14,6 +14,16 @@ import YapperCore
   #expect(
     try Wire.event(Data(#"{"serverContent":{"inputTranscription":{"text":"Hey!"}}}"#.utf8))
       == .final("Hey!"))
+  #expect(
+    try Wire.event(Data(#"{"serverContent":{"turnComplete":true}}"#.utf8)) == .turnComplete)
+  #expect(
+    try Wire.event(Data(#"{"serverContent":{"generationComplete":true}}"#.utf8)) == .turnComplete)
+  #expect(
+    try Wire.event(Data(#"{"serverContent":{"turnComplete":false}}"#.utf8)) == .other)
+  #expect(
+    try Wire.event(
+      Data(#"{"serverContent":{"inputTranscription":{"text":"Done."},"turnComplete":true}}"#.utf8))
+      == .final("Done."))
   #expect(throws: Problem.self) { try Wire.event(Data(#"{"error":{"message":"oops"}}"#.utf8)) }
 }
 

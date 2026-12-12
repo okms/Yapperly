@@ -40,6 +40,8 @@ actor OpenAILive: LiveTransport {
   private var phase: Phase = .new
   private var update: @Sendable (Transcript) -> Void = { _ in }
   private var resampler = StreamingUpsampler24()
+  private var finishWaiter: CheckedContinuation<Void, Never>?
+  private var finishTimer: Task<Void, Never>?
   private enum Phase { case new, connecting, active, finishing, closed }
 
   init(key: String) throws { channel = try OpenAIWebSocket(key: key) }
@@ -98,9 +100,8 @@ actor OpenAILive: LiveTransport {
     if let failure { throw failure }
     guard phase == .active else { throw Problem("OpenAI Live connection unavailable.") }
     let audio = resampler.convert(pcm)
-    let append = try Wire.json([
-      "type": "input_audio_buffer.append", "audio": audio.base64EncodedString(),
-    ])
+    let append =
+      #"{"type":"input_audio_buffer.append","audio":""# + audio.base64EncodedString() + #""}"#
     try await channel.send(append)
   }
 
@@ -108,17 +109,21 @@ actor OpenAILive: LiveTransport {
     guard phase == .active else { throw Problem("OpenAI Live connection unavailable.") }
     if let failure { throw failure }
     phase = .finishing
-    try await channel.send(Wire.json(["type": "input_audio_buffer.commit"]))
+    try await channel.send(#"{"type":"input_audio_buffer.commit"}"#)
     let deadline = ContinuousClock.now + .seconds(12)
-    while ContinuousClock.now < deadline {
+    while true {
       guard phase == .finishing else { throw CancellationError() }
       if let failure { throw failure }
       if !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         return transcript.text
       }
-      try await Task.sleep(for: .milliseconds(40))
+      if ContinuousClock.now >= deadline {
+        throw Problem(
+          "No final OpenAI transcription arrived. Check the connection and retry.",
+          reason: .finalTimeout)
+      }
+      try await waitForSignal(until: deadline)
     }
-    throw Problem("No final OpenAI transcription arrived. Check the connection and retry.", reason: .finalTimeout)
   }
 
   func close() async {
@@ -126,7 +131,40 @@ actor OpenAILive: LiveTransport {
     phase = .closed
     reader?.cancel()
     reader = nil
+    wakeFinish()
     await channel.close()
+  }
+
+  private func wakeFinish() {
+    finishTimer?.cancel()
+    finishTimer = nil
+    finishWaiter?.resume()
+    finishWaiter = nil
+  }
+
+  private func waitForSignal(until wakeTime: ContinuousClock.Instant) async throws {
+    try Task.checkCancellation()
+    defer {
+      finishTimer?.cancel()
+      finishTimer = nil
+    }
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        if Task.isCancelled || phase != .finishing {
+          continuation.resume()
+          return
+        }
+        finishWaiter = continuation
+        finishTimer = Task { [weak self] in
+          try? await Task.sleep(until: wakeTime, clock: .continuous)
+          guard !Task.isCancelled else { return }
+          await self?.wakeFinish()
+        }
+      }
+    } onCancel: {
+      Task { await self.wakeFinish() }
+    }
+    try Task.checkCancellation()
   }
 
   private func receiveWithTimeout() async throws -> String {
@@ -162,6 +200,7 @@ actor OpenAILive: LiveTransport {
       let type = object["type"] as? String ?? ""
       if type == "error" || object["error"] != nil {
         failure = Problem("OpenAI transcription failed. Check the API key, model and connection.")
+        wakeFinish()
         return
       }
       switch type {
@@ -174,16 +213,24 @@ actor OpenAILive: LiveTransport {
         let final = object["transcript"] as? String ?? ""
         transcript.accept(.final(final))
         update(transcript)
+        wakeFinish()
       case "conversation.item.input_audio_transcription.failed":
         failure = Problem(
           "OpenAI could not transcribe the audio. Check the selected model and retry.")
+        wakeFinish()
       default: break
       }
-    } catch { failure = error }
+    } catch {
+      failure = error
+      wakeFinish()
+    }
   }
 
   private func failed(_ error: Error) {
-    if phase == .active || phase == .finishing { failure = error }
+    if phase == .active || phase == .finishing {
+      failure = error
+      wakeFinish()
+    }
   }
 
   private static func object(_ text: String) throws -> Wire.Object {

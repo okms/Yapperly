@@ -30,6 +30,25 @@ actor MockSocket: Channel {
   #expect(messages.last?.contains("audioStreamEnd") == true)
 }
 
+@Test func turnCompleteEndsStreamImmediately() async throws {
+  let mock = MockSocket([.ready, .final("Hello."), .turnComplete])
+  let stream = StreamSession(channel: mock)
+  try await stream.open(Options())
+  try await stream.write(Data([0, 1]))
+  let start = ContinuousClock.now
+  let result = try await stream.finish()
+  let elapsed = ContinuousClock.now - start
+  #expect(result == "Hello.")
+  #expect(elapsed < .milliseconds(200))
+  let messages = await mock.sent
+  let audioFrame = try #require(
+    JSONSerialization.jsonObject(with: Data(messages[1].utf8)) as? [String: Any])
+  let realtimeInput = try #require(audioFrame["realtimeInput"] as? [String: Any])
+  let audio = try #require(realtimeInput["audio"] as? [String: Any])
+  #expect(audio["mimeType"] as? String == "audio/pcm;rate=16000")
+  #expect(audio["data"] as? String == Data([0, 1]).base64EncodedString())
+}
+
 @Test func rejectsWrongHandshake() async {
   let stream = StreamSession(channel: MockSocket([.other]))
   await #expect(throws: Problem.self) { try await stream.open(Options()) }
