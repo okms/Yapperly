@@ -184,12 +184,17 @@
 
   @MainActor
   struct MacTarget {
-    let pid: pid_t
+    let bundleID: String?
+    private let pid: pid_t?
     private let field: AXUIElement?
 
-    init(_ pid: pid_t) {
-      self.pid = pid
-      field = Self.focused(pid)
+    // A shortcut with no external target still needs a panel and clipboard delivery.
+    init() {
+      let front = NSWorkspace.shared.frontmostApplication
+      let app = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
+      bundleID = app?.bundleIdentifier
+      pid = app?.processIdentifier
+      field = pid.flatMap(Self.focused)
     }
 
     private static func focused(_ pid: pid_t) -> AXUIElement? {
@@ -205,6 +210,7 @@
     }
 
     func deliver(_ text: String) -> Delivery {
+      guard let pid else { return .clipboard }
       let sameApp = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
       let now = sameApp ? Self.focused(pid) : nil
       var role: CFTypeRef?

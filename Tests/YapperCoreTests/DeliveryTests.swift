@@ -1,18 +1,18 @@
 import Testing
 import YapperCore
 
-@Test func protectFocusedField() {
+@Test func onlyTheOriginalUnprotectedFieldMayReceiveTextOtherwiseCopy() {
   #expect(
     Delivery.choose(sameApp: true, sameField: true, secure: false, canInsert: true) == .insert)
   #expect(
-    Delivery.choose(sameApp: false, sameField: true, secure: false, canInsert: true) == .review)
+    Delivery.choose(sameApp: false, sameField: true, secure: false, canInsert: true) == .clipboard)
   #expect(
-    Delivery.choose(sameApp: true, sameField: false, secure: false, canInsert: true) == .review)
-  #expect(Delivery.choose(sameApp: true, sameField: true, secure: true, canInsert: true) == .review)
+    Delivery.choose(sameApp: true, sameField: false, secure: false, canInsert: true) == .clipboard)
+  #expect(Delivery.choose(sameApp: true, sameField: true, secure: true, canInsert: true) == .clipboard)
   #expect(
     Delivery.choose(sameApp: true, sameField: false, secure: false, canInsert: false) == .clipboard)
   #expect(
-    Delivery.choose(sameApp: false, sameField: false, secure: false, canInsert: false) == .review)
+    Delivery.choose(sameApp: false, sameField: false, secure: false, canInsert: false) == .clipboard)
 }
 
 @Test func fallbackPasteRequiresFailedInsertionAndExplicitConsent() {
@@ -34,6 +34,6 @@ import YapperCore
   #expect(attempts == ["insert", "insert"])
   attempts.removeAll()
   #expect(deliver(.insert, enabled: true) == .pasteRequested)
-  #expect(deliver(.insert, enabled: true, pasted: false) == .review)
+  #expect(deliver(.insert, enabled: true, pasted: false) == .clipboard)
   #expect(attempts == ["insert", "paste", "insert", "paste"])
 }

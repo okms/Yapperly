@@ -105,11 +105,14 @@ final class Microphone {
   }
 }
 
-@MainActor func copyText(_ value: String) {
+@discardableResult
+@MainActor func copyText(_ value: String) -> Bool {
   #if os(iOS)
     UIPasteboard.general.string = value
+    return true
   #else
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(value, forType: .string)
+    let board = NSPasteboard.general
+    board.clearContents()
+    return board.setString(value, forType: .string) && board.string(forType: .string) == value
   #endif
 }

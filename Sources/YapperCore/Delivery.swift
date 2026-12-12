@@ -4,15 +4,12 @@ public enum Delivery: Sendable {
   public static func choose(sameApp: Bool, sameField: Bool, secure: Bool, canInsert: Bool)
     -> Delivery
   {
-    guard sameApp && !secure else { return .review }
-    guard canInsert else { return .clipboard }
-    return sameField ? .insert : .review
+    sameApp && sameField && !secure && canInsert ? .insert : .clipboard
   }
   public func perform(allowPaste: Bool, insert: () -> Bool, paste: () -> Bool) -> Delivery {
     guard self == .insert else { return self }
     if insert() { return .insert }
     guard allowPaste else { return .clipboard }
-    // An aborted paste can mean focus or the clipboard changed. Leave both alone.
-    return paste() ? .pasteRequested : .review
+    return paste() ? .pasteRequested : .clipboard
   }
 }

@@ -87,12 +87,7 @@ struct YapperlyApp: App {
         NSApp.activate(ignoringOtherApps: true)
         return
       }
-      if let app = NSWorkspace.shared.frontmostApplication,
-        app.processIdentifier != ProcessInfo.processInfo.processIdentifier
-      {
-        recorder.destination = MacTarget(app.processIdentifier)
-      }
-      recorder.start()
+      recorder.start(atCursor: true)
     }
   #endif
 }
@@ -488,8 +483,11 @@ struct Studio: View {
         Button("Clear", systemImage: "trash") { confirmClear = true }.labelStyle(.iconOnly)
           .disabled(recorder.busy || recorder.text.isEmpty)
         Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
-          copyText(recorder.text)
-          copied = true
+          copied = copyText(recorder.text)
+          guard copied else {
+            recorder.notice = "Couldn’t copy to the clipboard. Select the text and try again."
+            return
+          }
           Task {
             try? await Task.sleep(for: .seconds(1.3))
             copied = false

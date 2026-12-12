@@ -103,7 +103,7 @@ final class Recorder {
   #else
     var shortcutTesting = false
     var shortcutDetected = false
-    var destination: MacTarget?
+    private var destination: MacTarget?
     var shortcutResult = ""
   #endif
 
@@ -115,7 +115,7 @@ final class Recorder {
     refreshAccess()
   }
 
-  func start(keyboard: Bool = false, copy: Bool = false) {
+  func start(keyboard: Bool = false, copy: Bool = false, atCursor: Bool = false) {
     guard !busy, !modal, !showingSetup, !showingExtras else { return }
     refreshAccess()
     switch consent.next {
@@ -137,8 +137,9 @@ final class Recorder {
     notice = ""
     var appID: String?
     #if os(macOS)
+      destination = atCursor ? MacTarget() : nil
       if let destination {
-        appID = NSRunningApplication(processIdentifier: destination.pid)?.bundleIdentifier
+        appID = destination.bundleID
         shortcutResult = "Cancelled"
         CapturePanel.show(self)
       }
@@ -430,12 +431,15 @@ final class Recorder {
           shortcutResult = "Paste requested"
           notice = "Paste requested at the original cursor. Clipboard restoration is skipped if it changes."
         case .clipboard:
-          copyText(text)
-          shortcutResult = "Copied to clipboard"
-          notice = "Couldn’t insert at the cursor. Copied to clipboard."
+          if copyText(text) {
+            shortcutResult = "Copied to clipboard · ⌘V to paste"
+            notice = "Copied to clipboard. Press ⌘V to paste your dictation."
+            break
+          }
+          fallthrough
         case .review:
-          shortcutResult = "Review in Yapperly"
-          notice = "The field changed or is protected. Review and copy the text here."
+          shortcutResult = "Copy from Yapperly"
+          notice = "Couldn’t copy to the clipboard. Your transcript is here."
         }
         CapturePanel.finish()
       }
