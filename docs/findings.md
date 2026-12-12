@@ -1,0 +1,14 @@
+# Research notes · 2026-12-12
+
+## Behavioral boundary
+
+[Dictation modes](https://spokenly.app/docs/modes) demonstrate a useful distinction between speech recognition and a subsequent text operation. [Local cleanup](https://spokenly.app/docs/local-model-cleanup) is a separate on-device feature, outside the BYOK scope. Yapperly implements its own user experience and instructions. The authoring assistant previously investigated another client, so this is an independent implementation from documented interfaces, without formal personnel isolation.
+
+## Findings that drive the design
+
+Direct Google experiments using generated speech established that both dedicated Live models return a setup acknowledgement and transcript over WebSocket. The same IDs receive HTTP 400 from Interactions. The recorded-audio model succeeds there. A conversational Live model accepted audio-output setup, which does not establish transcription-only compatibility.
+
+- [Live transcription](https://aistudio.google.com/docs/live-api/live-transcribe) uses prefixed resources, 16 kHz PCM and text output. Interim results are provisional. Smart transcription returns a cumulative replacement.
+- [Recorded audio](https://aistudio.google.com/docs/transcribe) uses Interactions. Support nested response steps and avoid storing the interaction.
+- [OpenAI audio](https://platform.openai.com/docs/guides/speech-to-text) accepts multipart audio. Compatible servers vary in authentication, model names and response formats.
+- [Apple keyboard extensions](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/CustomKeyboard.html) cannot record directly. Keep microphone capture in the containing app.
