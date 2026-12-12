@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import Speech
 import YapperCore
 
 #if os(macOS)
@@ -27,6 +28,14 @@ enum AccessGuide {
     return microphone
   }
 
+  static var speechAuthorized: Bool { SFSpeechRecognizer.authorizationStatus() == .authorized }
+
+  static func requestSpeech() async {
+    await withCheckedContinuation { continuation in
+      SFSpeechRecognizer.requestAuthorization { _ in continuation.resume() }
+    }
+  }
+
   #if os(iOS)
     static func openAppSettings() {
       guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
@@ -51,8 +60,10 @@ enum AccessGuide {
 /// Small, optional setup guidance shown near the main dictation control.
 /// The keyboard is optional. On iOS its enabled state cannot be read by the host app.
 struct ExtrasGuide: View {
+  var showSpeech = false
   @Environment(\.scenePhase) private var scenePhase
   @State private var microphone = AccessGuide.microphone
+  @State private var speech = AccessGuide.speechAuthorized
   #if os(macOS)
     @State private var trusted = AXIsProcessTrusted()
   #endif
@@ -64,6 +75,8 @@ struct ExtrasGuide: View {
 
       microphoneRow
 
+      if showSpeech { speechRow }
+
       #if os(iOS)
         keyboardRow
       #else
@@ -74,6 +87,23 @@ struct ExtrasGuide: View {
     .task { refreshAccess() }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { refreshAccess() }
+    }
+  }
+
+  private var speechRow: some View {
+    HStack(alignment: .top, spacing: 10) {
+      Image(systemName: speech ? "checkmark.circle.fill" : "waveform")
+        .foregroundStyle(speech ? .green : .secondary)
+      VStack(alignment: .leading, spacing: 3) {
+        Text("Speech Recognition").font(.subheadline.weight(.medium))
+        Text(speech ? "Access allowed. Audio recognition is configured for on-device use." : "Allow speech recognition to use Apple On-device Speech.")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 4)
+      if !speech {
+        Button("Allow") { Task { await AccessGuide.requestSpeech(); speech = AccessGuide.speechAuthorized } }
+          .buttonStyle(.bordered).controlSize(.small)
+      }
     }
   }
 
@@ -155,15 +185,20 @@ struct ExtrasGuide: View {
         }
         Spacer(minLength: 4)
         if !trusted {
-          Button("Settings") {
-            NSWorkspace.shared.open(
-              URL(
-                string:
-                  "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-              )!)
+          VStack(alignment: .trailing, spacing: 6) {
+            Button("Request access") { MacAccess.requestAccessibility() }
+              .buttonStyle(.borderedProminent)
+              .controlSize(.small)
+            Button("Settings") {
+              NSWorkspace.shared.open(
+                URL(
+                  string:
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+                )!)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
           }
-          .buttonStyle(.bordered)
-          .controlSize(.small)
         }
       }
     }
@@ -180,6 +215,7 @@ struct ExtrasGuide: View {
 
   private func refreshAccess() {
     microphone = AccessGuide.microphone
+    speech = AccessGuide.speechAuthorized
     #if os(macOS)
       trusted = AXIsProcessTrusted()
     #endif

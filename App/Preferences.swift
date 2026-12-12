@@ -16,6 +16,9 @@ struct Preferences: View {
       DictationKey(rawValue: UserDefaults.standard.string(forKey: "dictationKey") ?? "") ?? .command
     @State private var shortcutMode =
       DictationMode(rawValue: UserDefaults.standard.string(forKey: "dictationMode") ?? "") ?? .both
+    @State private var pasteFallback = UserDefaults.standard.bool(forKey: "pasteFallback")
+    @State private var playSoundEffects = UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
+    @State private var launchAtLogin = MacAccess.launchAtLogin
   #endif
 
   private var usesOther: Bool {
@@ -23,7 +26,7 @@ struct Preferences: View {
   }
   private var accounts: [String] {
     var list: [String] = []
-    if let speech = try? options.account { list.append(speech) }
+    if !options.route.isLocal, let speech = try? options.account { list.append(speech) }
     if options.polish, let editor = try? options.editorAccount, !list.contains(editor) {
       list.append(editor)
     }
@@ -60,14 +63,24 @@ struct Preferences: View {
                 "For a single modifier in other apps, allow Accessibility under Access below. Or choose ⌃⌥Space to use the clipboard without permission."
               ).font(.caption)
             }
+            Toggle("Paste when cursor insertion fails", isOn: $pasteFallback)
+            Text("Uses the clipboard only in the original focused field, then restores it if the destination has not changed the clipboard.")
+              .font(.caption)
+            Toggle("Play recording sounds", isOn: $playSoundEffects)
+            Toggle("Launch at login", isOn: $launchAtLogin)
           }
         #endif
         Section("Voice") {
           Picker("Provider", selection: $options.route) {
             ForEach(Route.allCases, id: \.self) { route in Text(route.label).tag(route) }
           }
-          TextField("Speech model", text: $options.model)
-          ModelBrowser(options: options, model: $options.model) { try key(options.account) }
+          if options.route.isLocal {
+            Text("On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets.")
+              .font(.footnote).foregroundStyle(.secondary)
+          } else {
+            TextField("Speech model", text: $options.model)
+            ModelBrowser(options: options, model: $options.model) { try key(options.account) }
+          }
           TextField(
             "Language (blank for auto)", text: $options.language, prompt: Text("e.g. nb-NO"))
           Text(options.disclosure).font(.footnote).foregroundStyle(.secondary)
@@ -105,7 +118,7 @@ struct Preferences: View {
             Text(message).foregroundStyle(failed ? Color.red : Color.secondary)
           }
         }
-        Section("Access") { ExtrasGuide() }
+        Section("Access") { ExtrasGuide(showSpeech: options.route.isLocal) }
       }
       .formStyle(.grouped)
       .autocorrectionDisabled()
@@ -163,21 +176,68 @@ struct Preferences: View {
       if !usesOther { options.base = recorder.options.base }
       try options.validate()
       for account in accounts {
-        if let value = keys[account], !value.isEmpty {
+        if let value = keys[account] {
           guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw Problem("Enter a valid key.")
           }
-          try Vault.save(value, for: account)
         }
       }
       #if os(macOS)
-        guard MacAccess.configure(shortcutKey, mode: shortcutMode) else {
-          throw Problem("That shortcut is unavailable. Choose another key.")
+        let oldKey = DictationKey(rawValue: UserDefaults.standard.string(forKey: "dictationKey") ?? "") ?? .command
+        let oldMode = DictationMode(rawValue: UserDefaults.standard.string(forKey: "dictationMode") ?? "") ?? .both
+        let oldOptions = recorder.options
+        let oldKeys = try Dictionary(uniqueKeysWithValues: accounts.map { ($0, try Vault.read($0)) })
+        let oldLaunch = MacAccess.launchAtLogin
+        let oldPaste = UserDefaults.standard.bool(forKey: "pasteFallback")
+        let oldSounds = UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
+        var operations: [() throws -> Void] = [
+          {
+            guard MacAccess.configure(shortcutKey, mode: shortcutMode) else {
+              throw Problem("That shortcut is unavailable. Choose another key.")
+            }
+            UserDefaults.standard.set(shortcutKey.rawValue, forKey: "dictationKey")
+            UserDefaults.standard.set(shortcutMode.rawValue, forKey: "dictationMode")
+          },
+          { try recorder.save(options) },
+        ]
+        var rollback: [() -> Void] = [
+          {
+            _ = MacAccess.configure(oldKey, mode: oldMode)
+            UserDefaults.standard.set(oldKey.rawValue, forKey: "dictationKey")
+            UserDefaults.standard.set(oldMode.rawValue, forKey: "dictationMode")
+          },
+          { try? recorder.save(oldOptions) },
+        ]
+        for account in accounts {
+          guard let value = keys[account], !value.isEmpty else { continue }
+          let previous = oldKeys[account] ?? ""
+          operations.append { try Vault.save(value, for: account) }
+          rollback.append { try? Vault.save(previous, for: account) }
         }
-        UserDefaults.standard.set(shortcutKey.rawValue, forKey: "dictationKey")
-        UserDefaults.standard.set(shortcutMode.rawValue, forKey: "dictationMode")
+        operations.append { try MacAccess.setLaunchAtLogin(launchAtLogin) }
+        rollback.append { try? MacAccess.setLaunchAtLogin(oldLaunch) }
+        operations.append {
+          UserDefaults.standard.set(pasteFallback, forKey: "pasteFallback")
+          UserDefaults.standard.set(playSoundEffects, forKey: "playSoundEffects")
+        }
+        rollback.append {
+          UserDefaults.standard.set(oldPaste, forKey: "pasteFallback")
+          UserDefaults.standard.set(oldSounds, forKey: "playSoundEffects")
+        }
+        try TransactionalCommit.run(operations: operations, rollback: rollback)
+      #else
+        let oldOptions = recorder.options
+        let oldKeys = try Dictionary(uniqueKeysWithValues: accounts.map { ($0, try Vault.read($0)) })
+        var operations: [() throws -> Void] = [{ try recorder.save(options) }]
+        var rollback: [() -> Void] = [{ try? recorder.save(oldOptions) }]
+        for account in accounts {
+          guard let value = keys[account], !value.isEmpty else { continue }
+          let previous = oldKeys[account] ?? ""
+          operations.append { try Vault.save(value, for: account) }
+          rollback.append { try? Vault.save(previous, for: account) }
+        }
+        try TransactionalCommit.run(operations: operations, rollback: rollback)
       #endif
-      try recorder.save(options)
       recorder.notice = ""
       dismiss()
     } catch {
@@ -191,6 +251,12 @@ struct Preferences: View {
     defer { checking = false }
     do {
       _ = try options.route.resolve(options.model)
+      if options.route.isLocal {
+        try await LocalSpeech.preflight(language: options.language)
+        failed = false
+        message = "On-device speech is available. Audio stays on this Mac."
+        return
+      }
       if options.polish { _ = try options.cleanupRequest("") }
       let secret = try key(options.account)
       if options.route.isLive {

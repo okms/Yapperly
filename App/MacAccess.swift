@@ -1,6 +1,7 @@
 #if os(macOS)
   import Carbon
   import AppKit
+  import ServiceManagement
   import SwiftUI
   import YapperCore
 
@@ -50,6 +51,28 @@
     private static var mode = DictationMode.both
     private static var selected: DictationKey?
     private static var generation: UInt32 = 0
+
+    static var launchAtLogin: Bool { SMAppService.mainApp.status == .enabled }
+
+    static func setLaunchAtLogin(_ enabled: Bool) throws {
+      if enabled {
+        guard SMAppService.mainApp.status != .enabled else { return }
+        try SMAppService.mainApp.register()
+      } else if SMAppService.mainApp.status == .enabled {
+        try SMAppService.mainApp.unregister()
+      }
+    }
+
+    static func requestAccessibility() {
+      _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
+    static func play(_ resource: String) {
+      guard UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true,
+        let sound = NSSound(named: NSSound.Name(resource))
+      else { return }
+      sound.play()
+    }
 
     static func register(
       _ key: DictationKey, mode: DictationMode, action: @escaping (DictationGesture.Action) -> Void
@@ -186,16 +209,75 @@
       let now = sameApp ? Self.focused(pid) : nil
       var role: CFTypeRef?
       if let now { AXUIElementCopyAttributeValue(now, kAXSubroleAttribute as CFString, &role) }
+      let secure = (role as? String) == kAXSecureTextFieldSubrole
       let sameField = field.map { original in now.map { CFEqual(original, $0) } ?? false } ?? false
       let choice = Delivery.choose(
-        sameApp: sameApp, sameField: sameField,
-        secure: (role as? String) == kAXSecureTextFieldSubrole, canInsert: field != nil)
+        sameApp: sameApp, sameField: sameField, secure: secure, canInsert: field != nil)
       if choice == .insert, let field {
         let status = AXUIElementSetAttributeValue(
           field, kAXSelectedTextAttribute as CFString, text as CFString)
         return status == .success ? .insert : .clipboard
       }
+      if choice == .clipboard,
+        UserDefaults.standard.bool(forKey: "pasteFallback"), sameField, !secure,
+        let field, Self.paste(text, to: pid, field: field)
+      {
+        return .insert
+      }
       return choice
+    }
+
+    private static func paste(_ text: String, to pid: pid_t, field: AXUIElement) -> Bool {
+      guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+        let current = focused(pid), CFEqual(current, field)
+      else { return false }
+      var role: CFTypeRef?
+      AXUIElementCopyAttributeValue(current, kAXSubroleAttribute as CFString, &role)
+      guard (role as? String) != kAXSecureTextFieldSubrole else { return false }
+
+      let board = NSPasteboard.general
+      guard let previous = board.pasteboardItems, !previous.isEmpty else { return false }
+      var snapshot: [[NSPasteboard.PasteboardType: Data]] = []
+      for item in previous {
+        var values: [NSPasteboard.PasteboardType: Data] = [:]
+        for type in item.types {
+          guard let data = item.data(forType: type) else { return false }
+          values[type] = data
+        }
+        snapshot.append(values)
+      }
+      board.clearContents()
+      guard board.setString(text, forType: .string) else {
+        restore(snapshot, on: board, ifUnchangedSince: board.changeCount)
+        return false
+      }
+      let writtenCount = board.changeCount
+
+      guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0x09, keyDown: true),
+        let up = CGEvent(keyboardEventSource: nil, virtualKey: 0x09, keyDown: false)
+      else { restore(snapshot, on: board, ifUnchangedSince: writtenCount); return false }
+      down.flags = .maskCommand
+      up.flags = .maskCommand
+      down.postToPid(pid)
+      up.postToPid(pid)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+        restore(snapshot, on: board, ifUnchangedSince: writtenCount)
+      }
+      return true
+    }
+
+    private static func restore(
+      _ snapshot: [[NSPasteboard.PasteboardType: Data]], on board: NSPasteboard,
+      ifUnchangedSince changeCount: Int
+    ) {
+      guard board.changeCount == changeCount else { return }
+      let items = snapshot.map { values -> NSPasteboardItem in
+        let item = NSPasteboardItem()
+        for (type, data) in values { item.setData(data, forType: type) }
+        return item
+      }
+      board.clearContents()
+      board.writeObjects(items)
     }
   }
 
