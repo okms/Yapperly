@@ -30,3 +30,7 @@ The host requests its Settings page with [UIApplication.openSettingsURLString](h
 - [Deepgram prerecorded audio](https://developers.deepgram.com/docs/pre-recorded-audio) uses raw WAV. [Live](https://developers.deepgram.com/docs/getting-started-with-live-streaming-audio) uses binary linear PCM. The [public catalog](https://developers.deepgram.com/guides/fundamentals/model-metadata) includes separate streaming and batch capability flags. It receives no credential.
 - Model discovery is opt-in. Google pages are followed for both modes. ID filtering is a discovery aid only. A manual entry never changes protocols.
 - [Spokenly’s published Mac shortcut](https://spokenly.dev/) is Right Command. Yapperly uses local and global modifier events and discards unrelated key presses without inspecting typed characters. The alternative registered hotkeys use Carbon press and release events.
+
+## Model browser 0.3.1
+
+The original Gemini discovery code removed every ID without a transcription substring before the UI could search it. The new browser keeps a separate list of every returned model ID and uses capability metadata to build the Compatible list. Google’s [model metadata](https://ai.google.dev/api/models) can identify a bidirectional endpoint without guaranteeing the session accepts a transcription-only setup. A catalog lookup with the Swift client confirmed that Gemini 4 Live appeared in the Live-capable results with a warning. This check used no audio and did not test a conversational session.

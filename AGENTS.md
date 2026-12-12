@@ -12,3 +12,5 @@
 Use independent agents for implementation, research, verification and review where parallel work helps. Assign separate paths and test build directories, and stage only owned files. Keep architecture, integration and final verification with the primary agent. Prefer economical models for bounded tasks when available and permitted.
 
 Use `Scripts/verify.sh` for final verification. For simultaneous focused tests use `swift test --scratch-path .build/<task> --filter <test>`. Regenerate icon assets with `bash Art/build-icons.sh` (ImageMagick 7).
+
+Keep catalog filtering separate from protocol routing. Test offline recommendations, capability hints and full search independently. A model appearing in a catalog does not establish access or transcription compatibility.
