@@ -1,0 +1,51 @@
+import Foundation
+
+public struct Flow: Sendable {
+  public enum Phase: Sendable { case idle, preparing, recording, finishing }
+  public private(set) var phase: Phase = .idle
+  public private(set) var id: UUID?
+  public init() {}
+  public mutating func begin() throws -> UUID {
+    guard phase == .idle else { throw Problem("A recording is already active.") }
+    let new = UUID()
+    id = new
+    phase = .preparing
+    return new
+  }
+  public mutating func started(_ token: UUID) -> Bool {
+    guard phase == .preparing, id == token else { return false }
+    phase = .recording
+    return true
+  }
+  public mutating func stop() -> Bool {
+    guard phase == .recording else { return false }
+    phase = .finishing
+    return true
+  }
+  public mutating func complete(_ token: UUID) -> Bool {
+    guard phase == .finishing, id == token else { return false }
+    cancel()
+    return true
+  }
+  public mutating func cancel() {
+    phase = .idle
+    id = nil
+  }
+}
+
+public struct Handoff: Codable, Sendable {
+  public enum Action: String, Codable, Sendable { case recording, stop, waiting, deliver, cancel }
+  public let id: UUID
+  public let stamp: Date
+  public let action: Action
+  public let text: String
+  public init(id: UUID, stamp: Date = Date(), action: Action, text: String = "") {
+    self.id = id
+    self.stamp = stamp
+    self.action = action
+    self.text = text
+  }
+  public func valid(at now: Date = Date()) -> Bool {
+    (0..<120).contains(now.timeIntervalSince(stamp))
+  }
+}
