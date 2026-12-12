@@ -66,3 +66,42 @@ import YapperCore
   #expect(!flow.canExpire(old))
   #expect(flow.canExpire(next))
 }
+
+@Test func livePanelShowsCommittedAndRevisableWordsThroughFinishing() throws {
+  var flow = Flow()
+  let id = try flow.begin()
+  func preview(_ text: String, _ draft: String, route: Route = .live) -> String {
+    flow.livePreview(route: route, text: text, draft: draft)
+  }
+  #expect(preview("old", "take").isEmpty)
+  #expect(flow.started(id) == true)
+  #expect(preview("Hei", "") == "Hei")
+  #expect(preview("Hei", "the") == "Hei the")
+  #expect(preview("Hei", "there") == "Hei there")
+  #expect(preview("Hei", ", now") == "Hei, now")
+  #expect(preview("Hei ", "there") == "Hei there")
+  #expect(preview("First line\nSecond line", "third") == "First line\nSecond line third")
+  #expect(flow.stop() == true)
+  #expect(preview("Hei", "there") == "Hei there")
+  #expect(preview("Hei there!", "") == "Hei there!")
+  #expect(flow.complete(id) == true)
+  #expect(preview("Hei there!", "").isEmpty)
+}
+
+@Test func previewFollowsTheEndOfLongLiveTakesAndNeverAppearsForBatch() throws {
+  var flow = Flow()
+  let id = try flow.begin()
+  #expect(flow.started(id) == true)
+  let words = String(repeating: "📢", count: 400) + " siste"
+  for route in Route.allCases {
+    let preview = flow.livePreview(route: route, text: words, draft: "ord")
+    if route.isLive {
+      #expect(preview.count == 256)
+      #expect(preview.hasSuffix("siste ord"))
+    } else {
+      #expect(preview.isEmpty)
+    }
+  }
+  flow.cancel()
+  #expect(flow.livePreview(route: .live, text: words, draft: "ord").isEmpty)
+}

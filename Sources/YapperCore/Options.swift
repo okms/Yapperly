@@ -8,6 +8,16 @@ public struct Transcript: Sendable {
   public private(set) var draft = ""
   public private(set) var text = ""
   public init() {}
+
+  /// Display only the newest part of each snapshot. A draft can be revised or withdrawn.
+  static func preview(text: String, draft: String) -> String {
+    let committed = text.suffix(256)
+    let partial = draft.suffix(256)
+    let space = committed.last?.isWhitespace == false && partial.first?.isWhitespace == false
+      && partial.first?.isPunctuation == false
+    return String((String(committed) + (space ? " " : "") + partial).suffix(256))
+  }
+
   public mutating func accept(_ event: Event) {
     switch event {
     case .draft(let partial): draft = partial

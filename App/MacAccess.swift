@@ -251,6 +251,18 @@
       return CursorState(selection: selection, count: count)
     }
 
+    /// AX uses a top-left origin on the primary display. AppKit uses the bottom left.
+    var screen: NSScreen? {
+      guard let field, let primary = NSScreen.screens.first,
+        let position = Self.attribute(kAXPositionAttribute, of: field),
+        CFGetTypeID(position) == AXValueGetTypeID()
+      else { return nil }
+      var point = CGPoint.zero
+      guard AXValueGetValue(position as! AXValue, .cgPoint, &point) else { return nil }
+      point.y = primary.frame.maxY - point.y
+      return NSScreen.screens.first { $0.frame.contains(point) }
+    }
+
     private var matchingField: AXUIElement? {
       guard let pid, let field, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
         let current = Self.focused(pid), CFEqual(current, field), !Self.isSecure(current)
@@ -364,9 +376,10 @@
   enum CapturePanel {
     private static let panel: NSPanel = {
       let panel = NSPanel(
-        contentRect: NSRect(x: 0, y: 0, width: 288, height: 60),
-        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+        backing: .buffered, defer: false)
       panel.hidesOnDeactivate = false
+      panel.becomesKeyOnlyIfNeeded = true
       panel.isOpaque = false
       panel.backgroundColor = .clear
       panel.level = .floating
@@ -377,19 +390,34 @@
     }()
     private static var dismiss: Task<Void, Never>?
 
-    static func show(_ recorder: Recorder) {
+    static func show(_ recorder: Recorder, on target: NSScreen?) {
       dismiss?.cancel()
-      guard let frame = NSScreen.main?.visibleFrame else { return }
-      panel.contentView = NSHostingView(rootView: CaptureStrip(recorder: recorder))
+      let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+      guard let frame = (target ?? pointer ?? NSScreen.main)?.visibleFrame,
+        let session = recorder.flow.id
+      else { return }
+      let width = min(416, frame.width - 32)
+      let strip = CaptureStrip(recorder: recorder, session: session, width: width)
+      let view = NSHostingView(rootView: strip)
+      view.sizingOptions = []
+      panel.contentView = view
       panel.setFrame(
-        NSRect(x: frame.midX - 144, y: frame.minY + 26, width: 288, height: 60), display: true)
+        NSRect(x: frame.midX - width / 2, y: frame.minY + 26, width: width, height: 64),
+        display: true)
       panel.orderFrontRegardless()
+    }
+
+    static func resize(height: CGFloat) {
+      guard height > 0, panel.frame.height != height else { return }
+      var frame = panel.frame
+      frame.size.height = height
+      panel.setFrame(frame, display: true)
     }
 
     static func finish() {
       dismiss?.cancel()
       dismiss = Task {
-        do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        do { try await Task.sleep(for: .seconds(4)) } catch { return }
         panel.orderOut(nil)
         panel.contentView = nil
       }
@@ -397,36 +425,73 @@
   }
 
   private struct CaptureStrip: View {
-    var recorder: Recorder
+    let recorder: Recorder
+    let session: UUID
+    let width: CGFloat
+    private var phase: Flow.Phase {
+      recorder.flow.id == session ? recorder.flow.phase : .idle
+    }
     private var label: String {
-      switch recorder.flow.phase {
+      switch phase {
       case .preparing: "Connecting…"
       case .recording: "Listening · \(recorder.seconds)s"
       case .finishing: "Finishing…"
       case .idle: recorder.shortcutResult
       }
     }
+
     var body: some View {
-      HStack(spacing: 10) {
-        Image("Songbird").resizable().frame(width: 32, height: 32).clipShape(Circle())
-        VStack(alignment: .leading, spacing: 2) {
-          Text(label).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
-          if recorder.flow.phase == .recording, !recorder.draft.isEmpty {
-            Text(recorder.draft).font(.caption).lineLimit(2).truncationMode(.tail)
-              .foregroundStyle(.white.opacity(0.85))
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 12) {
+          Image("Songbird").resizable().frame(width: 36, height: 36).clipShape(Circle())
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+              Text(label).font(.headline).monospacedDigit().lineLimit(2)
+              if phase != .idle {
+                Text(recorder.options.route.dictationTitle)
+                  .font(.caption.weight(.semibold)).lineLimit(1)
+                  .padding(.horizontal, 7).padding(.vertical, 2)
+                  .background(.white.opacity(0.16), in: Capsule())
+              }
+            }
+            if phase != .idle {
+              Text(verbatim: recorder.options.model)
+                .font(.callout).foregroundStyle(.white.opacity(0.88))
+                .lineLimit(1).truncationMode(.middle)
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading)
+          if phase == .recording {
+            Button { recorder.stop() } label: {
+              Image(systemName: "stop.fill")
+                .font(.system(size: 13, weight: .bold))
+                .frame(width: 32, height: 32).background(.orange, in: Circle())
+            }.accessibilityLabel("Finish dictation").help("Finish dictation")
+          }
+          if phase != .idle {
+            Button("Cancel recording", systemImage: "xmark.circle.fill") { recorder.cancel() }
+              .labelStyle(.iconOnly).font(.title2).help("Cancel recording")
           }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        Spacer()
-        if recorder.flow.phase == .recording {
-          Button("Finish", systemImage: "stop.circle.fill") { recorder.stop() }
-            .labelStyle(.iconOnly).font(.title2).foregroundStyle(.orange)
+        let preview = recorder.flow.livePreview(
+          route: recorder.options.route, text: recorder.text, draft: recorder.draft)
+        if phase != .idle, !preview.isEmpty {
+          Divider().overlay(.white.opacity(0.25))
+          Text(verbatim: preview)
+            .font(.system(size: 15, weight: .medium)).lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, maxHeight: 62, alignment: .bottomLeading)
+            .clipped()
+            .accessibilityIdentifier("livePreview")
         }
-        if recorder.busy {
-          Button("Cancel", systemImage: "xmark") { recorder.cancel() }.labelStyle(.iconOnly)
-        }
-      }.padding(.horizontal, 18).frame(width: 288, height: 56)
-        .foregroundStyle(.white).buttonStyle(.plain).background(Color.song, in: Capsule())
+      }
+      .padding(.horizontal, 16).padding(.vertical, 13)
+      .frame(width: width).fixedSize(horizontal: false, vertical: true)
+      .foregroundStyle(.white).buttonStyle(.plain)
+      .background(Color.song.gradient, in: RoundedRectangle(cornerRadius: 21))
+      .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { height in
+        CapturePanel.resize(height: height)
+      }
     }
   }
 #endif

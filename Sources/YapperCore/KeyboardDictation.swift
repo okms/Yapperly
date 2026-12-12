@@ -46,11 +46,7 @@ public struct KeyboardTake: Sendable {
   /// Each provider update replaces the previous hypothesis. Only finish can deliver text.
   public mutating func preview(_ transcript: Transcript, id: UUID) {
     guard self.id == id, streaming, phase == .listening || phase == .transcribing else { return }
-    let committed = transcript.text.suffix(256)
-    let draft = transcript.draft.suffix(256)
-    let space = !committed.isEmpty && !draft.isEmpty && committed.last?.isWhitespace == false
-      && draft.first?.isWhitespace == false && draft.first?.isPunctuation == false
-    previewText = String((String(committed) + (space ? " " : "") + draft).suffix(256))
+    previewText = Transcript.preview(text: transcript.text, draft: transcript.draft)
   }
 
   public mutating func finish(id: UUID) throws -> Data {

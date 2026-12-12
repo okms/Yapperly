@@ -141,7 +141,7 @@ final class Recorder {
       if let destination {
         appID = destination.bundleID
         shortcutResult = "Cancelled"
-        CapturePanel.show(self)
+        CapturePanel.show(self, on: destination.screen)
       }
     #endif
     let config = style.configured(options, for: appID)

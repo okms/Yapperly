@@ -22,6 +22,10 @@ public struct Flow: Sendable {
     phase = .finishing
     return true
   }
+  public func livePreview(route: Route, text: String, draft: String) -> String {
+    guard route.isLive, phase == .recording || phase == .finishing else { return "" }
+    return Transcript.preview(text: text, draft: draft)
+  }
   public func canExpire(_ token: UUID) -> Bool { phase == .finishing && id == token }
   public mutating func complete(_ token: UUID) -> Bool {
     guard phase == .finishing, id == token else { return false }
