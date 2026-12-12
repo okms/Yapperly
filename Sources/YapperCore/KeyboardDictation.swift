@@ -32,12 +32,15 @@ public struct KeyboardTake: Sendable {
     return token
   }
 
-  public mutating func append(_ frame: Data, id: UUID) throws {
+  public mutating func append(_ frame: Data, id: UUID, filtered: Data? = nil) throws {
     guard self.id == id, phase == .starting || phase == .listening else { return }
     guard !frame.isEmpty, frame.count.isMultiple(of: 2),
       frame.count <= Self.maximumBytes - byteCount else { throw Problem("Invalid or oversized recording.") }
     byteCount += frame.count
-    if !streaming { audio.append(frame) }
+    if !streaming {
+      let stored = filtered ?? frame
+      if !stored.isEmpty { audio.append(stored) }
+    }
     phase = .listening
   }
 
@@ -138,12 +141,20 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
       do {
         try Task.checkCancellation()
         try await socket.open(options, update: update)
+        var filter = PauseFilter()
         for try await frame in frames {
           try Task.checkCancellation()
-          try await socket.write(frame)
+          let audio = filter.consume(frame)
+          guard !audio.isEmpty else { continue }
+          try await socket.write(audio)
         }
         try Task.checkCancellation()
-        try await socket.write(Data(repeating: 0, count: 12_800))
+        guard filter.sentBytes > 0 else {
+          throw KeyboardNotice.noSpeech
+        }
+        if options.route.needsTrailingSilence, filter.trailingSilenceNeeded > 0 {
+          try await socket.write(Data(repeating: 0, count: filter.trailingSilenceNeeded))
+        }
         let text = try await socket.finish()
         await socket.close()
         return text
@@ -161,10 +172,12 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
   }) async throws -> String {
     guard !requiresSpeechAssets, !options.route.isLive, !pcm.isEmpty, pcm.count.isMultiple(of: 2)
     else { throw KeyboardNotice.audio }
+    let trimmed = PauseFilter.trim(pcm)
+    guard !trimmed.isEmpty else { throw KeyboardNotice.noSpeech }
     var parts = [String]()
-    for range in AudioSegments.ranges(in: pcm, seconds: 60) {
+    for range in AudioSegments.ranges(in: trimmed, seconds: 300) {
       try Task.checkCancellation()
-      parts.append(try await send(options, key, pcm.subdata(in: range)))
+      parts.append(try await send(options, key, trimmed[range]))
     }
     return parts.joined(separator: " ")
   }

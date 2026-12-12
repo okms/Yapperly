@@ -8,6 +8,7 @@ public enum Event: Sendable, Equatable {
   case ready
   case draft(String)
   case final(String)
+  case turnComplete
   case other
 }
 
@@ -49,17 +50,20 @@ public enum Wire {
       {
         return .draft(text)
       }
+      if content["turnComplete"] as? Bool == true {
+        return .turnComplete
+      }
     }
     return .other
   }
 
-  public static func wav(_ pcm: Data) -> Data {
-    var file = Data("RIFF".utf8)
+  private static func appendWAVHeader(pcmCount: Int, to buffer: inout Data) {
+    buffer.append(contentsOf: "RIFF".utf8)
     func word(_ n: Int, _ size: Int = 4) {
-      withUnsafeBytes(of: UInt32(n).littleEndian) { file.append(contentsOf: $0.prefix(size)) }
+      withUnsafeBytes(of: UInt32(n).littleEndian) { buffer.append(contentsOf: $0.prefix(size)) }
     }
-    word(pcm.count + 36)
-    file += Data("WAVEfmt ".utf8)
+    word(pcmCount + 36)
+    buffer.append(contentsOf: "WAVEfmt ".utf8)
     word(16)
     word(1, 2)
     word(1, 2)
@@ -67,9 +71,15 @@ public enum Wire {
     word(32000)
     word(2, 2)
     word(16, 2)
-    file += Data("data".utf8)
-    word(pcm.count)
-    return file + pcm
+    buffer.append(contentsOf: "data".utf8)
+    word(pcmCount)
+  }
+
+  public static func wav(_ pcm: Data) -> Data {
+    var file = Data(capacity: 44 + pcm.count)
+    appendWAVHeader(pcmCount: pcm.count, to: &file)
+    file.append(pcm)
+    return file
   }
 
   public static func endpoint(_ base: String) throws -> URL {
@@ -110,21 +120,45 @@ public enum Wire {
   }
 
   static func recording(
-    _ route: Route, model: String, base: String, languages: [String], pcm: Data
+    _ route: Route, model: String, base: String, languages: [String], pcm: Data,
+    encode: ((Data) -> EncodedAudio?)? = nil
   ) throws -> URLRequest {
     let id = try route.resolve(model)
     guard !route.isLocal else { throw Problem("Apple speech runs on this device.") }
-    let audio = wav(pcm)
     switch route {
     case .apple: throw Problem("Apple speech runs on this device.")
     case .live, .openAILive, .deepgramLive, .xaiLive: throw Problem("Live requires a WebSocket.")
     case .batch:
-      let input = ["type": "audio", "mime_type": "audio/wav", "data": audio.base64EncodedString()]
-      var body: Object = ["input": [input], "model": id, "store": false]
+      // Build JSON directly around base64 WAV bytes to avoid double-copying multi-MB strings.
+      let base64 = wav(pcm).base64EncodedData()
+      let modelData = try JSONSerialization.data(withJSONObject: [id])
+      let modelJSON = modelData.dropFirst().dropLast()
+      var suffix = Data()
       if !languages.isEmpty {
-        body["generation_config"] = ["transcription_config": ["language_codes": languages]]
+        let configData = try JSONSerialization.data(
+          withJSONObject: ["transcription_config": ["language_codes": languages]])
+        suffix.append(contentsOf: #","generation_config":"#.utf8)
+        suffix.append(configData)
       }
-      return try post("https://generativelanguage.googleapis.com/v1beta/interactions", body)
+      suffix.append(contentsOf: "}".utf8)
+      let prefix = Data(#"{"input":[{"type":"audio","mime_type":"audio/wav","data":""#.utf8)
+      let middle = Data(#""}],"model":"#.utf8)
+      let storeFlag = Data(#","store":false"#.utf8)
+      var body = Data(
+        capacity: prefix.count + base64.count + middle.count + modelJSON.count + storeFlag.count
+          + suffix.count)
+      body.append(prefix)
+      body.append(base64)
+      body.append(middle)
+      body.append(modelJSON)
+      body.append(storeFlag)
+      body.append(suffix)
+      var request = URLRequest(
+        url: try endpoint("https://generativelanguage.googleapis.com/v1beta/interactions"))
+      request.httpMethod = "POST"
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      request.httpBody = body
+      return request
     case .deepgramBatch:
       var items = [
         URLQueryItem(name: "model", value: id), URLQueryItem(name: "smart_format", value: "true"),
@@ -138,7 +172,7 @@ public enum Wire {
       var request = URLRequest(
         url: URL(string: "https://api.deepgram.com/v1/listen")!.appending(queryItems: items))
       request.httpMethod = "POST"
-      request.httpBody = audio
+      request.httpBody = wav(pcm)
       request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
       return request
     case .openAIBatch, .xaiBatch, .compatible:
@@ -149,14 +183,29 @@ public enum Wire {
         url = try endpoint(route == .openAIBatch ? "https://api.openai.com/v1" : base).appending(
           path: "audio/transcriptions")
       }
+      let compressed: EncodedAudio?
+      if route == .openAIBatch {
+        let encoder = encode ?? AudioEncoder.compressedForOpenAI
+        if let candidate = encoder(pcm), candidate.data.count < 44 + pcm.count {
+          compressed = candidate
+        } else {
+          compressed = nil
+        }
+      } else {
+        compressed = nil
+      }
       var request = URLRequest(url: url)
       request.httpMethod = "POST"
       let boundary = UUID().uuidString
       request.setValue(
         "multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
-      var body = Data()
+      let filename = compressed?.filename ?? "voice.wav"
+      let mimeType = compressed?.mimeType ?? "audio/wav"
+      let audioSize = compressed?.data.count ?? (44 + pcm.count)
+      let tail = "\r\n--\(boundary)--\r\n"
+      var body = Data(capacity: 512 + audioSize + tail.utf8.count)
       func field(_ name: String, _ value: String) {
-        body += Data(
+        body.append(contentsOf:
           "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n"
             .utf8)
       }
@@ -166,10 +215,17 @@ public enum Wire {
       } else if route == .openAIBatch && id == "gpt-transcribe" {
         for hint in languageHints(languages) { field("languages[]", hint) }
       }
-      body += Data(
-        "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+      body.append(contentsOf:
+        "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n"
           .utf8)
-      request.httpBody = body + audio + Data("\r\n--\(boundary)--\r\n".utf8)
+      if let compressed {
+        body.append(compressed.data)
+      } else {
+        appendWAVHeader(pcmCount: pcm.count, to: &body)
+        body.append(pcm)
+      }
+      body.append(contentsOf: tail.utf8)
+      request.httpBody = body
       return request
     }
   }

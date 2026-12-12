@@ -1,6 +1,30 @@
 import Foundation
 import Testing
-import YapperCore
+@testable import YapperCore
+
+@Test func openAIBatchUsesCompressedPayloadWhenSmallerAndFallsBackToWAV() throws {
+  let pcm = Data(repeating: 0x20, count: 32_000)
+  let compressed = EncodedAudio(data: Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]),
+    filename: "voice.m4a", mimeType: "audio/mp4")
+  let request = try Wire.recording(
+    .openAIBatch, model: "gpt-transcribe", base: "", languages: ["nb-NO", "en-US"], pcm: pcm,
+    encode: { _ in compressed })
+  let body = try #require(request.httpBody)
+  let text = String(decoding: body, as: UTF8.self)
+  #expect(text.contains("filename=\"voice.m4a\""))
+  #expect(text.contains("Content-Type: audio/mp4"))
+  #expect(text.contains("name=\"languages[]\"\r\n\r\nno\r\n"))
+  #expect(body.count < 1024)
+
+  // If the compressed container is larger than WAV (e.g. tiny audio), fall back to WAV.
+  let tiny = Data([1, 2, 3, 4])
+  let fallback = try Wire.recording(
+    .openAIBatch, model: "gpt-transcribe", base: "", languages: [], pcm: tiny,
+    encode: { _ in EncodedAudio(data: Data(repeating: 1, count: 200), filename: "voice.m4a", mimeType: "audio/mp4") })
+  let fallbackText = String(decoding: try #require(fallback.httpBody), as: UTF8.self)
+  #expect(fallbackText.contains("filename=\"voice.wav\""))
+  #expect(fallbackText.contains("Content-Type: audio/wav"))
+}
 
 @Test func liveWire() throws {
   let setup = try Wire.setup("models/custom", language: "nb-NO")

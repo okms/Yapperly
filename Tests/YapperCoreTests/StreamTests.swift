@@ -82,3 +82,17 @@ extension MockSocket {
     #expect(speech["languageCodes"] as? [String] == codes)
   }
 }
+
+@Test func geminiLiveReturnsImmediatelyOnTurnComplete() async throws {
+  #expect(try Wire.event(Data(#"{"serverContent":{"turnComplete":true}}"#.utf8)) == .turnComplete)
+  let mock = MockSocket([.ready, .final("Instant result."), .turnComplete])
+  let stream = StreamSession(channel: mock)
+  try await stream.open(Options())
+  try await stream.write(Data([0, 4]))
+  let start = ContinuousClock.now
+  let result = try await stream.finish()
+  let elapsed = ContinuousClock.now - start
+  #expect(result == "Instant result.")
+  #expect(elapsed < .milliseconds(250))
+  await stream.close()
+}

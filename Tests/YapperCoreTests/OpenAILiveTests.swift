@@ -97,3 +97,52 @@ private final class TranscriptCapture: @unchecked Sendable {
   let speech = try #require(input["transcription"] as? Wire.Object)
   #expect(speech["languages"] as? [String] == ["no", "en"])
 }
+
+@Test func openAILiveResamplesSlicesIdenticallyAndWakesImmediatelyOnCompletion() async throws {
+  let raw = Data([0, 0, 0xff, 0x7f, 0x00, 0x80, 0x10, 0x20, 0xfe, 0x7f, 0x01, 0x00])
+  let slice = raw[2..<10]
+  #expect(OpenAILive.resample16kTo24k(slice) == OpenAILive.resample16kTo24k(Data(slice)))
+
+  let channel = DelayedOpenAIChannel()
+  let live = OpenAILive(channel: channel)
+  var options = Options()
+  options.route = .openAILive
+  try await live.open(options)
+  try await live.write(Data([0, 4, 0, 252]))
+  let start = ContinuousClock.now
+  let finishTask = Task { try await live.finish() }
+  try await Task.sleep(for: .milliseconds(5))
+  await channel.push(#"{"type":"conversation.item.input_audio_transcription.completed","transcript":"fast"}"#)
+  let result = try await finishTask.value
+  let elapsed = ContinuousClock.now - start
+  #expect(result == "fast")
+  #expect(elapsed < .milliseconds(35))
+  await live.close()
+}
+
+private actor DelayedOpenAIChannel: OpenAIChannel {
+  private var queue: [String] = [
+    #"{"type":"session.created"}"#,
+    #"{"type":"session.updated"}"#,
+  ]
+  private var waiter: CheckedContinuation<String, Error>?
+  func push(_ text: String) {
+    if let waiter {
+      self.waiter = nil
+      waiter.resume(returning: text)
+    } else {
+      queue.append(text)
+    }
+  }
+  func send(_ text: String) {}
+  func receive() async throws -> String {
+    if !queue.isEmpty { return queue.removeFirst() }
+    return try await withCheckedThrowingContinuation { waiter = $0 }
+  }
+  func close() {
+    if let waiter {
+      self.waiter = nil
+      waiter.resume(throwing: CancellationError())
+    }
+  }
+}

@@ -62,6 +62,8 @@ actor OtherLive: LiveTransport {
   private var active = false
   private var finishing = false
   private var terminal = false
+  private var finishWaiter: CheckedContinuation<String, Error>?
+  private var finishTimeout: Task<Void, Never>?
 
   init(key: String) throws {
     guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -131,34 +133,67 @@ actor OtherLive: LiveTransport {
       try await socket.send(.string(#"{"type":"Finalize"}"#))
       try await socket.send(.string(#"{"type":"CloseStream"}"#))
     }
-    let start = ContinuousClock.now
-    while ContinuousClock.now - start < .seconds(8) {
-      if let failure { throw failure }
-      if terminal {
-        guard !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-          throw Problem("The provider returned no transcription.", reason: .noSpeech)
+    if let immediate = finishOutcome() { return try immediate.get() }
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        if let immediate = finishOutcome() {
+          continuation.resume(with: immediate)
+          return
         }
-        return transcript.text
+        finishWaiter = continuation
+        finishTimeout = Task { [weak self] in
+          do { try await Task.sleep(for: .seconds(8)) } catch { return }
+          await self?.expireFinish()
+        }
       }
-      try await Task.sleep(for: .milliseconds(50))
+    } onCancel: {
+      Task { await self.resolveFinish(.failure(CancellationError())) }
     }
-    socket.close()
-    throw Problem("The provider did not finish the transcription in time.", reason: .finalTimeout)
   }
 
   func close() async {
     active = false
+    finishing = false
+    resolveFinish(.failure(CancellationError()))
     reader?.cancel()
     reader = nil
     socket?.close()
     socket = nil
   }
 
+  private func finishOutcome() -> Result<String, Error>? {
+    if let failure { return .failure(failure) }
+    if terminal {
+      guard !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        return .failure(Problem("The provider returned no transcription.", reason: .noSpeech))
+      }
+      return .success(transcript.text)
+    }
+    return nil
+  }
+
+  private func expireFinish() {
+    socket?.close()
+    resolveFinish(
+      .failure(Problem("The provider did not finish the transcription in time.", reason: .finalTimeout)))
+  }
+
+  private func resolveFinish(_ result: Result<String, Error>) {
+    finishTimeout?.cancel()
+    finishTimeout = nil
+    guard let waiter = finishWaiter else { return }
+    finishWaiter = nil
+    waiter.resume(with: result)
+  }
+
   private func accept(_ event: OtherProviderEvent) {
     guard active || finishing else { return }
     switch event {
     case .ready:
-      if finishing && provider == .deepgram { terminal = true }
+      if finishing && provider == .deepgram {
+        terminal = true
+        if let outcome = finishOutcome() { resolveFinish(outcome) }
+      }
     case .ignored:
       return
     case .partial(let text, let isFinal):
@@ -174,6 +209,7 @@ actor OtherLive: LiveTransport {
       draft = ""
       publish()
       terminal = true
+      if finishing, let outcome = finishOutcome() { resolveFinish(outcome) }
     }
   }
 
@@ -187,8 +223,10 @@ actor OtherLive: LiveTransport {
   private func receiveFailed(_ error: Error, closeCode: URLSessionWebSocketTask.CloseCode) {
     if finishing && provider == .deepgram && closeCode == .normalClosure {
       terminal = true
+      if let outcome = finishOutcome() { resolveFinish(outcome) }
     } else if !terminal && !(error is CancellationError) {
       failure = error
+      if finishing { resolveFinish(.failure(error)) }
     }
   }
 

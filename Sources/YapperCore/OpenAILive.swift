@@ -40,6 +40,8 @@ actor OpenAILive: LiveTransport {
   private var phase: Phase = .new
   private var update: @Sendable (Transcript) -> Void = { _ in }
   private var resampler = StreamingUpsampler24()
+  private var finishWaiter: CheckedContinuation<String, Error>?
+  private var finishTimeout: Task<Void, Never>?
   private enum Phase { case new, connecting, active, finishing, closed }
 
   init(key: String) throws { channel = try OpenAIWebSocket(key: key) }
@@ -98,9 +100,8 @@ actor OpenAILive: LiveTransport {
     if let failure { throw failure }
     guard phase == .active else { throw Problem("OpenAI Live connection unavailable.") }
     let audio = resampler.convert(pcm)
-    let append = try Wire.json([
-      "type": "input_audio_buffer.append", "audio": audio.base64EncodedString(),
-    ])
+    guard !audio.isEmpty else { return }
+    let append = #"{"type":"input_audio_buffer.append","audio":""# + audio.base64EncodedString() + #""}"#
     try await channel.send(append)
   }
 
@@ -108,25 +109,55 @@ actor OpenAILive: LiveTransport {
     guard phase == .active else { throw Problem("OpenAI Live connection unavailable.") }
     if let failure { throw failure }
     phase = .finishing
-    try await channel.send(Wire.json(["type": "input_audio_buffer.commit"]))
-    let deadline = ContinuousClock.now + .seconds(12)
-    while ContinuousClock.now < deadline {
-      guard phase == .finishing else { throw CancellationError() }
-      if let failure { throw failure }
-      if !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        return transcript.text
-      }
-      try await Task.sleep(for: .milliseconds(40))
+    try await channel.send(#"{"type":"input_audio_buffer.commit"}"#)
+    if let failure { throw failure }
+    if !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return transcript.text
     }
-    throw Problem("No final OpenAI transcription arrived. Check the connection and retry.", reason: .finalTimeout)
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        if phase != .finishing {
+          continuation.resume(throwing: CancellationError())
+          return
+        }
+        if let failure {
+          continuation.resume(throwing: failure)
+          return
+        }
+        if !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          continuation.resume(returning: transcript.text)
+          return
+        }
+        finishWaiter = continuation
+        finishTimeout = Task { [weak self] in
+          do { try await Task.sleep(for: .seconds(12)) } catch { return }
+          await self?.resolveFinish(
+            .failure(
+              Problem(
+                "No final OpenAI transcription arrived. Check the connection and retry.",
+                reason: .finalTimeout)))
+        }
+      }
+    } onCancel: {
+      Task { await self.resolveFinish(.failure(CancellationError())) }
+    }
   }
 
   func close() async {
     guard phase != .closed else { return }
     phase = .closed
+    resolveFinish(.failure(CancellationError()))
     reader?.cancel()
     reader = nil
     await channel.close()
+  }
+
+  private func resolveFinish(_ result: Result<String, Error>) {
+    finishTimeout?.cancel()
+    finishTimeout = nil
+    guard let waiter = finishWaiter else { return }
+    finishWaiter = nil
+    waiter.resume(with: result)
   }
 
   private func receiveWithTimeout() async throws -> String {
@@ -161,7 +192,9 @@ actor OpenAILive: LiveTransport {
       let object = try Self.object(text)
       let type = object["type"] as? String ?? ""
       if type == "error" || object["error"] != nil {
-        failure = Problem("OpenAI transcription failed. Check the API key, model and connection.")
+        let error = Problem("OpenAI transcription failed. Check the API key, model and connection.")
+        failure = error
+        resolveFinish(.failure(error))
         return
       }
       switch type {
@@ -174,16 +207,27 @@ actor OpenAILive: LiveTransport {
         let final = object["transcript"] as? String ?? ""
         transcript.accept(.final(final))
         update(transcript)
+        if phase == .finishing && !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          resolveFinish(.success(transcript.text))
+        }
       case "conversation.item.input_audio_transcription.failed":
-        failure = Problem(
+        let error = Problem(
           "OpenAI could not transcribe the audio. Check the selected model and retry.")
+        failure = error
+        resolveFinish(.failure(error))
       default: break
       }
-    } catch { failure = error }
+    } catch {
+      failure = error
+      resolveFinish(.failure(error))
+    }
   }
 
   private func failed(_ error: Error) {
-    if phase == .active || phase == .finishing { failure = error }
+    if phase == .active || phase == .finishing {
+      failure = error
+      resolveFinish(.failure(error))
+    }
   }
 
   private static func object(_ text: String) throws -> Wire.Object {
@@ -208,27 +252,48 @@ private struct StreamingUpsampler24 {
   mutating func convert(_ pcm: Data) -> Data {
     let count = pcm.count / 2
     guard count > 0 else { return Data() }
-    let incoming: [Int16] = stride(from: 0, to: count * 2, by: 2).map { offset in
-      Int16(bitPattern: UInt16(pcm[offset]) | UInt16(pcm[offset + 1]) << 8)
-    }
-    let start = max(0, totalInput - (previous == nil ? 0 : 1))
-    var samples = incoming
-    if let previous { samples.insert(previous, at: 0) }
+    let hasPrevious = previous != nil
+    let prevValue = Int(previous ?? 0)
+    let firstNewIndex = totalInput
     totalInput += count
     let lastIndex = totalInput - 1
-    var output = Data()
-    while nextOutputNumerator / 3 <= lastIndex {
-      let leftIndex = nextOutputNumerator / 3
-      let fraction = nextOutputNumerator % 3
-      if fraction > 0 && leftIndex + 1 > lastIndex { break }
-      let left = Int(samples[leftIndex - start])
-      let right = fraction == 0 ? left : Int(samples[leftIndex + 1 - start])
-      let value = Int16(clamping: (left * (3 - fraction) + right * fraction) / 3)
-      output.append(UInt8(truncatingIfNeeded: value))
-      output.append(UInt8(truncatingIfNeeded: UInt16(bitPattern: value) >> 8))
-      nextOutputNumerator += 2
+
+    // Exact upper bound on output samples for this chunk (ratio 3/2).
+    let maxOutNumerator = lastIndex * 3
+    let outCount: Int
+    if nextOutputNumerator <= maxOutNumerator {
+      outCount = (maxOutNumerator - nextOutputNumerator) / 2 + 1
+    } else {
+      outCount = 0
     }
-    previous = incoming.last
+
+    var output = Data(count: outCount * 2)
+    var written = 0
+    pcm.withUnsafeBytes { src in
+      output.withUnsafeMutableBytes { dst in
+        func sample(at index: Int) -> Int {
+          if index < firstNewIndex {
+            return hasPrevious ? prevValue : 0
+          }
+          let offset = (index - firstNewIndex) * 2
+          return Int(Int16(littleEndian: src.loadUnaligned(fromByteOffset: offset, as: Int16.self)))
+        }
+        while nextOutputNumerator / 3 <= lastIndex {
+          let leftIndex = nextOutputNumerator / 3
+          let fraction = nextOutputNumerator % 3
+          if fraction > 0 && leftIndex + 1 > lastIndex { break }
+          let left = sample(at: leftIndex)
+          let right = fraction == 0 ? left : sample(at: leftIndex + 1)
+          let value = Int16(clamping: (left * (3 - fraction) + right * fraction) / 3).littleEndian
+          dst.storeBytes(of: value, toByteOffset: written, as: Int16.self)
+          written += 2
+          nextOutputNumerator += 2
+        }
+      }
+      previous = Int16(
+        littleEndian: src.loadUnaligned(fromByteOffset: (count - 1) * 2, as: Int16.self))
+    }
+    if written != output.count { output.count = written }
     return output
   }
 }
