@@ -14,18 +14,27 @@
       get { preferences?.object(forKey: "microphoneAllowed") as? Bool }
       set { preferences?.set(newValue, forKey: "microphoneAllowed") }
     }
-    // Only this opaque revision and a public route label go in preferences. The
-    // credential and its exact destination are one device-only Keychain item.
-    private struct Selection: Codable {
-      let revision: UUID
-      let route: Route
-    }
-    private static var selection: Selection? {
-      guard let data = preferences?.data(forKey: "keyboardSelection") else { return nil }
-      return try? JSONDecoder().decode(Selection.self, from: data)
+    // The app publishes labels only. Keep the keyboard override separate so a
+    // delayed tap can never overwrite a newer catalog or restore a revoked key.
+    private static var selection: KeyboardMenu? {
+      guard let preferences, let data = preferences.data(forKey: "keyboardSelection"),
+        let menu = try? JSONDecoder().decode(KeyboardMenu.self, from: data) else { return nil }
+      guard let override = preferences.data(forKey: "keyboardOverride"),
+        let picked = try? JSONDecoder().decode(KeyboardMenu.self, from: override),
+        picked.publication == menu.publication, picked.choices == menu.choices else { return menu }
+      return picked
     }
     static var keyboardRoute: Route? { selection?.route }
     static var keyboardRevision: UUID? { selection?.revision }
+    static var keyboardChoices: [KeyboardChoice] { selection?.choices ?? [] }
+    static var hasPublishedKeyboard: Bool { preferences?.data(forKey: "keyboardSelection") != nil }
+
+    static func selectKeyboard(_ route: Route, revision: UUID) throws {
+      guard let preferences, var menu = selection else { throw KeyboardNotice.setup }
+      try menu.select(route, revision: revision)
+      preferences.set(try JSONEncoder().encode(menu), forKey: "keyboardOverride")
+      keyboardNotice = nil
+    }
 
     private static func providerQuery() throws -> [String: Any] {
       guard let group = Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String else {
@@ -38,37 +47,43 @@
       ]
     }
 
-    static func keyboardProvider() throws -> KeyboardProvider {
-      guard let selection else { throw KeyboardNotice.setup }
+    private static func profiles(for menu: KeyboardMenu) throws -> [KeyboardProvider] {
       var query = try providerQuery()
-      query[kSecAttrAccount as String] = selection.revision.uuidString
+      query[kSecAttrAccount as String] = menu.publication.uuidString
       query[kSecReturnData as String] = true
       var value: CFTypeRef?
       guard SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess,
         let data = value as? Data,
-        let provider = try? JSONDecoder().decode(KeyboardProvider.self, from: data),
-        provider.options.route == selection.route else { throw KeyboardNotice.setup }
-      return provider
+        let profiles = try? JSONDecoder().decode([KeyboardProvider].self, from: data)
+      else { throw KeyboardNotice.setup }
+      return profiles
+    }
+
+    static func keyboardProvider() throws -> KeyboardProvider {
+      guard let menu = selection else { throw KeyboardNotice.setup }
+      return try menu.provider(in: profiles(for: menu))
     }
 
     static func clearProvider() throws {
-      preferences?.removeObject(forKey: "keyboardSelection")
       let query = try providerQuery()
       let result = SecItemDelete(query as CFDictionary)
       guard result == errSecSuccess || result == errSecItemNotFound else { throw KeyboardNotice.setup }
+      preferences?.removeObject(forKey: "keyboardSelection")
+      preferences?.removeObject(forKey: "keyboardOverride")
     }
 
-    static func publish(_ provider: KeyboardProvider) throws {
+    static func publish(_ providers: [KeyboardProvider]) throws {
       guard let preferences else { throw KeyboardNotice.setup }
-      if (try? keyboardProvider()) == provider { return }
+      if let menu = selection, menu.choices == providers.map(\.choice),
+        (try? profiles(for: menu)) == providers { return }
+      let menu = try KeyboardMenu(profiles: providers)
       try clearProvider()
-      let selection = Selection(revision: UUID(), route: provider.options.route)
       var query = try providerQuery()
-      query[kSecAttrAccount as String] = selection.revision.uuidString
+      query[kSecAttrAccount as String] = menu.publication.uuidString
       query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-      query[kSecValueData as String] = try JSONEncoder().encode(provider)
+      query[kSecValueData as String] = try JSONEncoder().encode(providers)
       guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw KeyboardNotice.setup }
-      preferences.set(try JSONEncoder().encode(selection), forKey: "keyboardSelection")
+      preferences.set(try JSONEncoder().encode(menu), forKey: "keyboardSelection")
       keyboardNotice = nil
     }
 

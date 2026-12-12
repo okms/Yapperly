@@ -54,11 +54,10 @@ final class Recorder {
       if #available(iOS 26.0, *) {
         do {
           if !hasKey {
-            if Bridge.keyboardRoute != nil { try Bridge.clearProvider() }
+            if Bridge.hasPublishedKeyboard { try Bridge.clearProvider() }
             publishedSettings = nil
-          } else if publishedSettings != options || Bridge.keyboardRoute != options.route {
-            let key = options.route.isLocal ? "" : try Vault.read(options.account)
-            try Bridge.publish(KeyboardProvider(options, key: key))
+          } else if publishedSettings != options || Bridge.keyboardRoute == nil {
+            try Bridge.publish(options.keyboardProfiles(key: Vault.read))
             publishedSettings = options
           }
         } catch {

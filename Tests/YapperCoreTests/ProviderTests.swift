@@ -169,3 +169,21 @@ import Testing
   }
   #expect(local.map(\.choice.route) == [.apple])
 }
+
+@Test func keyboardShortcutSelectionRejectsStaleMenusAndUnknownRoutes() throws {
+  let profiles = try Options().keyboardProfiles { _ in "fixture" }
+  var menu = try KeyboardMenu(profiles: profiles)
+  let original = menu.revision
+  #expect(menu.route == .live)
+  try menu.select(.live, revision: original)
+  #expect(menu.revision == original)
+  #expect(throws: KeyboardNotice.self) { try menu.select(.compatible, revision: original) }
+  try menu.select(.batch, revision: original)
+  #expect(menu.route == .batch)
+  #expect(menu.revision != original)
+  #expect(throws: KeyboardNotice.self) { try menu.select(.live, revision: original) }
+  #expect(try menu.provider(in: profiles).options.route == .batch)
+  #expect(throws: KeyboardNotice.self) { try menu.provider(in: [profiles[0]]) }
+  let encoded = try JSONEncoder().encode(menu)
+  #expect(!String(decoding: encoded, as: UTF8.self).contains("fixture"))
+}

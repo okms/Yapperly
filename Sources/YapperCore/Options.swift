@@ -205,3 +205,36 @@ extension Options {
     return profiles
   }
 }
+
+/// A new publication rotates the Keychain identifier. An idle switch changes only
+/// the revision, so old menu actions and in-flight takes can detect the change.
+public struct KeyboardMenu: Codable, Sendable {
+  public let publication: UUID
+  public let choices: [KeyboardChoice]
+  public private(set) var revision: UUID
+  public private(set) var route: Route
+
+  public init(profiles: [KeyboardProvider]) throws {
+    guard let first = profiles.first else { throw KeyboardNotice.setup }
+    publication = UUID()
+    revision = publication
+    choices = profiles.map(\.choice)
+    route = first.options.route
+  }
+
+  public mutating func select(_ route: Route, revision: UUID) throws {
+    guard self.revision == revision, choices.contains(where: { $0.route == route }) else {
+      throw KeyboardNotice.setup
+    }
+    guard self.route != route else { return }
+    self.route = route
+    self.revision = UUID()
+  }
+
+  public func provider(in profiles: [KeyboardProvider]) throws -> KeyboardProvider {
+    guard profiles.map(\.choice) == choices,
+      let provider = profiles.first(where: { $0.options.route == route })
+    else { throw KeyboardNotice.setup }
+    return provider
+  }
+}
