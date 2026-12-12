@@ -31,11 +31,10 @@ struct Welcome: View {
         VStack(spacing: 0) {
           banner.clipShape(RoundedRectangle(cornerRadius: 25)).padding(.horizontal, 16).padding(
             .top, 10)
-          VStack(alignment: .leading, spacing: 20) {
+          VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
               Text("Set up dictation").font(.system(.title, design: .rounded, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
-              Text("Choose where to send your voice.").foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 10) {
               HStack {
@@ -45,6 +44,8 @@ struct Welcome: View {
                   ForEach(Route.allCases, id: \.self) { route in Text(route.label).tag(route) }
                 }.labelsHidden().fixedSize(horizontal: false, vertical: true).tint(ink)
               }
+              DictationLanguages(selection: $draft.languageChoices, onDevice: usesLocalSpeech)
+                .font(.subheadline).frame(minHeight: 40)
               if draft.route == .compatible {
                 TextField("HTTPS base URL including /v1", text: $draft.base).textFieldStyle(
                   .roundedBorder
@@ -109,7 +110,7 @@ struct Welcome: View {
                 systemImage: usesLocalSpeech ? "iphone.and.arrow.forward" : "paperplane")
               if !usesLocalSpeech {
                 Label(
-                  "Your key is saved in Keychain and sent only to your provider. Usage may cost money.",
+                  keyDisclosure,
                   systemImage: "lock")
               }
             }.foregroundStyle(.primary.opacity(0.8)).font(.subheadline).fixedSize(
@@ -150,6 +151,14 @@ struct Welcome: View {
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: draft.route)
   }
 
+  private var keyDisclosure: String {
+    #if os(iOS)
+      "The app and keyboard use your key from Keychain to send audio to your provider. Usage may cost money."
+    #else
+      "Your key is saved in Keychain and sent only to your provider. Usage may cost money."
+    #endif
+  }
+
   private var banner: some View {
     HStack(spacing: 10) {
       Image("Songbird").resizable().frame(width: 68, height: 68)
@@ -164,7 +173,7 @@ struct Welcome: View {
           .background(.white.opacity(0.17), in: Capsule())
       }.buttonStyle(.plain)
         .accessibilityHint("Explore Yapperly without adding a key")
-    }.foregroundStyle(.white).padding(.horizontal, 20).frame(minHeight: 118)
+    }.foregroundStyle(.white).padding(.horizontal, 20).frame(minHeight: 94)
       .background {
         ZStack {
           LinearGradient(

@@ -139,7 +139,6 @@ struct Studio: View {
   @Environment(\.colorScheme) var scheme
   @Environment(\.scenePhase) private var lifecycle
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @AppStorage("keyboardGuideSeen") private var keyboardGuideSeen = false
   #if os(macOS)
     @AppStorage("dictationKey") private var shortcutKey = DictationKey.command
     @AppStorage("dictationMode") private var shortcutMode = DictationMode.both
@@ -187,7 +186,7 @@ struct Studio: View {
     case .settings: "Allow microphone access in Settings, then return here to start."
     case .restricted: "Device restrictions prevent recording. You can still edit and copy text."
     case .request:
-      "Start to allow microphone access and begin recording. " + recorder.options.disclosure
+      "Allow microphone access to dictate. " + recorder.options.disclosure
     case .record: recorder.options.disclosure
     }
   }
@@ -233,8 +232,7 @@ struct Studio: View {
                   recorder.showingSetup = true
                 }
               } else {
-                Button("Record with selected provider", systemImage: "mic.fill") {
-                  keyboardGuideSeen = true
+                Button("Record from the app instead", systemImage: "mic.fill") {
                   recorder.showingExtras = false
                   recorder.start(keyboard: true)
                 }.disabled(recorder.consent.next != .record && recorder.consent.next != .request)
@@ -245,7 +243,9 @@ struct Studio: View {
                 .font(.footnote).foregroundStyle(.secondary)
               }
             }
-            if #available(iOS 26.0, *) { Section { KeyboardSetup() } }
+            if #available(iOS 26.0, *), recorder.options.route.isLocal {
+              Section { KeyboardSetup(languages: recorder.options.languageChoices) }
+            }
           #endif
         }.formStyle(.grouped).navigationTitle("Dictate in other apps")
           .toolbar {
@@ -329,15 +329,8 @@ struct Studio: View {
         }.font(.callout).buttonStyle(.borderless).disabled(recorder.busy)
       #else
         if !recorder.busy {
-          Button(
-            keyboardGuideSeen ? "Start keyboard recording" : "Use the Yapperly keyboard",
-            systemImage: "keyboard"
-          ) {
-            if !keyboardGuideSeen {
-              recorder.showingExtras = true
-            } else {
-              recorder.start(keyboard: true)
-            }
+          Button("Use the Yapperly keyboard", systemImage: "keyboard") {
+            recorder.showingExtras = true
           }
           .font(.subheadline.weight(.medium))
           .keyboardShortcut("d", modifiers: [.command, .shift])
@@ -463,6 +456,18 @@ struct Studio: View {
         .keyboardShortcut(.return, modifiers: [.command])
         #endif
       }.buttonStyle(.plain)
+      #if os(iOS)
+        if phase == .idle && recorder.consent.next == .request {
+          Button("Allow microphone for the keyboard", systemImage: "keyboard") {
+            Task {
+              _ = await AccessGuide.requestMicrophone()
+              recorder.refreshAccess()
+            }
+          }
+          .buttonStyle(.borderless).foregroundStyle(.white).font(.subheadline.weight(.medium))
+          .accessibilityHint("Requests access without starting a recording")
+        }
+      #endif
     }.padding(20).foregroundStyle(.white)
       .background(
         LinearGradient(

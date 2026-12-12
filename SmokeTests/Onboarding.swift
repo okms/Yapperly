@@ -9,6 +9,21 @@ final class Onboarding: XCTestCase {
       app.launch()
       XCTAssertTrue(app.buttons["Later"].waitForExistence(timeout: 8))
       XCTAssertTrue(app.descendants(matching: .any)["providerKeyHelp"].exists)
+      let languages = app.buttons["dictationLanguages"]
+      XCTAssertTrue(languages.waitForExistence(timeout: 4))
+      languages.tap()
+      let norwegian = app.buttons["spokenLanguage.nb-NO"]
+      let english = app.buttons["spokenLanguage.en-US"]
+      let automatic = app.buttons["spokenLanguage.auto"]
+      XCTAssertTrue(norwegian.waitForExistence(timeout: 4))
+      XCTAssertTrue(norwegian.isSelected && english.isSelected)
+      automatic.tap()
+      XCTAssertTrue(automatic.isSelected)
+      norwegian.tap()
+      XCTAssertTrue(norwegian.isSelected && !english.isSelected)
+      english.tap()
+      XCTAssertTrue(norwegian.isSelected && english.isSelected)
+      app.buttons["Done"].tap()
       app.buttons["gemini-transcribe-live-1"].firstMatch.tap()
       let browse = app.buttons["browseModels"]
       XCTAssertTrue(browse.waitForExistence(timeout: 4))

@@ -70,6 +70,8 @@ struct ExtrasGuide: View {
   @State private var speech = AccessGuide.speechAuthorized
   #if os(macOS)
     @State private var trusted = AXIsProcessTrusted()
+  #else
+    @State private var notice: KeyboardNotice?
   #endif
 
   var body: some View {
@@ -126,6 +128,15 @@ struct ExtrasGuide: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       Spacer(minLength: 4)
+      #if os(iOS)
+        if microphone == .unknown {
+          Button("Allow") {
+            Task { microphone = await AccessGuide.requestMicrophone() }
+          }
+          .buttonStyle(.bordered).controlSize(.small)
+          .accessibilityLabel("Allow microphone")
+        }
+      #endif
       if microphone == .denied {
         Button("Settings") { AccessGuide.openMicrophoneSettings() }
           .buttonStyle(.bordered)
@@ -148,7 +159,7 @@ struct ExtrasGuide: View {
         Text("In Settings, tap Keyboards. Turn on Yapperly, then Allow Full Access.")
           .font(.subheadline)
         Text(
-          "Full Access permits network access and lets the keyboard share transcripts with Yapperly. Only the main app uses your API key. On iOS 26 or later, Dictate records in the keyboard and transcribes on this device."
+          "Full Access lets the keyboard use the network and share results with Yapperly. With a cloud provider, the keyboard uses the saved Keychain key to send your audio to that provider. Usage may cost money."
         )
         .font(.footnote).foregroundStyle(.secondary)
         Button {
@@ -164,9 +175,13 @@ struct ExtrasGuide: View {
         )
         .font(.caption).foregroundStyle(.secondary)
         Text(
-          "Hold the globe key in a text field and choose Yapperly. Tap Dictate, speak, then tap Finish and insert. For your configured provider or earlier iOS versions, start in Yapperly or use Toggle Yapperly Dictation in Shortcuts."
+          "On iOS 26 or later, hold the globe key and choose Yapperly. Tap Dictate, speak, then tap Finish and insert. On earlier versions, start in Yapperly or use Shortcuts."
         )
         .font(.subheadline).padding(.top, 6)
+        if let notice {
+          Text("Last keyboard status").font(.caption.bold())
+          Text(notice.localizedDescription).font(.footnote).textSelection(.enabled)
+        }
       }.fixedSize(horizontal: false, vertical: true)
     }
   #else
@@ -222,6 +237,8 @@ struct ExtrasGuide: View {
     speech = AccessGuide.speechAuthorized
     #if os(macOS)
       trusted = AXIsProcessTrusted()
+    #else
+      notice = Bridge.keyboardNotice
     #endif
   }
 }
@@ -229,25 +246,21 @@ struct ExtrasGuide: View {
 #if os(iOS)
 @available(iOS 26.0, *)
 struct KeyboardSetup: View {
-  @Environment(\.scenePhase) private var phase
-  @State private var notice: KeyboardNotice?
-  @State private var language = Bridge.keyboardLocale.identifier
+  let languages: [String]
   @State private var preparing = false
   @State private var message = ""
+  private var locale: Locale {
+    languages.first.map { Locale(identifier: $0) } ?? .current
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("On-device keyboard language").font(.subheadline.bold())
-      if let notice {
-        Text("Last keyboard status").font(.caption.bold())
-        Text(notice.localizedDescription).font(.footnote).textSelection(.enabled)
-      }
-      TextField("Language code, e.g. nb-NO", text: $language)
-        .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
-        .disabled(preparing).onChange(of: language) { message = "" }
-      Text("Prepare downloads Apple speech support if needed and requests microphone access. Keyboard dictation skips cloud cleanup and history.")
+      Text("On-device keyboard").font(.subheadline.bold())
+      let name = Locale.current.localizedString(forIdentifier: locale.identifier) ?? "your device language"
+      Text("Prepare Apple speech for \(name). This may download a speech model. Change the language under Voice in Yapperly Settings.")
         .font(.footnote).foregroundStyle(.secondary)
       Button(preparing ? "Preparing…" : "Prepare keyboard dictation") {
-        let locale = Locale(identifier: language.trimmingCharacters(in: .whitespacesAndNewlines))
+        let chosen = locale
         preparing = true
         message = ""
         Task {
@@ -256,17 +269,12 @@ struct KeyboardSetup: View {
             guard await AccessGuide.requestMicrophone() == .allowed else {
               throw Problem("Allow microphone access for Yapperly in Settings.")
             }
-            try await KeyboardSpeech.prepare(locale: locale)
-            Bridge.keyboardLocale = locale
+            try await KeyboardSpeech.prepare(locale: chosen)
             message = "Ready for on-device dictation."
           } catch { message = error.localizedDescription }
         }
-      }.disabled(preparing || language.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }.disabled(preparing)
       if !message.isEmpty { Text(message).font(.footnote) }
-    }
-    .onAppear { notice = Bridge.keyboardNotice }
-    .onChange(of: phase) { _, value in
-      if value == .active { notice = Bridge.keyboardNotice }
     }
   }
 }

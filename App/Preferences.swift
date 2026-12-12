@@ -74,16 +74,29 @@ struct Preferences: View {
           Picker("Provider", selection: $options.route) {
             ForEach(Route.allCases, id: \.self) { route in Text(route.label).tag(route) }
           }
+          DictationLanguages(selection: $options.languageChoices, onDevice: options.route.isLocal)
           if options.route.isLocal {
             Text("On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets.")
               .font(.footnote).foregroundStyle(.secondary)
+            #if os(iOS)
+              if #available(iOS 26.0, *) {
+                KeyboardSetup(languages: options.languageChoices).id(options.localLanguage)
+              }
+            #endif
           } else {
             TextField("Speech model", text: $options.model)
             ModelBrowser(options: options, model: $options.model) { try key(options.account) }
           }
-          TextField(
-            "Language (blank for auto)", text: $options.language, prompt: Text("e.g. nb-NO"))
           Text(options.disclosure).font(.footnote).foregroundStyle(.secondary)
+        }
+        Section("Keys on this device") {
+          if usesOther {
+            TextField("API base (include /v1)", text: $options.base)
+            Text(
+              "Use only a trusted HTTPS endpoint. Custom requests send your endpoint key to this address."
+            ).font(.footnote).foregroundStyle(.secondary)
+          }
+          ForEach(accounts, id: \.self) { account in keyControls(account) }
         }
         Section("Text") {
           Toggle("Clean up after dictation", isOn: $options.polish)
@@ -98,15 +111,6 @@ struct Preferences: View {
             Text("The text provider receives your transcript and instructions.").font(.footnote)
               .foregroundStyle(.secondary)
           }
-        }
-        Section("Keys on this device") {
-          if usesOther {
-            TextField("API base (include /v1)", text: $options.base)
-            Text(
-              "Use only a trusted HTTPS endpoint. Custom requests send your endpoint key to this address."
-            ).font(.footnote).foregroundStyle(.secondary)
-          }
-          ForEach(accounts, id: \.self) { account in keyControls(account) }
         }
         Section {
           Button("Test connection", systemImage: "network") { Task { await check() } }
@@ -123,9 +127,6 @@ struct Preferences: View {
           }
         }
         Section("Access") { ExtrasGuide(showSpeech: options.route.isLocal) }
-        #if os(iOS)
-          if #available(iOS 26.0, *) { Section { KeyboardSetup() } }
-        #endif
       }
       .formStyle(.grouped)
       .autocorrectionDisabled()
@@ -246,6 +247,7 @@ struct Preferences: View {
           rollback.append { try Vault.save(previous, for: account) }
         }
         try TransactionalCommit.run(operations: operations, rollback: rollback)
+        recorder.refreshAccess()
       #endif
       recorder.notice = ""
       dismiss()
@@ -263,7 +265,7 @@ struct Preferences: View {
       for check in options.connectionChecks {
         switch check {
         case .localSpeech:
-          try await LocalSpeech.preflight(language: options.language)
+          try await LocalSpeech.preflight(language: options.localLanguage)
         case .live:
           let connection = try Client.live(options.route, key: key(options.account))
           do { try await connection.open(options) { _ in } } catch {
@@ -287,6 +289,135 @@ struct Preferences: View {
       failed = true
       message = error.localizedDescription
     }
+  }
+}
+
+struct DictationLanguages: View {
+  @Binding var selection: [String]
+  let onDevice: Bool
+  @State private var presented = false
+  @Environment(\.locale) private var locale
+
+  private func name(_ id: String) -> String {
+    switch id {
+    case "nb-NO": return locale.localizedString(forLanguageCode: "nb") ?? "Norwegian Bokmål"
+    case "en-US": return locale.localizedString(forLanguageCode: "en") ?? "English"
+    default: return locale.localizedString(forIdentifier: id) ?? id
+    }
+  }
+
+  private var summary: String {
+    guard let first = selection.first else { return "Auto" }
+    if onDevice { return name(first) }
+    return selection.map(name).joined(separator: " + ")
+  }
+
+  var body: some View {
+    Button {
+      presented = true
+    } label: {
+      HStack {
+        Text(onDevice ? "Language" : "Languages")
+        Spacer(minLength: 8)
+        Text(summary).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+      }.contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(onDevice ? "Language" : "Languages")
+    .accessibilityValue(summary)
+    .accessibilityIdentifier("dictationLanguages")
+    .sheet(isPresented: $presented) {
+      LanguageList(selection: $selection, onDevice: onDevice)
+    }
+  }
+}
+
+private struct LanguageList: View {
+  @Binding var selection: [String]
+  let onDevice: Bool
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.locale) private var locale
+  @State private var search = ""
+
+  private let pinned = ["nb-NO", "en-US"]
+  private var visibleChoices: [String] {
+    onDevice ? Array(selection.prefix(1)) : selection
+  }
+  private var featured: [String] {
+    pinned + visibleChoices.filter { !pinned.contains($0) }
+  }
+  private func name(_ id: String) -> String {
+    locale.localizedString(forIdentifier: id) ?? id
+  }
+  private static let locales: Set<String> = Set(
+    Locale.availableIdentifiers.compactMap { identifier -> String? in
+      let language = Locale(identifier: identifier).language
+      guard let code = language.languageCode?.identifier, code.count == 2,
+        let region = language.region?.identifier, region.count == 2 else { return nil }
+      return code + "-" + region
+    }
+  )
+
+  private var others: [String] {
+    Self.locales.subtracting(featured)
+      .map { (code: $0, label: name($0)) }
+      .filter { search.isEmpty || $0.label.localizedCaseInsensitiveContains(search) }
+      .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+      .map(\.code)
+  }
+
+  var body: some View {
+    NavigationStack {
+      List {
+        Section {
+          row(nil)
+          ForEach(featured, id: \.self) { id in
+            if visibleChoices.contains(id) || search.isEmpty || name(id).localizedCaseInsensitiveContains(search) {
+              row(id)
+            }
+          }
+        } footer: {
+          Text(onDevice
+            ? "On-device dictation uses one language. Auto uses your device language."
+            : "Choose up to two languages. Tap a checked language to remove it. Providers without support for two languages use automatic detection.")
+        }
+        Section("More languages") {
+          ForEach(others, id: \.self) { id in row(id) }
+        }
+      }
+      .navigationTitle("Dictation languages")
+      .searchable(text: $search, prompt: "Find a language")
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+      }
+    }
+    #if os(macOS)
+      .frame(width: 420, height: 480)
+    #endif
+  }
+
+  private func row(_ id: String?) -> some View {
+    let checked = id.map { visibleChoices.contains($0) } ?? visibleChoices.isEmpty
+    return Button {
+      if let id {
+        if onDevice { selection = [id] }
+        else if checked { selection.removeAll { $0 == id } }
+        else if selection.count < 2 { selection.append(id) }
+      } else {
+        selection = []
+      }
+    } label: {
+      HStack {
+        Text(id.map(name) ?? "Auto")
+        Spacer()
+        if checked { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+      }.contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(!onDevice && id != nil && !checked && selection.count >= 2)
+    .accessibilityAddTraits(checked ? .isSelected : [])
+    .accessibilityIdentifier("spokenLanguage." + (id ?? "auto"))
   }
 }
 
