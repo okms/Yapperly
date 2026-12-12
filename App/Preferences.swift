@@ -237,7 +237,10 @@ private struct Catalog: View {
   @Binding var model: String
   let key: () throws -> String
   @Environment(\.dismiss) private var dismiss
-  @State private var results: [String]?
+  @State private var results: SpeechCatalog?
+  @State private var scope = CatalogView.recommended
+  @State private var warningID: String?
+  private var catalog: SpeechCatalog { results ?? SpeechCatalog(route: options.route) }
   @State private var query = ""
   @State private var loading = false
   @State private var problem: String?
@@ -246,40 +249,63 @@ private struct Catalog: View {
   var body: some View {
     NavigationStack {
       List {
-        Section("Recommended") { row(options.route.defaultModel) }
         Section {
-          Button(loading ? "Looking up models…" : "Discover models", systemImage: "arrow.clockwise")
-          { refresh += 1 }
-          .disabled(loading)
-          if loading { ProgressView() }
-          if let problem { Text(problem).foregroundStyle(.red) }
-          Text(
-            "Queries the provider’s catalog without sending audio. Lists may be incomplete. You can always type an ID in the speech model field."
-          )
-          .font(.footnote).foregroundStyle(.secondary)
-        }
-        if let results {
-          Section("Provider catalog") {
-            let matches = results.filter {
-              query.isEmpty || $0.localizedCaseInsensitiveContains(query)
+          Picker("Model list", selection: $scope) {
+            ForEach(CatalogView.allCases, id: \.self) { view in
+              Text(view.rawValue).tag(view)
             }
-            if matches.isEmpty { Text("No matching models.").foregroundStyle(.secondary) }
+          }.pickerStyle(.segmented)
+          Button(
+            results == nil ? "Discover models" : "Refresh models", systemImage: "arrow.clockwise"
+          ) {
+            if scope == .recommended { scope = .compatible }
+            refresh += 1
+          }
+          .disabled(loading)
+          if loading { ProgressView("Loading catalog…") }
+          if let problem { Text(problem).foregroundStyle(.red) }
+        } footer: {
+          Text(hint)
+        }
+        if results != nil || scope == .recommended {
+          let matches = catalog.matches(scope, query: query)
+          Section("\(matches.count) models") {
+            if matches.isEmpty {
+              Text(
+                query.isEmpty
+                  ? "No candidates found. Try All models or enter an ID manually."
+                  : "No matching models."
+              )
+              .foregroundStyle(.secondary)
+            }
             ForEach(matches, id: \.self) { row($0) }
           }
         }
       }
-      .searchable(text: $query, prompt: "Filter catalog")
+      .searchable(text: $query, prompt: "Search model IDs")
+      .alert(
+        "Check model compatibility",
+        isPresented: Binding(
+          get: { warningID != nil }, set: { if !$0 { warningID = nil } }
+        ), presenting: warningID
+      ) { id in
+        if (try? options.route.resolve(id)) != nil {
+          Button("Use anyway") { select(id) }
+        }
+        Button("Back", role: .cancel) {}
+      } message: { id in
+        Text(catalog.warning(id) ?? "")
+      }
       .navigationTitle(options.route.label)
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
       .task(id: refresh) {
         guard refresh > 0 else { return }
         loading = true
         problem = nil
-        results = nil
         defer { loading = false }
         do {
           let secret = options.route.provider == "Deepgram" ? "" : try key()
-          results = try await Client.models(options, key: secret)
+          results = try await Client.catalog(options, key: secret)
         } catch {
           problem =
             error is Problem
@@ -291,13 +317,33 @@ private struct Catalog: View {
       .frame(width: 450, height: 460)
     #endif
   }
+  private var hint: String {
+    if scope == .recommended {
+      return "Available offline. Discover models queries your provider without sending audio."
+    }
+    if results == nil { return "Choose Discover models to load the catalog. No audio is sent." }
+    if scope == .all {
+      return "Every ID returned by the provider, including models for other tasks."
+    }
+    return "Based on API capabilities and speech model names. Support and access can vary."
+  }
+  private func select(_ id: String) {
+    model = id
+    dismiss()
+  }
   private func row(_ id: String) -> some View {
-    Button {
-      model = id
-      dismiss()
+    let warning = catalog.warning(id)
+    return Button {
+      if warning != nil { warningID = id } else { select(id) }
     } label: {
       HStack {
-        Text(id).font(.body.monospaced())
+        VStack(alignment: .leading, spacing: 5) {
+          Text(id).font(.body.monospaced())
+          if let warning {
+            Label(warning, systemImage: "exclamationmark.triangle")
+              .font(.caption).foregroundStyle(.secondary)
+          }
+        }.fixedSize(horizontal: false, vertical: true)
         Spacer()
         if id == model { Image(systemName: "checkmark") }
       }.contentShape(Rectangle())

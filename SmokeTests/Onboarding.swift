@@ -14,6 +14,13 @@ final class Onboarding: XCTestCase {
       XCTAssertTrue(browse.waitForExistence(timeout: 4))
       browse.tap()
       XCTAssertTrue(app.buttons["Discover models"].waitForExistence(timeout: 4))
+      let lists = app.segmentedControls.firstMatch
+      XCTAssertTrue(lists.buttons["Recommended"].isSelected)
+      lists.buttons["Compatible"].tap()
+      XCTAssertTrue(lists.buttons["Compatible"].isSelected)
+      lists.buttons["All models"].tap()
+      XCTAssertTrue(lists.buttons["All models"].isSelected)
+      lists.buttons["Recommended"].tap()
       app.buttons["Close"].tap()
       XCTAssertTrue(app.buttons["Close"].waitForNonExistence(timeout: 4))
       app.buttons["setupSave"].tap()
