@@ -32,7 +32,7 @@ Leave Yapperly running and place the cursor where you want to write. Tap **Right
 
 Single modifier shortcuts and direct insertion require Accessibility permission. For clipboard delivery without that permission, choose **Control–Option–Space** under **Settings → Dictation shortcut**. You can also start from the menu bar. Current source includes meeting capture, configurable launch behavior, writing rules and a local MCP/CLI interface.
 
-If insertion fails, Yapperly may replace the clipboard with your text. If you switch apps or fields, check Yapperly for the result.
+If insertion fails, Yapperly normally copies the transcript. Enable **Paste when cursor insertion fails** to request a paste in the original field and restore the clipboard if it is still unchanged. If you switch apps or fields, check Yapperly for the result.
 
 ### iPhone
 
@@ -42,7 +42,9 @@ You can always copy text from the app. The optional keyboard supports typing, pu
 2. Tap **Start keyboard recording** in Yapperly. Wait for **Listening** before switching apps. The keyboard can’t start the microphone itself.
 3. Use the globe key to choose Yapperly, then finish and insert. Secure fields and some apps block third-party keyboards.
 
-The app also supports explicit nearby pairing for an encrypted phone microphone and reviewed writing settings transfer. Live Activities and App Intents expose recording controls. These source features have not all been exercised on physical hardware.
+For a nearby microphone or writing settings transfer, open **Dictation tools → Nearby devices** on both devices and select **Find nearby Yapperly devices**. Connect to the name shown on the other device and accept the pairing there. The receiver can review or discard the transfer before saving settings or starting transcription. Disconnecting discards pending transfers.
+
+The **Toggle Yapperly Dictation** shortcut starts recording and shows a Live Activity on iPhone. Run it again to finish and copy the result. These source features have not all been exercised on physical hardware.
 
 ## Build from source for development
 
@@ -59,7 +61,7 @@ open Yapperly.xcodeproj
 
 ### iPhone signing
 
-For an iPhone, select your Apple development team for **both** YapperlyPhone and YapperlyKeyboard. Use a unique reverse-DNS `YAPPER_PREFIX` at project level. Register the same App Group, `group.<prefix>.Yapperly`, on both targets. Use Xcode to run on the device. A team with the App Groups capability is required for keyboard sharing. Keep personal signing changes local.
+For an iPhone, select your Apple development team for YapperlyPhone, YapperlyKeyboard and YapperlyActivity. Use a unique reverse-DNS `YAPPER_PREFIX` at project level. Register the same App Group, `group.<prefix>.Yapperly`, on the phone and keyboard targets. Use Xcode to run on the device. A team with the App Groups capability is required for keyboard sharing. Keep personal signing changes local.
 
 ## Build and test
 

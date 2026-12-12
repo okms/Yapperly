@@ -43,3 +43,11 @@ The original Gemini discovery code removed every ID without a transcription subs
 - Local Apple Speech requests require on-device recognition. If the OS lacks an available on-device recognizer for the locale, the operation fails clearly instead of changing the privacy boundary.
 - MCP input is read in bounded chunks and rejects oversized lines; malformed stored writing settings fall back to defaults. The MCP tool remains local and applies deterministic writing rules to input provided to the process.
 - A failed preference transaction restores prior settings and credentials where possible. Mac shortcut replacement is registered before the previous global shortcut is removed.
+
+### Checkpoint follow-up
+
+- The MCP server could block on a short request until its caller closed stdin. The regression test leaves the pipe open and waits for a ping reply. The CLI now reads bounded chunks as they arrive and collects apply input through EOF or the first byte over the limit.
+- Direct insertion returned immediately on failure, so the optional Mac paste path was unreachable. The delivery tests exercise the order of attempts and preserve review when a paste aborts. Actual editor behavior still requires an Accessibility session.
+- Norwegian language tags beginning with `no` select Bokmål. Nordic layouts have room for eleven letters on each of the first two rows. Undo uses the document identifier and checks short text boundaries exactly.
+- Nearby messages are capped at 1,000,000 encoded bytes. A recording contains at most 19,200,000 bytes of 16 kHz mono PCM in complete 16-bit samples. The sender and receiver enforce the bounds. A later pairing cannot inherit an unfinished microphone transfer.
+- An expired iOS background task can interrupt only its own finishing take. Apple Speech checks include the separately enabled cleanup provider, which receives a sample sentence during an explicit connection test.
