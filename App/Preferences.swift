@@ -11,6 +11,13 @@ struct Preferences: View {
   @State private var checking = false
   @State private var failed = false
 
+  #if os(macOS)
+    @State private var shortcutKey =
+      DictationKey(rawValue: UserDefaults.standard.string(forKey: "dictationKey") ?? "") ?? .command
+    @State private var shortcutMode =
+      DictationMode(rawValue: UserDefaults.standard.string(forKey: "dictationMode") ?? "") ?? .both
+  #endif
+
   private var usesOther: Bool {
     options.route == .compatible || (options.polish && options.editor == .compatible)
   }
@@ -34,6 +41,27 @@ struct Preferences: View {
   var body: some View {
     NavigationStack {
       Form {
+        #if os(macOS)
+          Section("Dictation shortcut") {
+            Picker("Key", selection: $shortcutKey) {
+              ForEach(DictationKey.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            Picker("Activation", selection: $shortcutMode) {
+              ForEach(DictationMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented)
+            if shortcutMode != .push {
+              Text("Tap once to start. Tap again to finish.").font(.caption)
+            }
+            if shortcutMode != .toggle {
+              Text("Hold until Listening, speak, then release to finish.").font(.caption)
+            }
+            if shortcutKey.modifier != nil {
+              Text(
+                "For a single modifier in other apps, allow Accessibility under Access below. Or choose ⌃⌥Space to use the clipboard without permission."
+              ).font(.caption)
+            }
+          }
+        #endif
         Section("Voice") {
           Picker("Provider", selection: $options.route) {
             ForEach(Route.allCases, id: \.self) { route in Text(route.label).tag(route) }
@@ -140,6 +168,13 @@ struct Preferences: View {
           try Vault.save(value, for: account)
         }
       }
+      #if os(macOS)
+        guard MacAccess.configure(shortcutKey, mode: shortcutMode) else {
+          throw Problem("That shortcut is unavailable. Choose another key.")
+        }
+        UserDefaults.standard.set(shortcutKey.rawValue, forKey: "dictationKey")
+        UserDefaults.standard.set(shortcutMode.rawValue, forKey: "dictationMode")
+      #endif
       try recorder.save(options)
       recorder.notice = ""
       dismiss()

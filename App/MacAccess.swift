@@ -4,17 +4,142 @@
   import SwiftUI
   import YapperCore
 
+  enum DictationKey: String, CaseIterable {
+    case command = "Right Command"
+    case option = "Right Option"
+    case control = "Right Control"
+    case shift = "Right Shift"
+    case fn = "Fn / Globe"
+    case space = "⌃⌥Space"
+    case optionSpace = "⌥Space"
+    case f13 = "F13"
+    case f14 = "F14"
+    case f15 = "F15"
+
+    var modifier: (Int, NSEvent.ModifierFlags)? {
+      switch self {
+      case .command: (kVK_RightCommand, .command)
+      case .option: (kVK_RightOption, .option)
+      case .control: (kVK_RightControl, .control)
+      case .shift: (kVK_RightShift, .shift)
+      case .fn: (kVK_Function, .function)
+      default: nil
+      }
+    }
+    var chord: (Int, Int)? {
+      switch self {
+      case .space: (kVK_Space, controlKey | optionKey)
+      case .optionSpace: (kVK_Space, optionKey)
+      case .f13: (kVK_F13, 0)
+      case .f14: (kVK_F14, 0)
+      case .f15: (kVK_F15, 0)
+      default: nil
+      }
+    }
+  }
+
   @MainActor
   enum MacAccess {
     private static var hotKey: EventHotKeyRef?
     private static var handler: EventHandlerRef?
-    private static var callback: (() -> Void)?
-    static func register(_ action: @escaping () -> Void) -> Bool {
+    private static var local: Any?
+    private static var global: Any?
+    private static var timer: Task<Void, Never>?
+    private static var gesture = DictationGesture()
+    private static var callback: ((DictationGesture.Action) -> Void)?
+    private static var mode = DictationMode.both
+    private static var selected: DictationKey?
+    private static var generation: UInt32 = 0
+
+    static func register(
+      _ key: DictationKey, mode: DictationMode, action: @escaping (DictationGesture.Action) -> Void
+    ) -> Bool {
       callback = action
-      if hotKey != nil { return true }
-      var spec = EventTypeSpec(
-        eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-      let result = InstallEventHandler(
+      return configure(key, mode: mode)
+    }
+
+    /// Register a replacement before removing a working shortcut.
+    static func configure(_ key: DictationKey, mode newMode: DictationMode) -> Bool {
+      if selected == key {
+        event(.interrupt)
+        mode = newMode
+        return true
+      }
+      var replacement: EventHotKeyRef?
+      if let (code, flags) = key.chord {
+        guard installHandler(),
+          RegisterEventHotKey(
+            UInt32(code), UInt32(flags), EventHotKeyID(signature: 0x5941_5050, id: generation &+ 1),
+            GetApplicationEventTarget(), 0, &replacement) == noErr
+        else { return false }
+      }
+      event(.interrupt)
+      generation &+= 1
+      if let hotKey { UnregisterEventHotKey(hotKey) }
+      hotKey = replacement
+      if let local { NSEvent.removeMonitor(local) }
+      if let global { NSEvent.removeMonitor(global) }
+      local = nil
+      global = nil
+      mode = newMode
+      selected = key
+      if key.modifier != nil {
+        let mask: NSEvent.EventTypeMask = [
+          .flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown,
+        ]
+        local = NSEvent.addLocalMonitorForEvents(matching: mask) { input in
+          MainActor.assumeIsolated { observe(input) }
+          return input
+        }
+        global = NSEvent.addGlobalMonitorForEvents(matching: mask) { input in
+          MainActor.assumeIsolated {
+            // Without trust a partial event stream could mistake a chord for a tap.
+            if AXIsProcessTrusted() { observe(input) }
+          }
+        }
+      }
+      return true
+    }
+
+    private static func observe(_ input: NSEvent) {
+      guard let (code, flag) = selected?.modifier else { return }
+      guard input.type == .flagsChanged, input.keyCode == UInt16(code) else {
+        event(.interrupt)
+        return
+      }
+      let flags = input.modifierFlags.intersection([.command, .option, .control, .shift, .function])
+      if flags == flag {
+        event(.down)
+      } else if flags.isEmpty {
+        event(.up)
+      } else {
+        event(.interrupt)
+      }
+    }
+
+    private static func event(_ input: DictationGesture.Input) {
+      if input == .up || input == .interrupt {
+        timer?.cancel()
+        timer = nil
+      }
+      let action = gesture.handle(input, mode: mode)
+      switch action {
+      case .none: break
+      case .arm:
+        timer = Task {
+          do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+          event(.threshold)
+        }
+      default: callback?(action)
+      }
+    }
+
+    private static func installHandler() -> Bool {
+      if handler != nil { return true }
+      var specs = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+        EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+      }
+      return InstallEventHandler(
         GetApplicationEventTarget(),
         { _, event, _ in
           var key = EventHotKeyID()
@@ -24,14 +149,13 @@
               nil, MemoryLayout<EventHotKeyID>.size, nil, &key) == noErr,
             key.signature == 0x5941_5050
           else { return OSStatus(eventNotHandledErr) }
-          Task { @MainActor in MacAccess.callback?() }
+          let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+          let id = key.id
+          MainActor.assumeIsolated {
+            if id == generation { MacAccess.event(pressed ? .down : .up) }
+          }
           return noErr
-        }, 1, &spec, nil, &handler)
-      guard result == noErr else { return false }
-      return RegisterEventHotKey(
-        UInt32(kVK_Space), UInt32(controlKey | optionKey),
-        EventHotKeyID(signature: 0x5941_5050, id: 1), GetApplicationEventTarget(), 0, &hotKey)
-        == noErr
+        }, 2, &specs, nil, &handler) == noErr
     }
   }
 

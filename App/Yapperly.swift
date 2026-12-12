@@ -7,14 +7,19 @@ struct YapperlyApp: App {
   @State private var recorder = Recorder()
   @State private var configure = false
   @Environment(\.openWindow) private var openWindow
+  #if os(macOS)
+    @AppStorage("dictationKey") private var key = DictationKey.command
+    @AppStorage("dictationMode") private var mode = DictationMode.both
+    @State private var heldSession: UUID?
+  #endif
   var body: some Scene {
     #if os(macOS)
       Window("Yapperly", id: "studio") {
         Studio(recorder: recorder, configure: $configure)
           .frame(minWidth: 440, minHeight: 560)
           .onAppear {
-            if !MacAccess.register({ toggleFromShortcut() }) {
-              recorder.notice = "Control–Option–Space is in use by another app."
+            if !MacAccess.register(key, mode: mode, action: shortcut) {
+              recorder.notice = "Shortcut unavailable. Choose another in Settings."
             }
           }
       }
@@ -38,6 +43,26 @@ struct YapperlyApp: App {
   }
 
   #if os(macOS)
+    private func shortcut(_ action: DictationGesture.Action) {
+      switch action {
+      case .toggle:
+        if recorder.flow.phase == .preparing { recorder.cancel() } else { toggleFromShortcut() }
+      case .begin:
+        guard !recorder.busy else { return }
+        toggleFromShortcut()
+        heldSession = recorder.flow.id
+      case .end, .cancel:
+        defer { heldSession = nil }
+        guard let heldSession, heldSession == recorder.flow.id else { return }
+        if action == .cancel || recorder.flow.phase == .preparing {
+          recorder.cancel()
+        } else {
+          recorder.stop()
+        }
+      default: break
+      }
+    }
+
     private func toggleFromShortcut() {
       if recorder.flow.phase == .recording {
         recorder.stop()
@@ -103,6 +128,10 @@ struct Studio: View {
   @Environment(\.scenePhase) private var lifecycle
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("keyboardGuideSeen") private var keyboardGuideSeen = false
+  #if os(macOS)
+    @AppStorage("dictationKey") private var shortcutKey = DictationKey.command
+    @AppStorage("dictationMode") private var shortcutMode = DictationMode.both
+  #endif
   @State private var copied = false
   @State private var confirmClear = false
   private var phase: Flow.Phase { recorder.flow.phase }
@@ -230,7 +259,9 @@ struct Studio: View {
       }
       output
       #if os(macOS)
-        Button("⌃ ⌥ Space    ·    Dictate at the cursor", systemImage: "cursorarrow.click") {
+        Button(
+          "\(shortcutKey.rawValue)   ·   \(shortcutMode.rawValue)", systemImage: "cursorarrow.click"
+        ) {
           recorder.showingExtras = true
         }.font(.callout).buttonStyle(.borderless).disabled(recorder.busy)
       #else
