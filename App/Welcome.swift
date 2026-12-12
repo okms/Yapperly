@@ -55,7 +55,7 @@ struct Welcome: View {
                   .padding(.top, 6)
               } label: {
                 Text(draft.model.isEmpty ? "Choose a speech model" : draft.model)
-                  .font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                  .font(.callout.monospaced()).foregroundStyle(ink).lineLimit(2)
               }.tint(ink)
               Divider()
               HStack {
@@ -106,7 +106,7 @@ struct Welcome: View {
                 .foregroundStyle(.white).background(Color.song, in: Capsule())
               }.buttonStyle(.plain)
                 .accessibilityIdentifier("setupSave")
-              Text("Microphone access comes when you start dictating.").font(.caption)
+              Text("We’ll ask for microphone access when you start dictating.").font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
@@ -136,10 +136,13 @@ struct Welcome: View {
         .clipShape(RoundedRectangle(cornerRadius: 19)).accessibilityHidden(true)
       Text("Yapperly").font(.system(.title2, design: .rounded, weight: .bold))
       Spacer()
-      Button("Later") { recorder.exitSetup() }
-        .buttonStyle(.plain).font(.subheadline.weight(.medium))
-        .padding(.horizontal, 15).frame(minHeight: 40)
-        .background(.white.opacity(0.17), in: Capsule())
+      Button {
+        recorder.exitSetup()
+      } label: {
+        Text("Later").font(.subheadline.weight(.medium))
+          .padding(.horizontal, 15).frame(minHeight: 44)
+          .background(.white.opacity(0.17), in: Capsule())
+      }.buttonStyle(.plain)
         .accessibilityHint("Explore Yapperly without adding a key")
     }.foregroundStyle(.white).padding(.horizontal, 20).frame(minHeight: 118)
       .background {
