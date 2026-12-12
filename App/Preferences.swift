@@ -63,8 +63,8 @@ struct Preferences: View {
                 "For a single modifier in other apps, allow Accessibility under Access below. Or choose ⌃⌥Space to use the clipboard without permission."
               ).font(.caption)
             }
-            Toggle("Paste when cursor insertion fails", isOn: $pasteFallback)
-            Text("Tries ⌘V in the original text field if direct insertion isn’t supported. After a confirmed paste, Yapperly restores the previous clipboard when it can read it and you haven’t copied something else.")
+            Toggle("Allow automatic paste", isOn: $pasteFallback)
+            Text("Uses ⌘V in the original text field for Electron apps such as T3 Code, or when other apps reject direct insertion. After a confirmed paste, Yapperly restores the previous clipboard when it can read it and you haven’t copied something else.")
               .font(.caption)
             Toggle("Play recording sounds", isOn: $playSoundEffects)
             Toggle("Launch at login", isOn: $launchAtLogin)

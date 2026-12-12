@@ -38,7 +38,7 @@ The floating panel shows the provider, mode and model. In Live mode it grows to 
 
 Stay at the original cursor until insertion finishes. If you switch apps, change fields or move the selection, Yapperly copies the text instead. **Copied to clipboard** means you can press **⌘V** to paste. You can also copy the result from the main window.
 
-**Paste when cursor insertion fails** is on by default. When an editor rejects direct insertion, Yapperly tries ⌘V only in the original unprotected text field. After a confirmed paste it restores readable clipboard contents if you haven’t copied anything else. If Yapperly can’t verify an edit, check the field before pasting again.
+**Allow automatic paste** is on by default. Yapperly uses ⌘V first in Electron editors such as T3 Code and when other editors reject direct insertion. It only pastes in the original unprotected text field. After a confirmed paste it restores readable clipboard contents if you haven’t copied anything else. If Yapperly can’t verify an edit, check the field before pasting again.
 
 ### iPhone
 

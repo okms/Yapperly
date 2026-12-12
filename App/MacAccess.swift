@@ -188,6 +188,7 @@
   @MainActor
   final class MacTarget: CursorDestination {
     let bundleID: String?
+    private let prefersPaste: Bool
     private let pid: pid_t?
     private let field: AXUIElement?
     private let board: NSPasteboard
@@ -201,6 +202,11 @@
       self.board = board
       let front = NSWorkspace.shared.frontmostApplication
       let app = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
+      // Electron editors may acknowledge AXSelectedText without updating their document.
+      prefersPaste = app?.bundleURL.map {
+        FileManager.default.fileExists(
+          atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+      } ?? false
       bundleID = app?.bundleIdentifier
       pid = app?.processIdentifier
       if let pid, let focus = Self.focused(pid), !Self.isSecure(focus) {
@@ -286,7 +292,8 @@
 
     func deliver(_ text: String) async -> Delivery {
       originalCount = board.changeCount
-      return await destination.perform(text, to: self, allowPaste: MacAccess.pasteFallback)
+      return await destination.perform(
+        text, to: self, allowPaste: MacAccess.pasteFallback, preferPaste: prefersPaste && canPaste)
     }
 
     func requestInsertion(_ text: String) -> Bool {

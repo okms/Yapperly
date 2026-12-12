@@ -207,3 +207,22 @@ private final class Editor: CursorDestination {
     #expect(reads == (allowed ? 1 : 0))
   }
 }
+
+@MainActor @Test func electronUsesOnePasteEvenWhenDirectWritesAreAdvertised() async {
+  let target = Editor()
+  target.acceptsDirect = true
+  let result = await Delivery.insert.perform("words", to: target, allowPaste: true, preferPaste: true)
+  #expect(result == .copiedUnconfirmed)
+  #expect(target.attempts == ["prepare", "paste", "verify"])
+}
+
+@MainActor @Test func pastePreferenceRespectsOptOutAndClipboardOnlyDecisions() async {
+  let target = Editor()
+  target.acceptsDirect = true
+  target.confirms = true
+  #expect(await Delivery.insert.perform("words", to: target, allowPaste: false, preferPaste: true) == .insert)
+  #expect(target.attempts == ["insert", "verify"])
+  target.attempts = []
+  #expect(await Delivery.clipboard.perform("words", to: target, allowPaste: true, preferPaste: true) == .clipboard)
+  #expect(target.attempts == ["copy"])
+}

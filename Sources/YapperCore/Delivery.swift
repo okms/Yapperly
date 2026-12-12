@@ -23,13 +23,13 @@ public enum Delivery: Sendable {
   }
 
   @MainActor public func perform(
-    _ text: String, to target: any CursorDestination, allowPaste: Bool
+    _ text: String, to target: any CursorDestination, allowPaste: Bool, preferPaste: Bool = false
   ) async -> Delivery {
     guard self == .insert || self == .clipboard, !Task.isCancelled,
       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     else { return .review }
 
-    let sentEdit = self == .insert && target.requestInsertion(text)
+    let sentEdit = self == .insert && !(preferPaste && allowPaste) && target.requestInsertion(text)
     if sentEdit, await target.confirmInsertion(text) { return .insert }
 
     // An acknowledged or timed-out write may still land later. Never duplicate it.

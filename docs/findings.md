@@ -94,3 +94,7 @@ The recording screens used to update levels only after opening a Live session. T
 ## TestFlight validation, build 13
 
 App Store Connect rejected build 12 during processing with error 90626 because a Siri action description named iPhone and iPad. Build 13 keeps the same action and describes only how to start and finish it. Local archive success alone did not catch this restriction.
+
+### Electron cursor delivery
+
+T3 Code Nightly exposes a focused AXTextArea with writable AXSelectedText, a selection range and a character count. That capability alone does not establish that an edit reaches the editor. An acknowledged write suppresses the paste fallback to prevent duplicates. To avoid relying on that write, prefer one paste for eligible fields in apps bundling Electron Framework.framework. This is a compatibility heuristic. The observed attributes do not prove which step failed in a particular take.
