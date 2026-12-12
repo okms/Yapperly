@@ -39,10 +39,13 @@ struct YapperlyApp: App {
         }
       }
       MenuBarExtra {
-        MenuControls(recorder: recorder, toggle: toggleFromShortcut)
+        MenuControls(recorder: recorder, configure: $configure, toggle: toggleFromShortcut)
       } label: {
-        Image(systemName: recorder.busy ? "record.circle.fill" : "waveform")
+        Image(systemName: recorder.busy ? "record.circle.fill" :
+          (recorder.options.route.isLive ? "waveform" : "mic.fill"))
           .accessibilityLabel(recorder.busy ? "Yapperly active" : "Yapperly")
+          .accessibilityValue(recorder.options.menuTitle)
+          .help(recorder.options.menuTitle)
       }
     #else
       WindowGroup { Studio(recorder: recorder, configure: $configure) }
@@ -93,18 +96,76 @@ struct YapperlyApp: App {
 }
 
 #if os(macOS)
+  private extension Options {
+    var menuTitle: String { route.dictationTitle + "  —  " + model }
+  }
+
   struct MenuControls: View {
     var recorder: Recorder
+    @Binding var configure: Bool
     var toggle: () -> Void
     @Environment(\.openWindow) var open
-    var body: some View {
-      Button(recorder.busy ? "Finish dictation" : "Dictate at cursor") { toggle() }
-      if recorder.busy { Button("Cancel recording") { recorder.cancel() } }
-      if !recorder.notice.isEmpty { Text(recorder.notice) }
-      Button("Show Yapperly") {
-        open(id: "studio")
-        NSApp.activate(ignoringOtherApps: true)
+
+    private var canConfigure: Bool {
+      !recorder.busy && !recorder.modal && !configure && !recorder.showingSetup
+        && !recorder.showingExtras
+    }
+
+    private func select(_ choice: Options) {
+      guard canConfigure, choice.route != recorder.options.route else { return }
+      do {
+        let selected = try recorder.options.selectingMacDictation(
+          choice, phase: recorder.flow.phase, hasKey: Vault.contains)
+        try recorder.save(selected)
+        recorder.notice = ""
+      } catch {
+        recorder.notice = error.localizedDescription
+        showStudio()
       }
+    }
+
+    private func showStudio() {
+      open(id: "studio")
+      NSApp.activate(ignoringOtherApps: true)
+    }
+
+    var body: some View {
+      switch recorder.flow.phase {
+      case .idle:
+        Button("Dictate at cursor", systemImage: "mic.fill", action: toggle)
+          .disabled(recorder.modal || configure)
+      case .preparing: Label("Connecting…", systemImage: "waveform")
+      case .recording: Button("Finish dictation", systemImage: "stop.fill", action: toggle)
+      case .finishing: Label("Finishing…", systemImage: "waveform")
+      }
+      if recorder.busy {
+        Button("Cancel recording", systemImage: "xmark.circle.fill") { recorder.cancel() }
+      }
+      if !recorder.notice.isEmpty { Text(recorder.notice) }
+      Divider()
+      Section("Speech model") {
+        if canConfigure {
+          let choices = recorder.options.macDictationChoices(hasKey: Vault.contains)
+          if !choices.contains(where: { $0.route == recorder.options.route }) {
+            Label(recorder.options.menuTitle + " · Setup needed", systemImage: "key.fill")
+          }
+          ForEach(choices, id: \.route) { choice in
+            let selected = choice.route == recorder.options.route
+            Button(choice.menuTitle, systemImage: selected ? "checkmark.circle.fill" : "circle") {
+              select(choice)
+            }
+            .accessibilityAddTraits(selected ? .isSelected : [])
+          }
+        } else {
+          Label(recorder.options.menuTitle, systemImage: "checkmark.circle.fill")
+        }
+      }
+      Divider()
+      Button("Show Yapperly", systemImage: "macwindow", action: showStudio)
+      Button("Settings…", systemImage: "slider.horizontal.3") {
+        showStudio()
+        configure = true
+      }.disabled(!canConfigure)
       Divider()
       Button("Quit Yapperly") { NSApp.terminate(nil) }
     }
