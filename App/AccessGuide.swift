@@ -79,6 +79,7 @@ struct ExtrasGuide: View {
 
       #if os(iOS)
         keyboardRow
+        if #available(iOS 26.0, *) { KeyboardSetup() }
       #else
         accessibilityRow
       #endif
@@ -144,7 +145,7 @@ struct ExtrasGuide: View {
         Text("In Settings, tap Keyboards. Turn on Yapperly, then Allow Full Access.")
           .font(.subheadline)
         Text(
-          "Full Access permits network access and lets the keyboard share transcripts with Yapperly. Only the main app records audio and uses your API key."
+          "Full Access permits network access and lets the keyboard share transcripts with Yapperly. Only the main app uses your API key. On iOS 26 or later, Dictate records in the keyboard and transcribes on this device."
         )
         .font(.footnote).foregroundStyle(.secondary)
         Button {
@@ -160,7 +161,7 @@ struct ExtrasGuide: View {
         )
         .font(.caption).foregroundStyle(.secondary)
         Text(
-          "Start a keyboard recording here, then hold the globe key in another app and choose Yapperly."
+          "Hold the globe key in a text field and choose Yapperly. Tap Dictate, speak, then tap Finish and insert. For your configured provider or earlier iOS versions, start in Yapperly or use Toggle Yapperly Dictation in Shortcuts."
         )
         .font(.subheadline).padding(.top, 6)
       }.fixedSize(horizontal: false, vertical: true)
@@ -221,3 +222,39 @@ struct ExtrasGuide: View {
     #endif
   }
 }
+
+#if os(iOS)
+@available(iOS 26.0, *)
+private struct KeyboardSetup: View {
+  @State private var language = Bridge.keyboardLocale.identifier
+  @State private var preparing = false
+  @State private var message = ""
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("On-device keyboard language").font(.subheadline.bold())
+      TextField("Language code, e.g. nb-NO", text: $language)
+        .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+        .disabled(preparing).onChange(of: language) { message = "" }
+      Text("Prepare downloads Apple speech support if needed and requests microphone access. Keyboard dictation skips cloud cleanup and history.")
+        .font(.footnote).foregroundStyle(.secondary)
+      Button(preparing ? "Preparing…" : "Prepare keyboard dictation") {
+        let locale = Locale(identifier: language.trimmingCharacters(in: .whitespacesAndNewlines))
+        preparing = true
+        message = ""
+        Task {
+          defer { preparing = false }
+          do {
+            guard await AccessGuide.requestMicrophone() == .allowed else {
+              throw Problem("Allow microphone access for Yapperly in Settings.")
+            }
+            try await KeyboardSpeech.prepare(locale: locale)
+            Bridge.keyboardLocale = locale
+            message = "Ready for on-device dictation."
+          } catch { message = error.localizedDescription }
+        }
+      }.disabled(preparing || language.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      if !message.isEmpty { Text(message).font(.footnote) }
+    }
+  }
+}
+#endif

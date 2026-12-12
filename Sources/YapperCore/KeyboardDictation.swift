@@ -8,6 +8,7 @@ public struct KeyboardTake: Sendable {
   public private(set) var document: UUID?
   private var audio = Data()
   public var seconds: Int { audio.count / 32_000 }
+  public var atLimit: Bool { audio.count == Self.maximumBytes }
   public static let maximumBytes = 600 * 32_000
   public init() {}
 

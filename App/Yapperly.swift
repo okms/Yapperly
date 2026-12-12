@@ -233,7 +233,7 @@ struct Studio: View {
                   recorder.showingSetup = true
                 }
               } else {
-                Button("Start keyboard recording", systemImage: "mic.fill") {
+                Button("Record with selected provider", systemImage: "mic.fill") {
                   keyboardGuideSeen = true
                   recorder.showingExtras = false
                   recorder.start(keyboard: true)

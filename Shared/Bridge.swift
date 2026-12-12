@@ -3,6 +3,17 @@
   import YapperCore
 
   enum Bridge {
+    private static var preferences: UserDefaults? {
+      guard let group = Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String else {
+        return nil
+      }
+      return UserDefaults(suiteName: group)
+    }
+    static var keyboardLocale: Locale {
+      get { preferences?.string(forKey: "keyboardLocale").map { Locale(identifier: $0) } ?? .current }
+      set { preferences?.set(newValue.identifier, forKey: "keyboardLocale") }
+    }
+
     static var file: URL? {
       guard let group = Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String else {
         return nil
