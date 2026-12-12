@@ -1,0 +1,58 @@
+name: Publish notarized Mac release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published tag to verify without publishing
+        required: true
+        type: string
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.version || github.ref_name }}
+    steps:
+      - name: Verify staged release against the annotated tag
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)
+          gh api "repos/$GH_REPO/git/tags/$ref" > tag.json
+          jq -e --arg sha "$GITHUB_SHA" '.object.sha == $sha' tag.json
+          gh release view "$TAG" --json isDraft,targetCommitish,assets > release.json
+          jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha and
+            ([.assets[].name] | sort) == ["SHA256SUMS","Yapperly-macOS.zip"]' release.json
+          gh release download "$TAG"
+          expected=$(jq -r .message tag.json)
+          [[ "$expected" == "$(shasum -a 256 Yapperly-macOS.zip)" ]]
+          [[ "$expected" == "$(cat SHA256SUMS)" ]]
+      - name: Download existing release for verification
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release download "$TAG" -p Yapperly-macOS.zip -p SHA256SUMS
+          [[ "$(cat SHA256SUMS)" == "$(shasum -a 256 Yapperly-macOS.zip)" ]]
+      - name: Verify the app
+        run: |
+          set -euo pipefail
+          ditto -xk Yapperly-macOS.zip unpacked
+          app=unpacked/Yapperly.app
+          codesign --verify --deep --strict "$app"
+          xcrun stapler validate "$app"
+          spctl -a -t exec "$app"
+          archs=$(lipo -archs "$app/Contents/MacOS/Yapperly")
+          [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]]
+          [[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == org.yapperly.Yapperly ]]
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "${TAG#v}" ]]
+      - name: Publish
+        if: github.event_name == 'push'
+        run: gh release edit "$TAG" --draft=false --latest
