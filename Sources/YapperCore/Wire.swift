@@ -58,23 +58,96 @@ public enum Wire {
     return .other
   }
 
-  public static func wav(_ pcm: Data) -> Data {
-    var file = Data("RIFF".utf8)
-    func word(_ n: Int, _ size: Int = 4) {
-      withUnsafeBytes(of: UInt32(n).littleEndian) { file.append(contentsOf: $0.prefix(size)) }
+  private static let base64Table: [UInt8] = Array(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".utf8)
+
+  @inline(__always)
+  private static func storeLE16(_ value: UInt16, at dst: UnsafeMutablePointer<UInt8>) {
+    dst[0] = UInt8(truncatingIfNeeded: value)
+    dst[1] = UInt8(truncatingIfNeeded: value >> 8)
+  }
+
+  @inline(__always)
+  private static func storeLE32(_ value: UInt32, at dst: UnsafeMutablePointer<UInt8>) {
+    dst[0] = UInt8(truncatingIfNeeded: value)
+    dst[1] = UInt8(truncatingIfNeeded: value >> 8)
+    dst[2] = UInt8(truncatingIfNeeded: value >> 16)
+    dst[3] = UInt8(truncatingIfNeeded: value >> 24)
+  }
+
+  private static func writeWavHeader(_ dst: UnsafeMutablePointer<UInt8>, pcmByteCount: Int) {
+    dst[0] = 0x52; dst[1] = 0x49; dst[2] = 0x46; dst[3] = 0x46  // "RIFF"
+    storeLE32(UInt32(truncatingIfNeeded: pcmByteCount + 36), at: dst + 4)
+    dst[8] = 0x57; dst[9] = 0x41; dst[10] = 0x56; dst[11] = 0x45  // "WAVE"
+    dst[12] = 0x66; dst[13] = 0x6d; dst[14] = 0x74; dst[15] = 0x20  // "fmt "
+    storeLE32(16, at: dst + 16)
+    storeLE16(1, at: dst + 20)
+    storeLE16(1, at: dst + 22)
+    storeLE32(16_000, at: dst + 24)
+    storeLE32(32_000, at: dst + 28)
+    storeLE16(2, at: dst + 32)
+    storeLE16(16, at: dst + 34)
+    dst[36] = 0x64; dst[37] = 0x61; dst[38] = 0x74; dst[39] = 0x61  // "data"
+    storeLE32(UInt32(truncatingIfNeeded: pcmByteCount), at: dst + 40)
+  }
+
+  private static func appendWavHeader(into data: inout Data, pcmByteCount: Int) {
+    withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 44) { buffer in
+      guard let base = buffer.baseAddress else { return }
+      writeWavHeader(base, pcmByteCount: pcmByteCount)
+      data.append(base, count: 44)
     }
-    word(pcm.count + 36)
-    file += Data("WAVEfmt ".utf8)
-    word(16)
-    word(1, 2)
-    word(1, 2)
-    word(16000)
-    word(32000)
-    word(2, 2)
-    word(16, 2)
-    file += Data("data".utf8)
-    word(pcm.count)
-    return file + pcm
+  }
+
+  private static func encodeBase64(
+    _ src: UnsafePointer<UInt8>, count: Int, into dst: UnsafeMutablePointer<UInt8>,
+    table: UnsafePointer<UInt8>
+  ) -> Int {
+    var i = 0
+    var o = 0
+    let full = count - (count % 3)
+    while i < full {
+      let b0 = Int(src[i])
+      let b1 = Int(src[i + 1])
+      let b2 = Int(src[i + 2])
+      dst[o] = table[b0 >> 2]
+      dst[o + 1] = table[((b0 & 0x03) << 4) | (b1 >> 4)]
+      dst[o + 2] = table[((b1 & 0x0f) << 2) | (b2 >> 6)]
+      dst[o + 3] = table[b2 & 0x3f]
+      i += 3
+      o += 4
+    }
+    let rem = count - i
+    if rem == 1 {
+      let b0 = Int(src[i])
+      dst[o] = table[b0 >> 2]
+      dst[o + 1] = table[(b0 & 0x03) << 4]
+      dst[o + 2] = 0x3d
+      dst[o + 3] = 0x3d
+      o += 4
+    } else if rem == 2 {
+      let b0 = Int(src[i])
+      let b1 = Int(src[i + 1])
+      dst[o] = table[b0 >> 2]
+      dst[o + 1] = table[((b0 & 0x03) << 4) | (b1 >> 4)]
+      dst[o + 2] = table[(b1 & 0x0f) << 2]
+      dst[o + 3] = 0x3d
+      o += 4
+    }
+    return o
+  }
+
+  private static func jsonStringLiteral(_ value: String) throws -> Data {
+    let wrapped = try JSONSerialization.data(
+      withJSONObject: [value], options: .withoutEscapingSlashes)
+    return wrapped.dropFirst().dropLast()
+  }
+
+  public static func wav(_ pcm: Data) -> Data {
+    var file = Data(capacity: 44 + pcm.count)
+    appendWavHeader(into: &file, pcmByteCount: pcm.count)
+    file.append(pcm)
+    return file
   }
 
   public static func endpoint(_ base: String) throws -> URL {
@@ -119,17 +192,65 @@ public enum Wire {
   ) throws -> URLRequest {
     let id = try route.resolve(model)
     guard !route.isLocal else { throw Problem("Apple speech runs on this device.") }
-    let audio = wav(pcm)
     switch route {
     case .apple: throw Problem("Apple speech runs on this device.")
     case .live, .openAILive, .deepgramLive, .xaiLive: throw Problem("Live requires a WebSocket.")
     case .batch:
-      let input = ["type": "audio", "mime_type": "audio/wav", "data": audio.base64EncodedString()]
-      var body: Object = ["input": [input], "model": id, "store": false]
+      let prefix = Data(#"{"input":[{"type":"audio","mime_type":"audio/wav","data":""#.utf8)
+      let modelJSON = try jsonStringLiteral(id)
+      var suffix = Data(capacity: 128 + modelJSON.count)
+      suffix.append(contentsOf: #""}],"model":"#.utf8)
+      suffix.append(modelJSON)
+      suffix.append(contentsOf: #","store":false"#.utf8)
       if !languages.isEmpty {
-        body["generation_config"] = ["transcription_config": ["language_codes": languages]]
+        suffix.append(
+          contentsOf: #","generation_config":{"transcription_config":{"language_codes":"#.utf8)
+        suffix.append(
+          try JSONSerialization.data(withJSONObject: languages, options: .withoutEscapingSlashes))
+        suffix.append(contentsOf: "}}".utf8)
       }
-      return try post("https://generativelanguage.googleapis.com/v1beta/interactions", body)
+      suffix.append(0x7d)  // '}'
+      let wavCount = 44 + pcm.count
+      let b64Count = ((wavCount + 2) / 3) * 4
+      var body = Data(count: prefix.count + b64Count + suffix.count)
+      body.withUnsafeMutableBytes { dstRaw in
+        guard let dst = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+        prefix.withUnsafeBytes { src in
+          if let base = src.baseAddress { memcpy(dst, base, prefix.count) }
+        }
+        let b64Dst = dst + prefix.count
+        base64Table.withUnsafeBufferPointer { tableBuf in
+          guard let table = tableBuf.baseAddress else { return }
+          withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 45) { headerBuf in
+            guard let header = headerBuf.baseAddress else { return }
+            writeWavHeader(header, pcmByteCount: pcm.count)
+            if pcm.isEmpty {
+              _ = encodeBase64(header, count: 44, into: b64Dst, table: table)
+            } else {
+              pcm.withUnsafeBytes { pcmRaw in
+                guard let pcmPtr = pcmRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                  return
+                }
+                header[44] = pcmPtr[0]
+                let written = encodeBase64(header, count: 45, into: b64Dst, table: table)
+                if pcm.count > 1 {
+                  _ = encodeBase64(
+                    pcmPtr + 1, count: pcm.count - 1, into: b64Dst + written, table: table)
+                }
+              }
+            }
+          }
+        }
+        suffix.withUnsafeBytes { src in
+          if let base = src.baseAddress { memcpy(b64Dst + b64Count, base, suffix.count) }
+        }
+      }
+      var request = URLRequest(
+        url: try endpoint("https://generativelanguage.googleapis.com/v1beta/interactions"))
+      request.httpMethod = "POST"
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      request.httpBody = body
+      return request
     case .deepgramBatch:
       var items = [
         URLQueryItem(name: "model", value: id), URLQueryItem(name: "smart_format", value: "true"),
@@ -143,7 +264,7 @@ public enum Wire {
       var request = URLRequest(
         url: URL(string: "https://api.deepgram.com/v1/listen")!.appending(queryItems: items))
       request.httpMethod = "POST"
-      request.httpBody = audio
+      request.httpBody = wav(pcm)
       request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
       return request
     case .openAIBatch, .xaiBatch, .compatible:
@@ -159,11 +280,10 @@ public enum Wire {
       let boundary = UUID().uuidString
       request.setValue(
         "multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
-      var body = Data()
+      var preamble = ""
       func field(_ name: String, _ value: String) {
-        body += Data(
+        preamble +=
           "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n"
-            .utf8)
       }
       field("model", id)
       if languages.count == 1 {
@@ -171,10 +291,15 @@ public enum Wire {
       } else if route == .openAIBatch && id == "gpt-transcribe" {
         for hint in languageHints(languages) { field("languages[]", hint) }
       }
-      body += Data(
+      preamble +=
         "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
-          .utf8)
-      request.httpBody = body + audio + Data("\r\n--\(boundary)--\r\n".utf8)
+      let footer = "\r\n--\(boundary)--\r\n"
+      var body = Data(capacity: preamble.utf8.count + 44 + pcm.count + footer.utf8.count)
+      body.append(contentsOf: preamble.utf8)
+      appendWavHeader(into: &body, pcmByteCount: pcm.count)
+      body.append(pcm)
+      body.append(contentsOf: footer.utf8)
+      request.httpBody = body
       return request
     }
   }
