@@ -20,6 +20,7 @@ settings:
 targetTemplates:
   Client:
     type: application
+    productName: Yapperly
     sources: [App, Shared]
     dependencies:
       - package: YapperCore

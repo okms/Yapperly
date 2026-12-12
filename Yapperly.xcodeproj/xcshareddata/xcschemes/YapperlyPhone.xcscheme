@@ -17,7 +17,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "3083B712446CBDE1CB0C191F"
-               BuildableName = "YapperlyPhone.app"
+               BuildableName = "Yapperly.app"
                BlueprintName = "YapperlyPhone"
                ReferencedContainer = "container:Yapperly.xcodeproj">
             </BuildableReference>
@@ -34,7 +34,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "3083B712446CBDE1CB0C191F"
-            BuildableName = "YapperlyPhone.app"
+            BuildableName = "Yapperly.app"
             BlueprintName = "YapperlyPhone"
             ReferencedContainer = "container:Yapperly.xcodeproj">
          </BuildableReference>
@@ -57,7 +57,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "3083B712446CBDE1CB0C191F"
-            BuildableName = "YapperlyPhone.app"
+            BuildableName = "Yapperly.app"
             BlueprintName = "YapperlyPhone"
             ReferencedContainer = "container:Yapperly.xcodeproj">
          </BuildableReference>
@@ -74,7 +74,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "3083B712446CBDE1CB0C191F"
-            BuildableName = "YapperlyPhone.app"
+            BuildableName = "Yapperly.app"
             BlueprintName = "YapperlyPhone"
             ReferencedContainer = "container:Yapperly.xcodeproj">
          </BuildableReference>
