@@ -35,7 +35,8 @@ public actor StreamSession {
   private var reader: Task<Void, Never>?
   private var failure: Error?
   private var lastUpdate: ContinuousClock.Instant = .now
-  private var ready = false
+  private enum Phase { case new, connecting, active, finishing, closed }
+  private var phase = Phase.new
 
   public init(key: String) throws {
     channel = try GoogleChannel(key: key)
@@ -51,6 +52,8 @@ public actor StreamSession {
   {
     guard options.route == .live else { throw Problem("Select a Live route.") }
     let setup = try Wire.setup(options.model, language: options.language)
+    guard phase == .new else { throw Problem("Create a new Live session.") }
+    phase = .connecting
     let deadline = Task { [channel] in
       do {
         try await Task.sleep(for: .seconds(12))
@@ -62,7 +65,8 @@ public actor StreamSession {
     guard try await channel.receive() == .ready else {
       throw Problem("Missing Live acknowledgement.")
     }
-    ready = true
+    guard phase == .connecting else { throw CancellationError() }
+    phase = .active
     reader = Task { [weak self, channel] in
       do {
         while !Task.isCancelled {
@@ -75,27 +79,31 @@ public actor StreamSession {
   }
 
   private func accept(_ event: Event, _ update: @Sendable (Transcript) -> Void) {
-    guard ready, event != .other else { return }
+    guard phase == .active || phase == .finishing, event != .other else { return }
     lastUpdate = .now
     transcript.accept(event)
     update(transcript)
   }
-  private func failed(_ error: Error) { if ready { failure = error } }
+  private func failed(_ error: Error) {
+    if phase == .active || phase == .finishing { failure = error }
+  }
 
   public func write(_ pcm: Data) async throws {
     if let failure { throw failure }
-    guard ready else { throw Problem("Live connection unavailable.") }
+    guard phase == .active else { throw Problem("Live connection unavailable.") }
     let audio = ["mimeType": "audio/pcm;rate=16000", "data": pcm.base64EncodedString()]
     try await channel.send(Wire.json(["realtimeInput": ["audio": audio]]))
   }
 
   public func finish() async throws -> String {
-    guard ready else { throw Problem("Live connection unavailable.") }
+    guard phase == .active else { throw Problem("Live connection unavailable.") }
     if let failure { throw failure }
+    phase = .finishing
     try await channel.send(Wire.json(["realtimeInput": ["audioStreamEnd": true]]))
     let end = ContinuousClock.now
     // Some transcription sessions never emit a separate turnComplete.
     while ContinuousClock.now - end < timeout {
+      guard phase == .finishing else { throw CancellationError() }
       if let failure { throw failure }
       if !transcript.text.isEmpty && transcript.draft.isEmpty
         && ContinuousClock.now - max(end, lastUpdate) > .milliseconds(1200)
@@ -108,7 +116,8 @@ public actor StreamSession {
   }
 
   public func close() async {
-    ready = false
+    guard phase != .closed else { return }
+    phase = .closed
     reader?.cancel()
     reader = nil
     await channel.close()

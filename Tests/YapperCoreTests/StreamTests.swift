@@ -50,3 +50,19 @@ actor MockSocket: Channel {
   await #expect(throws: Problem.self) { try await stream.finish() }
   #expect(await mock.sent.count == 1)
 }
+
+@Test func singleUseConnection() async throws {
+  let mock = MockSocket([.ready])
+  let stream = StreamSession(channel: mock, timeout: .milliseconds(10))
+  try await stream.open(Options())
+  await #expect(throws: Problem.self) { try await stream.finish() }
+  await #expect(throws: Problem.self) { try await stream.write(Data([0, 1])) }
+  await stream.close()
+  await mock.enqueueReady()
+  await #expect(throws: Problem.self) { try await stream.open(Options()) }
+  #expect(await mock.sent.count == 2)
+}
+
+extension MockSocket {
+  func enqueueReady() { queue.append(.ready) }
+}
