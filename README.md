@@ -15,15 +15,21 @@ Dictate with your own provider key on Mac or iPhone. Yapperly sends speech strai
 | --- | --- | --- |
 | Gemini Live | `gemini-transcribe-live-1`, `gemini-3.5-transcribe-live` | As you speak |
 | Gemini batch | `gemini-transcribe-1` | On finish |
-| OpenAI compatible | `whisper-1` at `https://api.openai.com/v1` | On finish |
+| OpenAI Live | `gpt-live-transcribe` | As you speak |
+| OpenAI batch | `gpt-transcribe` | On finish |
+| Grok Live and batch | `grok-voice-transcribe-2.0` | As you speak or on finish |
+| Deepgram Live and batch | `nova-3` | As you speak or on finish |
+| Custom · batch (OpenAI compatible) | `whisper-1` at `https://api.openai.com/v1` | On finish |
 
-Choose the transport explicitly for custom IDs. Google IDs accept one optional `models/` prefix. The text-only Live route does not support the conversational `gemini-4-live` model. Leave language blank for automatic detection. The language field accepts tags such as `nb-NO`. Compatible servers receive the primary subtag.
+Use **Browse models** in Settings or expand the model on the setup screen. The recommendation works offline as a selection. **Discover models** requests the selected service’s catalog without sending audio. The catalog can omit valid IDs or list incompatible ones. For Grok, a successful catalog without any speech IDs shows the documented default. You can type a model ID instead. Each route remembers its own choice. The two modes share a provider key.
+
+Choose the transport explicitly for custom IDs. Google IDs accept one optional `models/` prefix. The text-only Live route does not support the conversational `gemini-4-live` model. A blank language uses provider defaults. Deepgram Live defaults to English. The language field accepts tags such as `nb-NO`. Compatible servers receive the primary subtag.
 
 **Cleanup** is optional. Choose a Google or compatible chat model and edit the instructions. You can restore the unedited transcript afterward. The same compatible base is used for compatible speech and text. Use only trusted HTTPS endpoints that accept Bearer authentication.
 
 ## Dictate across apps
 
-**Mac.** Leave Yapperly running. Focus a text field, press Control–Option–Space, wait for the listening indicator, then press the shortcut again to finish. Grant Accessibility to insert directly. If insertion is unavailable, the result replaces the clipboard. If focus moved to another app or a detected field changed, review the text in Yapperly. The menu bar provides a second way to start, cancel and reopen the window.
+**Mac.** Leave Yapperly running. In Settings → Dictation shortcut, choose a key and activation mode, then save. The default is Right Command. Tap it once to start and again to finish, or hold for at least a quarter of a second, wait for Listening, speak and release. Releasing while connecting cancels the hold. Choose Toggle or Push to talk to restrict the gesture. Single modifier shortcuts in other apps and direct insertion require Accessibility. For clipboard delivery without Accessibility, select Control–Option–Space. Disable conflicting shortcuts in other dictation apps. If insertion is unavailable, the result replaces the clipboard. If focus moved to another app or a detected field changed, review the text in Yapperly. The menu bar provides a second way to start, cancel and reopen the window.
 
 **iPhone.** You can always copy from the main app. In the keyboard guide, tap **Open Yapperly Settings**. If Settings opens at the top level, choose **Apps → Yapperly**. Open **Keyboards**, enable Yapperly, then turn on **Allow Full Access** to let the keyboard and app share a transcript for insertion. If Yapperly is not listed, use Settings → General → Keyboard → Keyboards → Add New Keyboard. Full Access is required for keyboard insertion. You can skip it and use Copy in the main app. Choose **Start keyboard recording** in the main app, wait for **Listening**, switch to the destination, select Yapperly with the globe key, then finish and insert. The extension cannot start microphone capture on its own. Secure fields and some apps disallow third-party keyboards.
 

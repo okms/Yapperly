@@ -22,3 +22,11 @@ Google cleanup uses the [OpenAI-compatible chat endpoint](https://aistudio.googl
 ## iPhone keyboard setup
 
 The host requests its Settings page with [UIApplication.openSettingsURLString](https://developer.apple.com/documentation/uikit/uiapplication/opensettingsurlstring). It cannot set the keyboard switches. On a fresh iOS 26.5 simulator we saw the main Settings list before the first microphone request, even with a Settings bundle. Apps → Yapperly → Keyboards exposed the extension switch. Turning on Yapperly revealed Allow Full Access directly below it. Keep this fallback in the guide. The extension can check its own Full Access state. The main app remembers whether someone started a keyboard session, which does not prove access was granted.
+
+## Speech providers and keyboard behavior
+
+- [OpenAI Live](https://developers.openai.com/api/docs/guides/realtime-transcription) uses a transcription session, mono 24 kHz PCM, incremental deltas and a manual commit. [Recorded speech](https://developers.openai.com/api/docs/guides/speech-to-text) uses multipart WAV. The built-in OpenAI key shares the original default compatible endpoint account.
+- [xAI speech](https://docs.grok.com/developers/model-capabilities/audio/speech-to-text) uses the same model on REST and WebSocket STT. Audio is binary on the socket. The generic model listing may omit speech, so a recommendation is not evidence of project access.
+- [Deepgram prerecorded audio](https://developers.deepgram.com/docs/pre-recorded-audio) uses raw WAV. [Live](https://developers.deepgram.com/docs/getting-started-with-live-streaming-audio) uses binary linear PCM. The [public catalog](https://developers.deepgram.com/guides/fundamentals/model-metadata) includes separate streaming and batch capability flags. It receives no credential.
+- Model discovery is opt-in. Google pages are followed for both modes. ID filtering is a discovery aid only. A manual entry never changes protocols.
+- [Spokenly’s published Mac shortcut](https://spokenly.dev/) is Right Command. Yapperly uses local and global modifier events and discards unrelated key presses without inspecting typed characters. The alternative registered hotkeys use Carbon press and release events.
