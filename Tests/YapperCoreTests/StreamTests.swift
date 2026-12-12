@@ -1,0 +1,43 @@
+import Foundation
+import Testing
+
+@testable import YapperCore
+
+actor MockSocket: Channel {
+  var sent: [String] = []
+  var queue: [Event]
+  init(_ events: [Event]) { queue = events }
+  func send(_ text: String) { sent.append(text) }
+  func receive() async throws -> Event {
+    if !queue.isEmpty { return queue.removeFirst() }
+    try await Task.sleep(for: .seconds(60))
+    throw CancellationError()
+  }
+  func close() {}
+}
+
+@Test func streaming() async throws {
+  let mock = MockSocket([.ready, .draft("hello"), .final("Hello.")])
+  let stream = StreamSession(channel: mock)
+  try await stream.open(Options())
+  try await stream.write(Data([0, 1]))
+  let result = try await stream.finish()
+  #expect(result == "Hello.")
+  let messages = await mock.sent
+  #expect(messages.count == 3)
+  #expect(messages.first?.contains("models/gemini-transcribe-live-1") == true)
+  #expect(messages[1].contains("audio/pcm;rate=16000"))
+  #expect(messages.last?.contains("audioStreamEnd") == true)
+}
+
+@Test func rejectsWrongHandshake() async {
+  let stream = StreamSession(channel: MockSocket([.other]))
+  await #expect(throws: Problem.self) { try await stream.open(Options()) }
+}
+
+@Test func noDraftDelivery() async throws {
+  let stream = StreamSession(
+    channel: MockSocket([.ready, .draft("partial")]), timeout: .milliseconds(100))
+  try await stream.open(Options())
+  await #expect(throws: Problem.self) { try await stream.finish() }
+}
