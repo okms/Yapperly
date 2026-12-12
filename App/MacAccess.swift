@@ -459,6 +459,18 @@
 
     var body: some View {
       VStack(alignment: .leading, spacing: 10) {
+        // The panel grows upward, so keep the controls anchored to its bottom edge.
+        let preview = recorder.flow.livePreview(
+          route: recorder.options.route, text: recorder.text, draft: recorder.draft)
+        if phase != .idle, !preview.isEmpty {
+          Text(verbatim: preview)
+            .font(.system(size: 15, weight: .medium)).lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, maxHeight: 62, alignment: .bottomLeading)
+            .clipped()
+            .accessibilityIdentifier("livePreview")
+          Divider().overlay(.white.opacity(0.25))
+        }
         HStack(spacing: 12) {
           Image("Songbird").resizable().frame(width: 36, height: 36).clipShape(Circle())
             .accessibilityHidden(true)
@@ -489,17 +501,6 @@
             Button("Cancel recording", systemImage: "xmark.circle.fill") { recorder.cancel() }
               .labelStyle(.iconOnly).font(.title2).help("Cancel recording")
           }
-        }
-        let preview = recorder.flow.livePreview(
-          route: recorder.options.route, text: recorder.text, draft: recorder.draft)
-        if phase != .idle, !preview.isEmpty {
-          Divider().overlay(.white.opacity(0.25))
-          Text(verbatim: preview)
-            .font(.system(size: 15, weight: .medium)).lineSpacing(2)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, maxHeight: 62, alignment: .bottomLeading)
-            .clipped()
-            .accessibilityIdentifier("livePreview")
         }
       }
       .padding(.horizontal, 16).padding(.vertical, 13)

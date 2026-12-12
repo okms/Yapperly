@@ -64,7 +64,7 @@ struct Preferences: View {
               ).font(.caption)
             }
             Toggle("Paste when cursor insertion fails", isOn: $pasteFallback)
-            Text("Tries ⌘V in the original text field if direct insertion isn’t supported. A confirmed paste restores your previous clipboard if unchanged. Otherwise your dictation stays on the clipboard.")
+            Text("Tries ⌘V in the original text field if direct insertion isn’t supported. After a confirmed paste, Yapperly restores the previous clipboard when it can read it and you haven’t copied something else.")
               .font(.caption)
             Toggle("Play recording sounds", isOn: $playSoundEffects)
             Toggle("Launch at login", isOn: $launchAtLogin)
