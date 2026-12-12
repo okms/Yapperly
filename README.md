@@ -6,20 +6,15 @@
 
 Yapperly turns speech into text on Mac and iPhone. Bring your own API key, speak, and paste the result wherever you write. There’s no Yapperly account or server. Your provider may charge for usage.
 
-[Website](https://okms.github.io/Yapperly/) · [Providers and models](docs/providers.md) · [Privacy](docs/validation.md) · [MIT license](LICENSE)
+[Website](https://yapperly.okms.me/) · [Providers and models](docs/providers.md) · [Privacy](docs/validation.md) · [MIT license](LICENSE)
 
-## Install from source
+## Get Yapperly
 
-You’ll need a Mac with Xcode. For cloud dictation, get a key from Google, OpenAI, xAI, Deepgram, or an OpenAI-compatible transcription service.
+**[Download for Mac](https://github.com/okms/Yapperly/releases/latest/download/Yapperly-macOS.zip)** · [Release notes and checksum](https://github.com/okms/Yapperly/releases/latest)
 
-```sh
-git clone https://github.com/okms/Yapperly.git
-cd Yapperly
-open Yapperly.xcodeproj
-```
+Unzip the download, drag Yapperly into Applications and open it. The signed, notarized app runs on Apple silicon and Intel Macs with macOS 15 or later.
 
-- **Mac** — Choose **YapperlyMac** and press ⌘R. Requires macOS 15 or later.
-- **iPhone** — Choose **YapperlyPhone** and an iOS 18 or later simulator to try the interface. For a physical phone, [configure signing](#iphone-signing) first.
+The iPhone beta will be distributed through TestFlight. There’s no public invite link yet.
 
 ## Dictate your first note
 
@@ -46,6 +41,19 @@ You can always copy text from the app. To insert it with the optional keyboard i
 1. Open **Settings → Apps → Yapperly → Keyboards**. Enable Yapperly and **Allow Full Access** so the app can share the transcript with the keyboard. If it’s missing, add it under **General → Keyboard → Keyboards → Add New Keyboard**.
 2. Tap **Start keyboard recording** in Yapperly. Wait for **Listening** before switching apps. The keyboard can’t start the microphone itself.
 3. Use the globe key to choose Yapperly, then finish and insert. Secure fields and some apps block third-party keyboards.
+
+## Build from source for development
+
+You’ll need a Mac with Xcode. For cloud dictation, get a key from Google, OpenAI, xAI, Deepgram, or an OpenAI-compatible transcription service.
+
+```sh
+git clone https://github.com/okms/Yapperly.git
+cd Yapperly
+open Yapperly.xcodeproj
+```
+
+- **Mac** — Choose **YapperlyMac** and press ⌘R. Requires macOS 15 or later.
+- **iPhone** — Choose **YapperlyPhone** and an iOS 18 or later simulator to try the interface. For a physical phone, [configure signing](#iphone-signing) first.
 
 ### iPhone signing
 
