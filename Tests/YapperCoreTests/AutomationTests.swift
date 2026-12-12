@@ -48,3 +48,19 @@ import Testing
 private final class CLITestBundle: NSObject {}
 #endif
 #endif
+
+#if os(macOS) || os(Linux)
+// App Store Connect rejected device names in Siri descriptions (ITMS-90626).
+@Test func siriDescriptionsAvoidDeviceNames() throws {
+  let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+  let source = try String(contentsOf: root.appendingPathComponent("App/Actions.swift"), encoding: .utf8)
+  let descriptions = source.components(separatedBy: "IntentDescription(").dropFirst()
+  #expect(!descriptions.isEmpty)
+  for description in descriptions {
+    let text = description.prefix { $0 != ")" }
+    #expect(!text.contains("iPhone"))
+    #expect(!text.contains("iPad"))
+  }
+}
+#endif

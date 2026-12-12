@@ -37,3 +37,7 @@ Out of scope are conversational voice responses, a Yapperly sync server, automat
 - Display the provider, mode and model on the direct keyboard. Switch only while idle using the shared profiles. Keep the keyboard override separate from app settings. Reject stale menu taps and invalidate a take on a profile revision change.
 - On Live takes display a rolling, in-memory preview of committed and provisional words through finalization. Replace revised hypotheses, discard stale callbacks and clear on completion or cancellation. Never insert a draft. Batch waits for Finish.
 - Show a scrolling input waveform on the iOS voice keyboard during direct capture, in the floating Mac panel and on both recording screens. Base it on microphone energy even while the provider connects. Preserve the preview and recording controls, show a flat baseline for silence and clear the meter on stop or cancel.
+
+## Siri metadata
+
+Keep App Intent descriptions device-neutral. The dictation shortcut describes the first and second run. Keyboard-specific guidance belongs in setup.

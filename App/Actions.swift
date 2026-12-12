@@ -7,7 +7,7 @@ import YapperCore
 
 struct DictateIntent: AudioRecordingIntent {
   static let title: LocalizedStringResource = "Toggle Yapperly Dictation"
-  static let description = IntentDescription("Run to start recording. Run again to finish and copy the result. On iPhone or iPad you can also finish from the Yapperly keyboard.")
+  static let description = IntentDescription("Run to start recording. Run again to finish and copy the result.")
   static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
   @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
     let recorder = Recorder.shared

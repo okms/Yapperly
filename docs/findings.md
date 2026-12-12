@@ -90,3 +90,7 @@ The old panel used a fixed height and only the provisional part of each update. 
 ## Microphone feedback, build 12
 
 The recording screens used to update levels only after opening a Live session. The native microphone now reports each converted frame’s RMS independently of transport progress. The direct keyboard measures its incoming signed 16-bit mono frames before sending them to a provider. The same renderer draws 72 recent levels on both platforms. A quiet baseline represents silence. The display reflects input energy, including environmental noise, and cannot establish that the provider recognized speech. The meter keeps no audio samples and writes no levels to shared storage.
+
+## TestFlight validation, build 13
+
+App Store Connect rejected build 12 during processing with error 90626 because a Siri action description named iPhone and iPad. Build 13 keeps the same action and describes only how to start and finish it. Local archive success alone did not catch this restriction.
