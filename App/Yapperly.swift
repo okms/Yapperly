@@ -101,6 +101,21 @@ struct Studio: View {
     }
   }
   var body: some View {
+    #if os(iOS)
+      GeometryReader { proxy in
+        ScrollView {
+          content.frame(minHeight: proxy.size.height)
+        }.scrollDismissesKeyboard(.interactively)
+      }
+      .background(
+        scheme == .dark ? Color(white: 0.09) : Color(red: 0.967, green: 0.966, blue: 0.944)
+      )
+      .onAppear { _ = Bridge.read() }
+    #else
+      content
+    #endif
+  }
+  private var content: some View {
     VStack(spacing: 18) {
       HStack(spacing: 10) {
         Image("Songbird").resizable().frame(width: 38, height: 38).clipShape(
@@ -238,7 +253,7 @@ struct Studio: View {
           Text("Your words will appear here.").foregroundStyle(.secondary).padding(.horizontal, 5)
             .padding(.vertical, 8).allowsHitTesting(false)
         }
-      }.frame(minHeight: 60)
+      }.frame(minHeight: 110)
       if !recorder.draft.isEmpty {
         Text(recorder.draft).italic().foregroundStyle(.secondary).lineLimit(3)
       }
