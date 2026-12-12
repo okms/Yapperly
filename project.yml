@@ -90,6 +90,16 @@ targets:
             PrefersRightToLeft: false
             PrimaryLanguage: en-US
             RequestsOpenAccess: true
+  YapperlyOnboardingTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [SmokeTests]
+    dependencies:
+      - target: YapperlyPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(YAPPER_PREFIX).Yapperly.UITests
+        TEST_TARGET_NAME: YapperlyPhone
 schemes:
   YapperlyMac:
     build:
@@ -99,3 +109,12 @@ schemes:
     build:
       targets:
         YapperlyPhone: all
+
+  Onboarding:
+    build:
+      targets:
+        YapperlyPhone: all
+        YapperlyOnboardingTests: [test]
+    test:
+      targets:
+        - YapperlyOnboardingTests

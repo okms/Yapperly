@@ -26,6 +26,7 @@
 		63F044B5585665BA0F938961 /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56525A2D744DB5576B75DAE8 /* Welcome.swift */; };
 		7C5D8B0842671C1BB05B7DEE /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED4D3DA5C12F74C35FFF16D8 /* Device.swift */; };
 		97F81971ABA387A1BB413745 /* YapperCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3A8DC3A8A09D7BA297CDB9C1 /* YapperCore */; };
+		9D935D048742760C89B6AEF2 /* Onboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78452587298F1D72F00D6B22 /* Onboarding.swift */; };
 		A0E5E13B2F9BC77D2E9BB847 /* Bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 674EFC0CB80FB68CCE86168B /* Bridge.swift */; };
 		A99E289D07CBA2D33D4D7249 /* AccessGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */; };
 		C4C2D87517E59379D7CE9871 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */; };
@@ -34,6 +35,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		4493EA054D697C2654D21F39 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 3986A32BA9062EAE5EF7442A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3083B712446CBDE1CB0C191F;
+			remoteInfo = YapperlyPhone;
+		};
 		EEE06CA3052A3E2D9A06AECC /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 3986A32BA9062EAE5EF7442A /* Project object */;
@@ -64,11 +72,13 @@
 		4CEEAD2E6D95DA6FE98EEC6B /* Yapperly.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Yapperly.swift; sourceTree = "<group>"; };
 		56525A2D744DB5576B75DAE8 /* Welcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Welcome.swift; sourceTree = "<group>"; };
 		674EFC0CB80FB68CCE86168B /* Bridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bridge.swift; sourceTree = "<group>"; };
+		78452587298F1D72F00D6B22 /* Onboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Onboarding.swift; sourceTree = "<group>"; };
 		795838AE87AD67D46C576007 /* Recorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recorder.swift; sourceTree = "<group>"; };
 		905204212CA75AC669D88DBF /* Yapperly */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Yapperly; path = .; sourceTree = SOURCE_ROOT; };
 		AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessGuide.swift; sourceTree = "<group>"; };
 		BD5B97B6333683E4DD246C83 /* YapperlyKeyboard.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YapperlyKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		C302948337597DF0732EE797 /* MacAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacAccess.swift; sourceTree = "<group>"; };
+		D48120EA48FC623EAA43B9B9 /* YapperlyOnboardingTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = YapperlyOnboardingTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E3C0C17BB7F59630BEDF6156 /* Preferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Preferences.swift; sourceTree = "<group>"; };
 		ED4D3DA5C12F74C35FFF16D8 /* Device.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Device.swift; sourceTree = "<group>"; };
@@ -117,6 +127,7 @@
 				528D388E609015842DF0A58B /* Keyboard */,
 				1FCB0BE58FB42F46DC931DCA /* Packages */,
 				499F48931555CBC826E498D9 /* Shared */,
+				CC0A2E56245C4E54D5BDB79B /* SmokeTests */,
 				E79119CACCFF3C69E9082EDA /* Products */,
 			);
 			sourceTree = "<group>";
@@ -152,12 +163,21 @@
 			path = App;
 			sourceTree = "<group>";
 		};
+		CC0A2E56245C4E54D5BDB79B /* SmokeTests */ = {
+			isa = PBXGroup;
+			children = (
+				78452587298F1D72F00D6B22 /* Onboarding.swift */,
+			);
+			path = SmokeTests;
+			sourceTree = "<group>";
+		};
 		E79119CACCFF3C69E9082EDA /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				0FB4E77B7A6439B6C8B2116C /* Yapperly.app */,
 				4196119DB63534E0600A7A5E /* Yapperly.app */,
 				BD5B97B6333683E4DD246C83 /* YapperlyKeyboard.appex */,
+				D48120EA48FC623EAA43B9B9 /* YapperlyOnboardingTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -226,6 +246,24 @@
 			productReference = BD5B97B6333683E4DD246C83 /* YapperlyKeyboard.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		F6704BE9ECA7CBC3A7C3F05F /* YapperlyOnboardingTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 08BE40B264D3D598EE88EF35 /* Build configuration list for PBXNativeTarget "YapperlyOnboardingTests" */;
+			buildPhases = (
+				5D5D5BE8052FA421366BC04B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7C956529640038AEAFDA13B0 /* PBXTargetDependency */,
+			);
+			name = YapperlyOnboardingTests;
+			packageProductDependencies = (
+			);
+			productName = YapperlyOnboardingTests;
+			productReference = D48120EA48FC623EAA43B9B9 /* YapperlyOnboardingTests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -243,6 +281,10 @@
 					};
 					8E2347D9529B17FBFC2949A6 = {
 						ProvisioningStyle = Automatic;
+					};
+					F6704BE9ECA7CBC3A7C3F05F = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = 3083B712446CBDE1CB0C191F;
 					};
 				};
 			};
@@ -266,6 +308,7 @@
 				119BBC9C4448721DD748ED9F /* YapperlyMac */,
 				3083B712446CBDE1CB0C191F /* YapperlyPhone */,
 				8E2347D9529B17FBFC2949A6 /* YapperlyKeyboard */,
+				F6704BE9ECA7CBC3A7C3F05F /* YapperlyOnboardingTests */,
 			);
 		};
 /* End PBXProject section */
@@ -290,6 +333,14 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		5D5D5BE8052FA421366BC04B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9D935D048742760C89B6AEF2 /* Onboarding.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8374A129AE2872618E10C43B /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -336,6 +387,11 @@
 			isa = PBXTargetDependency;
 			target = 8E2347D9529B17FBFC2949A6 /* YapperlyKeyboard */;
 			targetProxy = EEE06CA3052A3E2D9A06AECC /* PBXContainerItemProxy */;
+		};
+		7C956529640038AEAFDA13B0 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3083B712446CBDE1CB0C191F /* YapperlyPhone */;
+			targetProxy = 4493EA054D697C2654D21F39 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -513,6 +569,22 @@
 			};
 			name = Debug;
 		};
+		628AE275446C78BE6368ED8E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(YAPPER_PREFIX).Yapperly.UITests";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = YapperlyPhone;
+			};
+			name = Debug;
+		};
 		6F79408D3C160B760D183EFD /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -573,6 +645,22 @@
 			};
 			name = Release;
 		};
+		D4EC14BF21EEBBA8E2F901B8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(YAPPER_PREFIX).Yapperly.UITests";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = YapperlyPhone;
+			};
+			name = Release;
+		};
 		D55EF811E9E191FDB6B92704 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -596,6 +684,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		08BE40B264D3D598EE88EF35 /* Build configuration list for PBXNativeTarget "YapperlyOnboardingTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				628AE275446C78BE6368ED8E /* Debug */,
+				D4EC14BF21EEBBA8E2F901B8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		78606473E1F412C550836811 /* Build configuration list for PBXProject "Yapperly" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
