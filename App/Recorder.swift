@@ -90,7 +90,7 @@ final class Recorder {
   var original = ""
   var draft = ""
   var notice = ""
-  var levels = Array(repeating: Float(0), count: 36)
+  private(set) var microphoneHistory = MicrophoneHistory()
   var seconds = 0
   var busy: Bool { flow.phase != .idle }
   private let mic = Microphone()
@@ -192,7 +192,14 @@ final class Recorder {
         refreshAccess()
         guard access == .allowed else { throw Problem("Allow microphone access in Settings.") }
         // The tap queues samples while the Live service negotiates. Nothing is sent before setup.
-        capture = try mic.start()
+        microphoneHistory.reset()
+        // Meter at capture time, even while a Live handshake or network write is pending.
+        capture = try mic.start { [weak self] rms in
+          Task { @MainActor [weak self] in
+            guard let self, flow.id == id, flow.phase == .recording else { return }
+            microphoneHistory.append(rms: rms)
+          }
+        }
         guard flow.started(id) else { return }
         #if os(iOS)
           Bridge.clear()
@@ -239,8 +246,6 @@ final class Recorder {
       if let capture {
         for try await frame in capture {
           try Task.checkCancellation()
-          levels.removeFirst()
-          levels.append(min(1, sqrt(frame.level) * 2.4))
           pcm.append(frame.pcm)
           if let current { try await current.write(frame.pcm) }
         }
@@ -390,6 +395,7 @@ final class Recorder {
 
   func stop() {
     guard flow.stop() else { return }
+    microphoneHistory.reset()
     #if os(iOS)
       if let activity { Task { await ListeningActivityController.transcribing(activity) } }
       guard let id = flow.id else { return }
@@ -409,6 +415,7 @@ final class Recorder {
   func cancel() {
     guard flow.canCancel else { return }
     flow.cancel()
+    microphoneHistory.reset()
     clock?.cancel()
     work?.cancel()
     if let stream { Task { await stream.close() } }

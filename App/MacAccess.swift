@@ -472,6 +472,9 @@
             .accessibilityIdentifier("livePreview")
           Divider().overlay(.white.opacity(0.25))
         }
+        if phase == .recording {
+          MicrophoneWaveform(history: recorder.microphoneHistory).frame(height: 28)
+        }
         HStack(spacing: 12) {
           Image("Songbird").resizable().frame(width: 36, height: 36).clipShape(Circle())
             .accessibilityHidden(true)

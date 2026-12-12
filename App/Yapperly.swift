@@ -466,19 +466,10 @@ struct Studio: View {
       if phase == .idle {
         Text(guidance).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
           .fixedSize(horizontal: false, vertical: true)
+      } else if phase == .recording {
+        MicrophoneWaveform(history: recorder.microphoneHistory).frame(height: 50)
       } else {
-        GeometryReader { proxy in
-          let step = proxy.size.width / CGFloat(recorder.levels.count)
-          HStack(spacing: 0) {
-            ForEach(recorder.levels.indices, id: \.self) { i in
-              let idle = 0.15 + abs(sin(Double(i) * 0.59) * cos(Double(i) * 0.12)) * 0.64
-              let amount = phase == .recording ? Double(recorder.levels[i]) : idle
-              Capsule().fill(.white.opacity(phase == .recording ? 1 : 0.65))
-                .frame(width: max(2, step * 0.47), height: max(4, proxy.size.height * amount))
-                .frame(width: step, height: proxy.size.height)
-            }
-          }
-        }.frame(height: 50).accessibilityHidden(true)
+        MicrophoneWaveform(history: MicrophoneHistory()).frame(height: 50)
       }
       HStack(spacing: 12) {
         if recorder.flow.canCancel {

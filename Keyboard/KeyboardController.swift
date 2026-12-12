@@ -8,6 +8,7 @@ import YapperCore
   private let status = UILabel()
   private lazy var listeningStatusHeight = status.heightAnchor.constraint(equalToConstant: Self.previewHeight)
   private let preview = UITextView()
+  private let meter = KeyboardWaveform()
   private let body = UIStackView()
   private let model = UIButton(type: .system)
   private let choicesView = UIScrollView()
@@ -62,6 +63,11 @@ import YapperCore
     body.spacing = 6
     body.addArrangedSubview(status)
     body.addArrangedSubview(preview)
+    meter.isHidden = true
+    meter.isOpaque = false
+    meter.isUserInteractionEnabled = false
+    meter.accessibilityIdentifier = "inputWaveform"
+    body.addArrangedSubview(meter)
     body.addArrangedSubview(action)
     let stack = UIStackView(arrangedSubviews: [header, body])
     stack.axis = .vertical
@@ -76,7 +82,10 @@ import YapperCore
     choicesView.addSubview(rows)
     view.addSubview(choicesView)
     let content = choicesView.contentLayoutGuide
-    let height = view.heightAnchor.constraint(equalToConstant: 206)
+    let meterHeight = meter.heightAnchor.constraint(equalToConstant: 28)
+    meterHeight.priority = UILayoutPriority(999)
+    meterHeight.isActive = true
+    let height = view.heightAnchor.constraint(equalToConstant: 240)
     height.priority = .defaultHigh
     NSLayoutConstraint.activate([
       choicesView.topAnchor.constraint(equalTo: body.topAnchor),
@@ -339,6 +348,7 @@ import YapperCore
 
   private func reset(_ reason: KeyboardNotice? = nil) {
     take.cancel()
+    meter.clear()
     displayPreview("")
     deadline?.cancel()
     work?.cancel()
@@ -395,6 +405,7 @@ import YapperCore
     do {
       let first = take.phase == .starting
       try take.append(frame, id: id)
+      meter.receive(frame)
       if first {
         refresh()
         guard take.id == id else { return }
@@ -445,6 +456,7 @@ import YapperCore
   private func finish(_ id: UUID) {
     guard take.id == id, take.phase == .listening, let provider else { return }
     deadline?.cancel()
+    meter.clear()
     stopCapture?()
     stopCapture = nil
     do {
@@ -485,5 +497,27 @@ import YapperCore
     Bridge.keyboardNotice = nil
     insert(result)
     refresh()
+  }
+}
+
+@MainActor private final class KeyboardWaveform: UIView {
+  private var history = MicrophoneHistory()
+
+  func receive(_ frame: Data) {
+    history.append(pcm: frame)
+    isHidden = false
+    setNeedsDisplay()
+  }
+
+  func clear() {
+    history.reset()
+    isHidden = true
+    setNeedsDisplay()
+  }
+
+  override func draw(_ rect: CGRect) {
+    guard let context = UIGraphicsGetCurrentContext() else { return }
+    context.setFillColor(UIColor.label.cgColor)
+    WaveformRenderer.draw(history, in: context, size: bounds.size)
   }
 }

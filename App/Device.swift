@@ -59,7 +59,9 @@ enum Vault {
 final class Microphone {
   private var engine: AVAudioEngine?
   private var pipe: AsyncThrowingStream<Frame, Error>.Continuation?
-  func start() throws -> AsyncThrowingStream<Frame, Error> {
+  func start(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) throws
+    -> AsyncThrowingStream<Frame, Error>
+  {
     #if os(iOS)
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
@@ -75,18 +77,19 @@ final class Microphone {
       bufferingPolicy: .bufferingOldest(400))
     self.engine = engine
     pipe = sink
-    Self.attach(input, format, resampler, sink)
+    Self.attach(input, format, resampler, sink, onLevel)
     engine.prepare()
     try engine.start()
     return frames
   }
   private nonisolated static func attach(
     _ input: AVAudioInputNode, _ format: AVAudioFormat, _ resampler: Resampler,
-    _ sink: AsyncThrowingStream<Frame, Error>.Continuation
+    _ sink: AsyncThrowingStream<Frame, Error>.Continuation, _ onLevel: @escaping @Sendable (Float) -> Void
   ) {
     input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
       do {
         let frame = try resampler.convert(buffer)
+        if !frame.pcm.isEmpty { onLevel(frame.level) }
         if case .dropped = sink.yield(frame) {
           sink.finish(throwing: Problem("Network too slow for live dictation."))
         }
