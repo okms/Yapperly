@@ -46,6 +46,11 @@ public struct Handoff: Codable, Sendable {
     self.text = text
   }
   public func valid(at now: Date = Date()) -> Bool {
-    (0..<120).contains(now.timeIntervalSince(stamp))
+    let age = now.timeIntervalSince(stamp)
+    guard age.isFinite, (0..<120).contains(age), text.utf8.count <= 65_536 else { return false }
+    switch action {
+    case .deliver: return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    case .recording, .stop, .waiting, .cancel: return text.isEmpty
+    }
   }
 }

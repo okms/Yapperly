@@ -29,6 +29,12 @@ import YapperCore
   let now = Date()
   let job = Handoff(id: UUID(), stamp: now, action: .deliver, text: "Hello.")
   #expect(job.valid(at: now))
+  #expect(!Handoff(id: UUID(), stamp: now, action: .deliver).valid(at: now))
+  #expect(
+    !Handoff(id: UUID(), stamp: now, action: .recording, text: "stale transcript").valid(at: now))
+  #expect(
+    !Handoff(id: UUID(), stamp: now, action: .deliver, text: String(repeating: "a", count: 65_537))
+      .valid(at: now))
   #expect(!job.valid(at: now.addingTimeInterval(121)))
   #expect(!job.valid(at: now.addingTimeInterval(-60)))
 }
