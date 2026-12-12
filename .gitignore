@@ -9,3 +9,4 @@ xcuserdata/
 *.xcarchive
 *.ipa
 Local.xcconfig
+*.p8

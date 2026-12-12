@@ -1,0 +1,49 @@
+name: TestFlight
+on:
+  push:
+    tags: ['testflight-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: testflight-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release commit and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            git merge-base --is-ancestor HEAD origin/main
+            Scripts/testflight-tag.sh "$GITHUB_REF_NAME"
+          else
+            Scripts/testflight-tag.sh
+          fi
+      - run: Scripts/verify.sh
+      - run: Scripts/test-onboarding.sh CODE_SIGN_IDENTITY=-
+  upload:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: verify
+    environment: testflight
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Archive and upload to App Store Connect
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: Scripts/upload-testflight.sh
