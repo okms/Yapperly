@@ -9,6 +9,13 @@ final class Onboarding: XCTestCase {
       app.launch()
       XCTAssertTrue(app.buttons["Later"].waitForExistence(timeout: 8))
       XCTAssertTrue(app.descendants(matching: .any)["providerKeyHelp"].exists)
+      app.buttons["gemini-transcribe-live-1"].firstMatch.tap()
+      let browse = app.buttons["browseModels"]
+      XCTAssertTrue(browse.waitForExistence(timeout: 4))
+      browse.tap()
+      XCTAssertTrue(app.buttons["Discover models"].waitForExistence(timeout: 4))
+      app.buttons["Close"].tap()
+      XCTAssertTrue(app.buttons["Close"].waitForNonExistence(timeout: 4))
       app.buttons["setupSave"].tap()
       XCTAssertTrue(app.staticTexts["Enter your API key to continue."].waitForExistence(timeout: 3))
       app.buttons["Later"].tap()
