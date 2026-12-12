@@ -104,6 +104,17 @@ final class Recorder {
     var shortcutTesting = false
     var shortcutDetected = false
     private var destination: MacTarget?
+    private var shortcutStarted = ContinuousClock.now
+
+    private var hasPreview: Bool {
+      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func endEmptyShortcut() {
+      shortcutResult = "No speech detected"
+      cancel()
+    }
     var shortcutResult = ""
   #endif
 
@@ -205,6 +216,7 @@ final class Recorder {
           Bridge.clear()
           if keyboard { try Bridge.send(Handoff(id: id, action: .recording)) }
         #else
+          shortcutStarted = .now
           MacAccess.play("Pop")
         #endif
         seconds = 0
@@ -283,6 +295,12 @@ final class Recorder {
         raw = parts.joined(separator: " ")
       }
       try Task.checkCancellation()
+      #if os(macOS)
+        if destination != nil, raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          endEmptyShortcut()
+          return
+        }
+      #endif
       original = raw
       text = raw
       draft = ""
@@ -342,7 +360,16 @@ final class Recorder {
       }
       guard flow.id == id else { return }
       #if os(macOS)
-        shortcutResult = "Couldn’t finish. Open Yapperly."
+        let reason = (error as? Problem)?.reason
+        if destination != nil, flow.phase == .finishing, reason == .noSpeech,
+          !hasPreview, (config.route.isLive || AudioSegments.ranges(in: pcm, seconds: config.route.isLocal ? 45 : 300).count == 1)
+        {
+          endEmptyShortcut()
+          return
+        }
+        shortcutResult = reason == .finalTimeout && !hasPreview
+          ? "No transcript received · Retry in Yapperly"
+          : "Couldn’t finish. Open Yapperly."
       #endif
       cancel()
       if !pcm.isEmpty {
@@ -395,6 +422,14 @@ final class Recorder {
 
   func stop() {
     guard flow.stop() else { return }
+    #if os(macOS)
+      if destination != nil, microphoneHistory.shouldDiscardShortcut(
+        elapsed: ContinuousClock.now - shortcutStarted, hasPreview: hasPreview)
+      {
+        endEmptyShortcut()
+        return
+      }
+    #endif
     microphoneHistory.reset()
     #if os(iOS)
       if let activity { Task { await ListeningActivityController.transcribing(activity) } }

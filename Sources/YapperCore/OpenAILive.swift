@@ -118,7 +118,7 @@ actor OpenAILive: LiveTransport {
       }
       try await Task.sleep(for: .milliseconds(40))
     }
-    throw Problem("No final OpenAI transcription arrived. Check the connection and retry.")
+    throw Problem("No final OpenAI transcription arrived. Check the connection and retry.", reason: .finalTimeout)
   }
 
   func close() async {

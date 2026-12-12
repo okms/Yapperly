@@ -200,7 +200,7 @@ public enum Wire {
     }
     let segments = extract(obj)
     guard !segments.isEmpty else {
-      throw Problem("No transcript returned. Try speaking a little longer.")
+      throw Problem("No transcript returned. Try speaking a little longer.", reason: .noSpeech)
     }
     return segments.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
   }
@@ -249,7 +249,7 @@ public enum Wire {
     case .compatible, .openAIBatch, .xaiBatch: text = try compatibleTranscript(data)
     }
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-      throw Problem("No speech was detected. Try speaking a little longer.")
+      throw Problem("No speech was detected. Try speaking a little longer.", reason: .noSpeech)
     }
     return text
   }

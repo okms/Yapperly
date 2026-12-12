@@ -146,7 +146,7 @@ enum LocalSpeech {
           } else if let result, result.isFinal {
             let text = result.bestTranscription.formattedString
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-              gate.finish(with: .failure(Problem("No speech was recognized.")))
+              gate.finish(with: .failure(Problem("No speech was recognized.", reason: .noSpeech)))
               return
             }
             gate.finish(with: .success(text))

@@ -126,3 +126,34 @@ import YapperCore
   #expect(flow.complete(id) == true)
   #expect(flow.complete(id) == false)
 }
+
+@Test func silentShortcut() {
+  var meter = MicrophoneHistory()
+  #expect(meter.shouldDiscardShortcut(elapsed: .milliseconds(80), hasPreview: false))
+  meter.append(rms: 0.001)
+  #expect(meter.shouldDiscardShortcut(elapsed: .seconds(2), hasPreview: false))
+  #expect(!meter.shouldDiscardShortcut(elapsed: .seconds(2), hasPreview: true))
+  meter.append(rms: 0.02)
+  #expect(meter.shouldDiscardShortcut(elapsed: .milliseconds(100), hasPreview: false))
+  for _ in 0..<100 { meter.append(rms: 0) }
+  #expect(!meter.shouldDiscardShortcut(elapsed: .seconds(10), hasPreview: false))
+  meter.reset()
+  #expect(meter.shouldDiscardShortcut(elapsed: .seconds(1), hasPreview: false))
+}
+
+@Test func repeatedEmptyTakesReleaseTheShortcutForSpeech() throws {
+  var flow = Flow()
+  for _ in 0..<20 {
+    let id = try flow.begin()
+    #expect(flow.started(id))
+    #expect(flow.stop())
+    flow.cancel()
+    #expect(flow.phase == .idle)
+    #expect(!flow.complete(id))
+  }
+  let id = try flow.begin()
+  #expect(flow.started(id))
+  #expect(flow.stop())
+  #expect(flow.beginDelivery(id))
+  #expect(flow.complete(id))
+}

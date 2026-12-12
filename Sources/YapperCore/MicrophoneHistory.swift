@@ -4,7 +4,14 @@ import Foundation
 public struct MicrophoneHistory: Sendable {
   public private(set) var bars = [Float](repeating: 0, count: 72)
 
+  private var hadSignal = false
+
   public init() {}
+
+  /// Keep evidence from the entire take, even after speech scrolls off the meter.
+  public func shouldDiscardShortcut(elapsed: Duration, hasPreview: Bool) -> Bool {
+    !hasPreview && (elapsed < .milliseconds(150) || !hadSignal)
+  }
 
   public mutating func reset() { self = Self() }
 
@@ -12,6 +19,7 @@ public struct MicrophoneHistory: Sendable {
     guard rms.isFinite, rms >= 0 else { return }
     // Compress the dynamic range so quiet speech is visible above a low noise floor.
     let height = min(1, sqrt(max(0, rms - 0.002)) * 2.4)
+    if height > 0 { hadSignal = true }
     bars.removeFirst()
     bars.append(height)
   }

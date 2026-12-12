@@ -41,3 +41,5 @@ Out of scope are conversational voice responses, a Yapperly sync server, automat
 ## Siri metadata
 
 Keep App Intent descriptions device-neutral. The dictation shortcut describes the first and second run. Keyboard-specific guidance belongs in setup.
+
+On Mac, stopping cursor dictation before 150 ms or without any signal above the meter floor cancels the take unless a preview exists. Empty takes do not paste, archive or offer a retry. Distinguish missing final responses from confirmed no-speech results and retain retry audio for timeouts.

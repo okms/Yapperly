@@ -136,14 +136,14 @@ actor OtherLive: LiveTransport {
       if let failure { throw failure }
       if terminal {
         guard !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-          throw Problem("The provider returned no transcription.")
+          throw Problem("The provider returned no transcription.", reason: .noSpeech)
         }
         return transcript.text
       }
       try await Task.sleep(for: .milliseconds(50))
     }
     socket.close()
-    throw Problem("The provider did not finish the transcription in time.")
+    throw Problem("The provider did not finish the transcription in time.", reason: .finalTimeout)
   }
 
   func close() async {

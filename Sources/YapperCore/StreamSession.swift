@@ -115,7 +115,7 @@ public actor StreamSession {
       }
       try await Task.sleep(for: .milliseconds(50))
     }
-    throw Problem("No final transcription arrived. Check the connection and retry.")
+    throw Problem("No final transcription arrived. Check the connection and retry.", reason: .finalTimeout)
   }
 
   public func close() async {
