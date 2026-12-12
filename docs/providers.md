@@ -9,6 +9,7 @@
 | Grok Live and batch | `grok-voice-transcribe-2.0` | As you speak or on finish |
 | Deepgram Live and batch | `nova-3` | As you speak or on finish |
 | Custom · batch (OpenAI compatible) | `whisper-1` at `https://api.openai.com/v1` | On finish |
+| Apple on-device | Selected system speech locale | Stays on device when Apple reports on-device support |
 
 ## Choose a model
 
@@ -24,6 +25,8 @@ Choose **Discover models** to refresh the catalog. Discovery sends a catalog req
 
 Choose Live or batch explicitly for custom IDs. Google IDs accept one optional `models/` prefix. The text-only Live route does not support the conversational `gemini-4-live` model. A blank language uses provider defaults. Deepgram Live defaults to English. The language field accepts tags such as `nb-NO`. Compatible servers receive the primary subtag.
 
+Apple on-device speech requires Speech Recognition permission and a recognizer that supports on-device processing for the selected locale. Availability depends on the OS and installed language support. The app explicitly requires on-device recognition; it does not silently fall back to network speech. Audio/video import decodes audio locally before the selected transcription route processes it. Cloud routes still upload the decoded audio to that provider.
+
 ## Optional cleanup
 
 Cleanup sends your transcript to a text model. Choose a Google or compatible chat model and edit the instructions. You can restore the unedited transcript afterward. The same compatible base is used for compatible speech and text. Use only trusted HTTPS endpoints that accept Bearer authentication.
@@ -31,3 +34,7 @@ Cleanup sends your transcript to a text model. Choose a Google or compatible cha
 ## Test your connection
 
 The connection test opens a Live session or sends one second of silence. With cleanup enabled, it also submits a sample sentence. Provider charges may apply.
+
+## Additional source workflows
+
+The current source also has optional history with retention controls, explicit same-route retry of a failed batch take for up to five minutes, and Mac meeting capture. Retry uses the original settings and remains in memory; it does not switch providers automatically. Nearby phone microphone capture and writing settings transfer require explicit encrypted peer pairing and user acceptance on the receiving device. These features do not establish that the latest published binary contains them; see the version note in the README and verification record in `validation.md`.

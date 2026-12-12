@@ -4,7 +4,7 @@
 
 **Only you yap, not the app.**
 
-Yapperly turns speech into text on Mac and iPhone. Bring your own API key, speak, and paste the result wherever you write. There’s no Yapperly account or server. Your provider may charge for usage.
+Yapperly turns speech into text on Mac and iPhone. Use a selected cloud provider with your own key, or Apple on-device speech where supported. There’s no Yapperly account or server. Cloud providers may charge for usage.
 
 [Website](https://yapperly.okms.me/) · [Providers and models](docs/providers.md) · [Privacy](docs/validation.md) · [MIT license](LICENSE)
 
@@ -14,7 +14,7 @@ Yapperly turns speech into text on Mac and iPhone. Bring your own API key, speak
 
 Unzip the download, drag Yapperly into Applications and open it. The signed, notarized app runs on Apple silicon and Intel Macs with macOS 15 or later.
 
-The iPhone beta will be distributed through TestFlight. There’s no public invite link yet.
+The download is the published 0.3.0 (3) release. The repository source is ahead of that binary; features described below may require building the current source until a newer release is published. The iPhone beta will be distributed through TestFlight. There’s no public invite link yet.
 
 ## Dictate your first note
 
@@ -22,7 +22,7 @@ The iPhone beta will be distributed through TestFlight. There’s no public invi
 2. Select **Start dictation** and allow microphone access. Wait for **Listening**, then speak.
 3. Select **Finish**. Edit or copy the text before starting another recording, which replaces the result.
 
-**Live** sends audio to your provider as you speak. **Batch** waits until you finish. Optional **Cleanup** sends the transcript to a text model using instructions you can edit. You can restore the original wording. [See the model and language options](docs/providers.md).
+**Live** sends audio to your provider as you speak. **Batch** waits until you finish. Optional **Cleanup** sends the transcript to a text model using instructions you can edit. You can restore the original wording. Current source also supports Apple on-device speech, audio/video file import, short-lived failed batch retry, and optional local history. [See providers and data handling](docs/providers.md).
 
 ## Dictate in other apps
 
@@ -30,17 +30,19 @@ The iPhone beta will be distributed through TestFlight. There’s no public invi
 
 Leave Yapperly running and place the cursor where you want to write. Tap **Right Command** to start, then tap again to finish. You can also hold it for at least a quarter second, wait for **Listening**, speak and release. Releasing while it connects cancels the recording.
 
-Single modifier shortcuts and direct insertion require Accessibility permission. For clipboard delivery without that permission, choose **Control–Option–Space** under **Settings → Dictation shortcut**. You can also start from the menu bar.
+Single modifier shortcuts and direct insertion require Accessibility permission. For clipboard delivery without that permission, choose **Control–Option–Space** under **Settings → Dictation shortcut**. You can also start from the menu bar. Current source includes meeting capture, configurable launch behavior, writing rules and a local MCP/CLI interface.
 
 If insertion fails, Yapperly may replace the clipboard with your text. If you switch apps or fields, check Yapperly for the result.
 
 ### iPhone
 
-You can always copy text from the app. To insert it with the optional keyboard instead, follow these steps.
+You can always copy text from the app. The optional keyboard supports typing, punctuation, emoji, language layouts, undo, dictation preview and one time transcript insertion. To use dictation, follow these steps.
 
 1. Open **Settings → Apps → Yapperly → Keyboards**. Enable Yapperly and **Allow Full Access** so the app can share the transcript with the keyboard. If it’s missing, add it under **General → Keyboard → Keyboards → Add New Keyboard**.
 2. Tap **Start keyboard recording** in Yapperly. Wait for **Listening** before switching apps. The keyboard can’t start the microphone itself.
 3. Use the globe key to choose Yapperly, then finish and insert. Secure fields and some apps block third-party keyboards.
+
+The app also supports explicit nearby pairing for an encrypted phone microphone and reviewed writing settings transfer. Live Activities and App Intents expose recording controls. These source features have not all been exercised on physical hardware.
 
 ## Build from source for development
 

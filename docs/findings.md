@@ -34,3 +34,12 @@ The host requests its Settings page with [UIApplication.openSettingsURLString](h
 ## Model browser 0.3.1
 
 The original Gemini discovery code removed every ID without a transcription substring before the UI could search it. The new browser keeps a separate list of every returned model ID and uses capability metadata to build the Compatible list. Google’s [model metadata](https://ai.google.dev/api/models) can identify a bidirectional endpoint without guaranteeing the session accepts a transcription-only setup. A catalog lookup with the Swift client confirmed that Gemini 4 Live appeared in the Live-capable results with a warning. This check used no audio and did not test a conversational session.
+
+## Source behavior 0.4
+
+- Keyboard insertion is a one-time handoff. Previews are scoped to the same handoff identifier so changing one session cannot remove a newer session's preview. Undo verifies the full inserted text and saved context on both sides of the cursor before deleting.
+- Layout selection follows the host input language unless the keyboard user chooses a language. Norwegian Bokmål (`nb`) and Nynorsk (`nn`) remain distinguishable while using the shared Norwegian key arrangement.
+- Failed batch audio is retained in memory for five minutes and may be retried only with the original route and settings. Explicit cancellation invalidates the recording flow; background execution expiration attempts to preserve captured audio for this retry path.
+- Local Apple Speech requests require on-device recognition. If the OS lacks an available on-device recognizer for the locale, the operation fails clearly instead of changing the privacy boundary.
+- MCP input is read in bounded chunks and rejects oversized lines; malformed stored writing settings fall back to defaults. The MCP tool remains local and applies deterministic writing rules to input provided to the process.
+- A failed preference transaction restores prior settings and credentials where possible. Mac shortcut replacement is registered before the previous global shortcut is removed.
