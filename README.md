@@ -18,7 +18,7 @@ The download is the published 0.3.0 (3) release. The repository source is ahead 
 
 ## Dictate your first note
 
-1. Choose your provider, enter your API key and select **Save and continue**. The recommended model is a good starting point. Yapperly saves your key in Keychain.
+1. Choose your provider, enter your API key and select **Save and continue**. Norwegian and English are selected by default. Choose **Languages** for Auto, one language or a pair. Yapperly saves your key in Keychain.
 2. Select **Start dictation** and allow microphone access. Wait for **Listening**, then speak.
 3. Select **Finish**. Edit or copy the text before starting another recording, which replaces the result.
 
@@ -39,12 +39,12 @@ If insertion fails, Yapperly normally copies the transcript. Enable **Paste when
 The optional Yapperly keyboard has one large dictation button. Use the globe to return to Apple’s keyboard for typing. Secure fields and some apps block third-party keyboards.
 
 1. In **Settings → Apps → Yapperly → Keyboards**, enable Yapperly and **Allow Full Access**. If missing, add it under **General → Keyboard → Keyboards → Add New Keyboard**.
-2. On iOS 26 or later, open **Yapperly → Settings → Access**. Choose your keyboard language (for example, `nb-NO`) and tap **Prepare keyboard dictation** to allow the microphone and install Apple speech support if needed.
-3. In a text field, hold the globe, choose Yapperly and tap **Dictate**. Wait for **Listening**, speak, then tap **Finish and insert**. Stay in that field until insertion finishes. Switching keyboards cancels a local take.
+2. On iOS 26 or later, open Yapperly, save your speech provider and key, and allow microphone access. Open the app once after upgrading to share an existing configuration. Cloud dictation requires no Apple speech download.
+3. In a text field, hold the globe, choose Yapperly and tap **Dictate**. Wait for **Listening**, speak, then tap **Finish and insert**. Stay in that field until insertion finishes. Switching keyboards cancels the take. Live audio already sent cannot be recalled.
 
-Direct keyboard dictation is experimental. It uses Apple speech on the device for up to ten minutes, without the app’s cloud provider, cleanup or history. If microphone capture or the speech model is unavailable, use the app or Shortcuts.
+Direct keyboard dictation is experimental. The keyboard uses the selected speech provider for up to ten minutes. Live sends audio as you speak. Batch uploads when you finish. Only the active speech configuration and its key are shared through device-only Keychain. Direct takes skip cleanup and history. For an offline alternative, select **On-device** and prepare Apple speech for the chosen language in the app.
 
-For your configured provider or iOS 18, start a keyboard recording in Yapperly or run **Toggle Yapperly Dictation** in Shortcuts. Select Yapperly with the globe, tap **Finish**, then **Insert**. This separate session lasts up to 90 seconds.
+For earlier iOS versions or a separate app-managed recording, start a keyboard recording in Yapperly or run **Toggle Yapperly Dictation** in Shortcuts. Select Yapperly with the globe, tap **Finish**, then **Insert**. This separate session lasts up to 90 seconds.
 
 For a nearby microphone or writing settings transfer, open **Dictation tools → Nearby devices** on both devices and select **Find nearby Yapperly devices**. Connect to the name shown on the other device and accept the pairing there. The receiver can review or discard the transfer before saving settings or starting transcription. Disconnecting discards pending transfers.
 

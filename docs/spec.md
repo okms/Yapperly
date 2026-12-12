@@ -16,9 +16,10 @@ Out of scope are conversational voice responses, a Yapperly sync server, automat
 ## First launch and consent
 
 - A new install offers provider setup in the main app. It can be skipped, and the app remains usable for editing or copying text. Provider setup is available later from Settings.
-- Explain where audio will be sent and that usage may cost money before the first recording. Ask for microphone access only when the user starts dictation or explicitly prepares keyboard dictation. If access was denied, offer the app's system Settings page.
+- Explain where audio will be sent and that usage may cost money before the first recording. Ask for microphone access only when the user starts dictation or explicitly requests microphone access. If access was denied, offer the app's system Settings page.
+- Offer Norwegian Bokmål and English by default, Auto, or up to two named languages in setup and Settings. Preserve saved single-language choices. Use supported provider hints for mixed speech and avoid forcing one language on bilingual cloud takes. Apple uses one language.
 - Keep the iOS keyboard optional. Its guide has an **Open Yapperly Settings** action that asks iOS to open the app's Settings page. If Settings opens at the top level, choose Apps → Yapperly. From there, enable Yapperly under Keyboards and turn on Allow Full Access for dictation or shared transcript insertion. Include the fallback path through General → Keyboard → Keyboards → Add New Keyboard if the extension is absent.
-- Explain Full Access and microphone use before setup. The keyboard receives no API keys. Direct keyboard dictation uses local speech only. The containing app handles configured providers and any cloud cleanup.
+- Explain Full Access and microphone use before setup. On iOS 26+, direct keyboard dictation uses the app’s selected speech provider. Share only the active speech configuration and key in a device-only Keychain item, revoking it when changing credentials. Keep cleanup and history in the app. Cloud routes must never depend on Apple speech availability or download local models. Only explicitly selected On-device uses Apple speech.
 - On macOS, explain that Accessibility enables cursor insertion. Keep clipboard delivery available when Accessibility is not granted, and link to the relevant system privacy settings.
 - Show consent status again when returning from system Settings. A settings guide may explain permissions but must not request them merely because it was opened.
 

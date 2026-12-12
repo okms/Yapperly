@@ -23,7 +23,7 @@ Choose **Discover models** to refresh the catalog. Discovery sends a catalog req
 
 ## Language and custom models
 
-Choose Live or batch explicitly for custom IDs. Google IDs accept one optional `models/` prefix. The text-only Live route does not support the conversational `gemini-4-live` model. A blank language uses provider defaults. Deepgram Live defaults to English. The language field accepts tags such as `nb-NO`. Compatible servers receive the primary subtag.
+Choose Live or batch explicitly for custom IDs. Google IDs accept one optional `models/` prefix. The text-only Live route does not support the conversational `gemini-4-live` model. Choose Auto, one language or two from the list. The default pair is Norwegian Bokmål and English. Gemini Transcribe, GPT Transcribe and Nova-3 accept multiple language hints. Other routes may use provider defaults for a pair. Auto leaves recognition to the provider. Language coverage and switching quality depend on the model.
 
 Apple on-device speech requires Speech Recognition permission and a recognizer that supports on-device processing for the selected locale. Availability depends on the OS and installed language support. The app explicitly requires on-device recognition; it does not silently fall back to network speech. Audio/video import decodes audio locally before the selected transcription route processes it. Cloud routes still upload the decoded audio to that provider.
 

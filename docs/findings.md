@@ -64,3 +64,9 @@ Build 6 stopped immediately in a simulated temporary [mute event](https://develo
 ## Keyboard status, build 8
 
 Build 7 cleared the visible message when the keyboard disappeared. A brief message alone cannot distinguish a normal startup label from an error or extension exit. The keyboard now writes one status code to the App Group before checking language support, opening the microphone, receiving audio and transcribing. A known failure replaces the step. After a restart the last step identifies where progress stopped without claiming a particular cause.
+
+## Cloud keyboard, build 9
+
+The build 8 preparation message came from the Apple asset check before capture. Cloud takes now skip that check entirely. The speech route and key travel together in one unlocked, device-only Keychain item scoped to the existing [App Group access group](https://developer.apple.com/documentation/security/ksecattraccessgroup). Shared preferences contain a route identifier and random revision for selection. The keyboard does not read the key to render the idle state.
+
+[Gemini Live](https://aistudio.google.com/docs/live-api/live-transcribe) and [batch](https://aistudio.google.com/docs/transcribe) take language codes. Supported [OpenAI speech models](https://developers.openai.com/api/docs/guides/speech-to-text) and [Deepgram Nova-3](https://developers.deepgram.com/changelog/2026/10/23) use their respective multilingual hints. Tests inspect synthetic requests and responses. Recognition quality with real code switching requires a provider and microphone test.
