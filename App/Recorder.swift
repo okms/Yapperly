@@ -294,12 +294,35 @@ final class Recorder {
       }
       let corrected = try WritingRules(style.rules).apply(text)
       if !corrected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = corrected }
+      #if os(macOS)
+        // Keep the take busy while the destination processes the edit.
+        guard flow.id == id, flow.phase == .finishing else { return }
+        let delivery = await destination?.deliver(text)
+      #endif
       guard flow.complete(id) else { return }
       stream = nil
       do { try library.archive(text: text, pcm: pcm) }
       catch { notice = "Couldn’t save history. Your transcript is still here." }
       if copyOnFinish { copyText(text) }
-      deliver(id)
+      #if os(macOS)
+        MacAccess.play("Tink")
+        if let delivery {
+          destination = nil
+          switch delivery {
+          case .insert:
+            shortcutResult = "Inserted"
+          case .clipboard:
+            shortcutResult = "Copied to clipboard · ⌘V to paste"
+            notice = "Copied to clipboard. Press ⌘V to paste your dictation."
+          case .review:
+            shortcutResult = "Copy from Yapperly"
+            notice = "Couldn’t confirm delivery. Your transcript is here."
+          }
+          CapturePanel.finish()
+        }
+      #else
+        deliver(id)
+      #endif
     } catch {
       guard flow.id == id else { return }
       // Drain queued audio even if the server rejected setup before the first write.
@@ -405,8 +428,8 @@ final class Recorder {
     stream = nil
   }
 
-  private func deliver(_ id: UUID) {
-    #if os(iOS)
+  #if os(iOS)
+    private func deliver(_ id: UUID) {
       if keyboard {
         do {
           try Bridge.send(Handoff(id: id, action: .deliver, text: text))
@@ -421,31 +444,8 @@ final class Recorder {
         }
       }
       endBackground()
-    #else
-      MacAccess.play("Tink")
-      if let destination {
-        self.destination = nil
-        switch destination.deliver(text) {
-        case .insert: shortcutResult = "Inserted"
-        case .pasteRequested:
-          shortcutResult = "Paste requested"
-          notice = "Paste requested at the original cursor. Clipboard restoration is skipped if it changes."
-        case .clipboard:
-          if copyText(text) {
-            shortcutResult = "Copied to clipboard · ⌘V to paste"
-            notice = "Copied to clipboard. Press ⌘V to paste your dictation."
-            break
-          }
-          fallthrough
-        case .review:
-          shortcutResult = "Copy from Yapperly"
-          notice = "Couldn’t copy to the clipboard. Your transcript is here."
-        }
-        CapturePanel.finish()
-      }
-    #endif
-  }
-  #if os(iOS)
+    }
+
     private func endBackground() {
       if let activity {
         self.activity = nil

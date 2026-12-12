@@ -16,7 +16,7 @@ struct Preferences: View {
       DictationKey(rawValue: UserDefaults.standard.string(forKey: "dictationKey") ?? "") ?? .command
     @State private var shortcutMode =
       DictationMode(rawValue: UserDefaults.standard.string(forKey: "dictationMode") ?? "") ?? .both
-    @State private var pasteFallback = UserDefaults.standard.bool(forKey: "pasteFallback")
+    @State private var pasteFallback = MacAccess.pasteFallback
     @State private var playSoundEffects = UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
     @State private var launchAtLogin = MacAccess.launchAtLogin
   #endif
@@ -64,7 +64,7 @@ struct Preferences: View {
               ).font(.caption)
             }
             Toggle("Paste when cursor insertion fails", isOn: $pasteFallback)
-            Text("Uses the clipboard only in the original focused field, then restores it if the destination has not changed the clipboard.")
+            Text("Tries ⌘V in the original text field if direct insertion isn’t supported. A confirmed paste restores your previous clipboard if unchanged. Otherwise your dictation stays on the clipboard.")
               .font(.caption)
             Toggle("Play recording sounds", isOn: $playSoundEffects)
             Toggle("Launch at login", isOn: $launchAtLogin)
@@ -256,7 +256,7 @@ struct Preferences: View {
         let oldOptions = recorder.options
         let oldKeys = try Dictionary(uniqueKeysWithValues: accounts.map { ($0, try Vault.read($0)) })
         let oldLaunch = MacAccess.launchAtLogin
-        let oldPaste = UserDefaults.standard.bool(forKey: "pasteFallback")
+        let oldPaste = UserDefaults.standard.object(forKey: "pasteFallback") as? Bool
         let oldSounds = UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
         var operations: [() throws -> Void] = [
           {
