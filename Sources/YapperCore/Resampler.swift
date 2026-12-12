@@ -10,6 +10,7 @@ public struct Frame: Sendable {
 public final class Resampler: @unchecked Sendable {
   private let target: AVAudioFormat
   private let converter: AVAudioConverter
+  private var outputBuffer: AVAudioPCMBuffer?
   public init(_ source: AVAudioFormat) throws {
     guard source.sampleRate > 0, source.channelCount > 0,
       let format = AVAudioFormat(
@@ -23,36 +24,37 @@ public final class Resampler: @unchecked Sendable {
   }
 
   public func convert(_ source: AVAudioPCMBuffer) throws -> Frame {
-    let size = ceil(Double(source.frameLength) * 16000 / source.format.sampleRate)
-    guard
-      let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(size))
-    else { throw Problem("Audio buffer unavailable.") }
+    let size = AVAudioFrameCount(
+      max(1, ceil(Double(source.frameLength) * 16000 / source.format.sampleRate)))
+    let output: AVAudioPCMBuffer
+    if let cached = outputBuffer, cached.frameCapacity >= size {
+      cached.frameLength = 0
+      output = cached
+    } else {
+      guard let fresh = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: size) else {
+        throw Problem("Audio buffer unavailable.")
+      }
+      outputBuffer = fresh
+      output = fresh
+    }
     var error: NSError?
-    let input = SingleBuffer(source)
+    var supplied = false
     let status = converter.convert(to: output, error: &error) { _, state in
-      guard let next = input.take() else {
+      if supplied {
         state.pointee = .noDataNow
         return nil
       }
+      supplied = true
       state.pointee = .haveData
-      return next
+      return source
     }
     guard status != .error, let samples = output.int16ChannelData?[0] else {
       throw Problem("Could not convert microphone audio.")
     }
     let count = Int(output.frameLength)
     let pcm = Data(bytes: samples, count: count * 2)
-    return Frame(pcm: pcm, level: MicrophoneHistory.rms(pcm))
-  }
-}
-
-// AVAudioConverter calls its input block synchronously, possibly more than once.
-private final class SingleBuffer: @unchecked Sendable {
-  private var buffer: AVAudioPCMBuffer?
-  init(_ buffer: AVAudioPCMBuffer) { self.buffer = buffer }
-  func take() -> AVAudioPCMBuffer? {
-    defer { buffer = nil }
-    return buffer
+    let level = MicrophoneHistory.rms(samples: UnsafeBufferPointer(start: samples, count: count))
+    return Frame(pcm: pcm, level: level)
   }
 }
 #endif

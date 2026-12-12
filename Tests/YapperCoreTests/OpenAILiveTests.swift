@@ -151,3 +151,50 @@ private actor DelayedOpenAIChannel: OpenAIChannel {
   #expect(text == "fast wakeup")
   #expect(finishedAt - deliveredAt < .milliseconds(15))
 }
+
+@Test func upsampler24MatchesReferenceAcrossChunkSizesAndExtremes() {
+  var samples: [Int16] = [
+    Int16.min, Int16.max, Int16.min, 0, Int16.max, -1, 1, -32767, 32766,
+  ]
+  for i in 0..<1500 {
+    samples.append(Int16(clamping: Int(Int16.min) + (i * 47) % 65535))
+  }
+  var pcm = Data(capacity: samples.count * 2)
+  for s in samples {
+    let le = s.littleEndian
+    withUnsafeBytes(of: le) { pcm.append(contentsOf: $0) }
+  }
+
+  // Reference formula: linear interpolation at 2/3 step
+  var expected = Data()
+  var num = 0
+  let lastIndex = samples.count - 1
+  while num / 3 <= lastIndex {
+    let leftIndex = num / 3
+    let fraction = num % 3
+    if fraction > 0 && leftIndex + 1 > lastIndex { break }
+    let left = Int(samples[leftIndex])
+    let right = fraction == 0 ? left : Int(samples[leftIndex + 1])
+    let value = Int16(clamping: (left * (3 - fraction) + right * fraction) / 3).littleEndian
+    withUnsafeBytes(of: value) { expected.append(contentsOf: $0) }
+    num += 2
+  }
+
+  #expect(OpenAILive.resample16kTo24k(pcm) == expected)
+  #expect(OpenAILive.resample16kTo24k(Data()).isEmpty)
+  #expect(OpenAILive.resample16kTo24k(Data([0x42])).isEmpty)
+
+  for chunkSize in [2, 4, 6, 100, 2720] {
+    var converter = StreamingUpsampler24()
+    var combined = Data()
+    var offset = 0
+    while offset < pcm.count {
+      let end = min(offset + chunkSize, pcm.count)
+      // Also pass a sliced Data with non-zero startIndex
+      let slice = pcm[offset..<end]
+      combined.append(converter.convert(slice))
+      offset = end
+    }
+    #expect(combined == expected)
+  }
+}

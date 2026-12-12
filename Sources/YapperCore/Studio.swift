@@ -64,9 +64,10 @@ public struct StudioStyle: Codable, Sendable, Equatable {
   }
 }
 
-public struct WritingRules {
+public struct WritingRules: @unchecked Sendable {
   private let expression: NSRegularExpression?
   private let replacements: [String: String]
+  public var isEmpty: Bool { expression == nil }
   public init(_ source: String) throws {
     var pairs: [String:String] = [:]
     guard source.utf8.count <= 32768 else { throw Problem("Use at most 32 KB of replacements.") }
@@ -107,25 +108,38 @@ public enum InputPriority {
 public enum AudioSegments {
   public static func ranges(in data: Data, seconds: Int) -> [Range<Int>] {
     let maximum = min(max(seconds, 1), 7200) * 32_000
+    let count = data.count
+    guard count > 0 else { return [] }
+    let baseIndex = data.startIndex
     var result = [Range<Int>]()
-    var start = data.startIndex
-    while data.endIndex - start > maximum {
-      let limit = start + maximum
-      var cut = limit
-      var quietest = Int.max
-      for end in stride(from: limit, through: limit - min(maximum / 2, 5 * 32_000), by: -1600) {
-        var energy = 0
-        for i in stride(from: end - 1600, to: end, by: 8) {
-          let value = Int16(bitPattern: UInt16(data[i]) | (UInt16(data[i+1]) << 8))
-          energy += abs(Int(value))
+    data.withUnsafeBytes { bytes in
+      var start = 0
+      while count - start > maximum {
+        let limit = start + maximum
+        var cut = limit
+        var quietest = Int.max
+        let floor = limit - min(maximum / 2, 5 * 32_000)
+        var end = limit
+        while end >= floor {
+          var energy = 0
+          var i = end - 1600
+          while i < end {
+            let value = Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: i, as: Int16.self))
+            energy &+= abs(Int(value))
+            i &+= 8
+          }
+          if energy < quietest {
+            quietest = energy
+            cut = end
+          }
+          if energy == 0 { break }
+          end -= 1600
         }
-        if energy < quietest { quietest = energy; cut = end }
-        if energy == 0 { break }
+        result.append((baseIndex + start)..<(baseIndex + cut))
+        start = cut
       }
-      result.append(start..<cut)
-      start = cut
+      if start < count { result.append((baseIndex + start)..<(baseIndex + count)) }
     }
-    if start < data.endIndex { result.append(start..<data.endIndex) }
     return result
   }
 }

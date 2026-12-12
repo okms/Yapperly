@@ -247,7 +247,7 @@ actor OpenAILive: LiveTransport {
   }
 }
 
-private struct StreamingUpsampler24 {
+struct StreamingUpsampler24 {
   private var totalInput = 0
   private var previous: Int16?
   private var nextOutputNumerator = 0
@@ -255,27 +255,54 @@ private struct StreamingUpsampler24 {
   mutating func convert(_ pcm: Data) -> Data {
     let count = pcm.count / 2
     guard count > 0 else { return Data() }
-    let incoming: [Int16] = stride(from: 0, to: count * 2, by: 2).map { offset in
-      Int16(bitPattern: UInt16(pcm[offset]) | UInt16(pcm[offset + 1]) << 8)
-    }
-    let start = max(0, totalInput - (previous == nil ? 0 : 1))
-    var samples = incoming
-    if let previous { samples.insert(previous, at: 0) }
+    let inputBase = totalInput
+    let prevSample = previous ?? 0
     totalInput += count
     let lastIndex = totalInput - 1
-    var output = Data()
-    while nextOutputNumerator / 3 <= lastIndex {
-      let leftIndex = nextOutputNumerator / 3
-      let fraction = nextOutputNumerator % 3
-      if fraction > 0 && leftIndex + 1 > lastIndex { break }
-      let left = Int(samples[leftIndex - start])
-      let right = fraction == 0 ? left : Int(samples[leftIndex + 1 - start])
-      let value = Int16(clamping: (left * (3 - fraction) + right * fraction) / 3)
-      output.append(UInt8(truncatingIfNeeded: value))
-      output.append(UInt8(truncatingIfNeeded: UInt16(bitPattern: value) >> 8))
-      nextOutputNumerator += 2
+    let maxNumerator = lastIndex * 3
+    let outSamples =
+      nextOutputNumerator <= maxNumerator ? ((maxNumerator - nextOutputNumerator) / 2 + 1) : 0
+
+    return pcm.withUnsafeBytes { srcRaw in
+      let lastIncoming = Int16(
+        littleEndian: srcRaw.loadUnaligned(fromByteOffset: (count - 1) * 2, as: Int16.self))
+      defer { previous = lastIncoming }
+      guard outSamples > 0 else { return Data() }
+
+      var output = Data(count: outSamples * 2)
+      var numerator = nextOutputNumerator
+      output.withUnsafeMutableBytes { dstRaw in
+        guard let dst = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+
+        @inline(__always)
+        func sampleAt(_ index: Int) -> Int {
+          let local = index - inputBase
+          if local < 0 { return Int(prevSample) }
+          return Int(
+            Int16(littleEndian: srcRaw.loadUnaligned(fromByteOffset: local &* 2, as: Int16.self)))
+        }
+
+        var outOffset = 0
+        for _ in 0..<outSamples {
+          let leftIndex = numerator / 3
+          let fraction = numerator - leftIndex * 3
+          let value: Int16
+          if fraction == 0 {
+            value = Int16(clamping: sampleAt(leftIndex))
+          } else {
+            let left = sampleAt(leftIndex)
+            let right = sampleAt(leftIndex + 1)
+            value = Int16(clamping: (left * (3 - fraction) + right * fraction) / 3)
+          }
+          let bits = UInt16(bitPattern: value)
+          dst[outOffset] = UInt8(truncatingIfNeeded: bits)
+          dst[outOffset + 1] = UInt8(truncatingIfNeeded: bits >> 8)
+          outOffset &+= 2
+          numerator &+= 2
+        }
+      }
+      nextOutputNumerator = numerator
+      return output
     }
-    previous = incoming.last
-    return output
   }
 }

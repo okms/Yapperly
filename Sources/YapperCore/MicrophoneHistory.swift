@@ -31,37 +31,160 @@ public struct MicrophoneHistory: Sendable {
 
   /// Signed little-endian 16-bit mono audio, including unaligned Data slices.
   static func rms(_ pcm: Data) -> Float {
-    pcm.withUnsafeBytes { bytes in
-      var energy: Float = 0
-      for offset in stride(from: 0, to: bytes.count, by: 2) {
-        let sample = bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self)
-        let value = Float(Int16(littleEndian: sample)) / 32768
+    let sampleCount = pcm.count / 2
+    guard sampleCount > 0 else { return 0 }
+    return pcm.withUnsafeBytes { bytes in
+      let invScale = SIMD8<Float>(repeating: 1.0 / 32768.0)
+      var acc0 = SIMD8<Float>.zero
+      var acc1 = SIMD8<Float>.zero
+      var offset = 0
+      let byteLimit = sampleCount * 2
+
+      #if _endian(little)
+        let stride32Limit = byteLimit &- (byteLimit % 32)
+        while offset < stride32Limit {
+          let v0 = SIMD8<Float>(bytes.loadUnaligned(fromByteOffset: offset, as: SIMD8<Int16>.self)) * invScale
+          let v1 = SIMD8<Float>(bytes.loadUnaligned(fromByteOffset: offset &+ 16, as: SIMD8<Int16>.self)) * invScale
+          acc0.addProduct(v0, v0)
+          acc1.addProduct(v1, v1)
+          offset &+= 32
+        }
+        let stride16Limit = byteLimit &- (byteLimit % 16)
+        while offset < stride16Limit {
+          let v = SIMD8<Float>(bytes.loadUnaligned(fromByteOffset: offset, as: SIMD8<Int16>.self)) * invScale
+          acc0.addProduct(v, v)
+          offset &+= 16
+        }
+      #endif
+
+      let sumVec = acc0 + acc1
+      var energy: Float = sumVec.sum()
+      while offset < byteLimit {
+        let sample = Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self))
+        let value = Float(sample) * (1.0 / 32768.0)
         energy += value * value
+        offset &+= 2
       }
-      return sqrt(energy / Float(max(1, bytes.count / 2)))
+      return sqrt(energy / Float(sampleCount))
     }
+  }
+
+  public static func rms(samples: UnsafeBufferPointer<Int16>) -> Float {
+    let count = samples.count
+    guard count > 0, let base = samples.baseAddress else { return 0 }
+    let raw = UnsafeRawBufferPointer(start: base, count: count * 2)
+    let invScale = SIMD8<Float>(repeating: 1.0 / 32768.0)
+    var acc0 = SIMD8<Float>.zero
+    var acc1 = SIMD8<Float>.zero
+    var i = 0
+
+    #if _endian(little)
+      let limit16 = count &- (count % 16)
+      while i < limit16 {
+        let v0 = SIMD8<Float>(raw.loadUnaligned(fromByteOffset: i &* 2, as: SIMD8<Int16>.self)) * invScale
+        let v1 = SIMD8<Float>(raw.loadUnaligned(fromByteOffset: (i &+ 8) &* 2, as: SIMD8<Int16>.self)) * invScale
+        acc0.addProduct(v0, v0)
+        acc1.addProduct(v1, v1)
+        i &+= 16
+      }
+      let limit8 = count &- (count % 8)
+      while i < limit8 {
+        let v = SIMD8<Float>(raw.loadUnaligned(fromByteOffset: i &* 2, as: SIMD8<Int16>.self)) * invScale
+        acc0.addProduct(v, v)
+        i &+= 8
+      }
+    #endif
+
+    let sumVec = acc0 + acc1
+    var energy: Float = sumVec.sum()
+    while i < count {
+      let value = Float(Int16(littleEndian: base[i])) * (1.0 / 32768.0)
+      energy += value * value
+      i &+= 1
+    }
+    return sqrt(energy / Float(count))
   }
 }
 
 /// Streaming 16 kHz mono PCM16. Retain the onset of quiet words and natural phrase breaks.
 public struct PauseFilter: Sendable {
-  private var pending = Data()
+  private static let ringCapacity = 6_400  // 200 ms before signal
+  private var ring = [UInt8](repeating: 0, count: ringCapacity)
+  private var head = 0
+  private var count = 0
   private var tail = 0
 
   public init() {}
 
-  public mutating func consume(_ frame: Data) -> Data {
+  public mutating func consume(_ frame: Data, rms: Float? = nil) -> Data {
     guard !frame.isEmpty else { return Data() }
-    if MicrophoneHistory.rms(frame) > 0.002 {
+    let level = rms ?? MicrophoneHistory.rms(frame)
+    if level > 0.002 {
       tail = 12_800  // 400 ms after signal
-      let output = pending + frame
-      pending.removeAll(keepingCapacity: true)
+      guard count > 0 else { return frame }
+      var output = Data(count: count + frame.count)
+      output.withUnsafeMutableBytes { dstRaw in
+        guard let dst = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+        let firstPart = min(count, Self.ringCapacity - head)
+        ring.withUnsafeBufferPointer { ringBuf in
+          guard let src = ringBuf.baseAddress else { return }
+          memcpy(dst, src + head, firstPart)
+          let secondPart = count - firstPart
+          if secondPart > 0 {
+            memcpy(dst + firstPart, src, secondPart)
+          }
+        }
+        frame.withUnsafeBytes { frameRaw in
+          if let src = frameRaw.baseAddress {
+            memcpy(dst + count, src, frame.count)
+          }
+        }
+      }
+      head = 0
+      count = 0
       return output
     }
     let keep = min(frame.count, tail)
     tail -= keep
-    pending.append(frame.dropFirst(keep))
-    if pending.count > 6400 { pending = Data(pending.suffix(6400)) }  // 200 ms before signal
-    return frame.prefix(keep)
+    let dropCount = frame.count - keep
+    if dropCount > 0 {
+      appendToRing(frame, offset: keep, length: dropCount)
+    }
+    return keep > 0 ? frame.prefix(keep) : Data()
+  }
+
+  private mutating func appendToRing(_ frame: Data, offset: Int, length: Int) {
+    frame.withUnsafeBytes { frameRaw in
+      guard let frameBase = frameRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+        return
+      }
+      if length >= Self.ringCapacity {
+        let srcOffset = offset + length - Self.ringCapacity
+        ring.withUnsafeMutableBufferPointer { ringBuf in
+          guard let dst = ringBuf.baseAddress else { return }
+          memcpy(dst, frameBase + srcOffset, Self.ringCapacity)
+        }
+        head = 0
+        count = Self.ringCapacity
+        return
+      }
+      let writePos = (head + count) % Self.ringCapacity
+      let first = min(length, Self.ringCapacity - writePos)
+      let second = length - first
+      ring.withUnsafeMutableBufferPointer { ringBuf in
+        guard let dst = ringBuf.baseAddress else { return }
+        memcpy(dst + writePos, frameBase + offset, first)
+        if second > 0 {
+          memcpy(dst, frameBase + offset + first, second)
+        }
+      }
+      let total = count + length
+      if total <= Self.ringCapacity {
+        count = total
+      } else {
+        head = (head + (total - Self.ringCapacity)) % Self.ringCapacity
+        count = Self.ringCapacity
+      }
+    }
   }
 }
