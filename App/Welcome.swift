@@ -105,7 +105,7 @@ struct Welcome: View {
                 editing ? ink.opacity(0.7) : Color.secondary.opacity(0.15), lineWidth: 1))
             VStack(alignment: .leading, spacing: 9) {
               Label(
-                usesLocalSpeech ? "Audio is transcribed on this device." : draft.options.disclosure,
+                draft.options.disclosure,
                 systemImage: usesLocalSpeech ? "iphone.and.arrow.forward" : "paperplane")
               if !usesLocalSpeech {
                 Label(

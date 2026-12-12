@@ -111,7 +111,11 @@ struct Preferences: View {
         Section {
           Button("Test connection", systemImage: "network") { Task { await check() } }
           Text(
-            "Tests Live setup or uploads one second of silence. Cleanup uses a sample sentence if enabled. Provider charges may apply."
+            options.route.isLocal
+              ? (options.polish
+                ? "Checks on-device speech and sends a sample sentence to your cleanup provider. Charges may apply."
+                : "Checks Speech Recognition access and on-device language support.")
+              : "Tests Live setup or uploads one second of silence. Cleanup uses a sample sentence if enabled. Provider charges may apply."
           ).font(.footnote).foregroundStyle(.secondary)
           if checking { ProgressView() }
           if !message.isEmpty {
@@ -252,32 +256,30 @@ struct Preferences: View {
     message = ""
     defer { checking = false }
     do {
-      _ = try options.route.resolve(options.model)
-      if options.route.isLocal {
-        try await LocalSpeech.preflight(language: options.language)
-        failed = false
-        message = "On-device speech is available. Audio stays on this Mac."
-        return
-      }
-      if options.polish { _ = try options.cleanupRequest("") }
-      let secret = try key(options.account)
-      if options.route.isLive {
-        let connection = try Client.live(options.route, key: secret)
-        do { try await connection.open(options) { _ in } } catch {
+      try options.validate()
+      for check in options.connectionChecks {
+        switch check {
+        case .localSpeech:
+          try await LocalSpeech.preflight(language: options.language)
+        case .live:
+          let connection = try Client.live(options.route, key: key(options.account))
+          do { try await connection.open(options) { _ in } } catch {
+            await connection.close()
+            throw error
+          }
           await connection.close()
-          throw error
+        case .batch:
+          _ = try await Client.batch(
+            options, key: key(options.account), pcm: Data(repeating: 0, count: 32000), check: true)
+        case .cleanup:
+          _ = try await Client.polish(
+            "Testing one two three.", options: options, key: key(options.editorAccount))
         }
-        await connection.close()
-      } else {
-        _ = try await Client.batch(
-          options, key: secret, pcm: Data(repeating: 0, count: 32000), check: true)
-      }
-      if options.polish {
-        _ = try await Client.polish(
-          "Testing one two three.", options: options, key: key(options.editorAccount))
       }
       failed = false
-      message = "Connection successful. Save to use these settings."
+      message = options.route.isLocal && !options.polish
+        ? "On-device speech is available on this device."
+        : "Connection successful. Save to use these settings."
     } catch {
       failed = true
       message = error.localizedDescription

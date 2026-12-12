@@ -62,3 +62,15 @@ import Testing
   draft.route = .live
   #expect(draft.secret.isEmpty)
 }
+
+@Test func localSpeechStillChecksExplicitCleanup() {
+  var options = Options()
+  options.route = .apple
+  #expect(options.connectionChecks == [.localSpeech])
+  options.polish = true
+  #expect(options.connectionChecks == [.localSpeech, .cleanup])
+  options.route = .live
+  #expect(options.connectionChecks == [.live, .cleanup])
+  options.route = .batch
+  #expect(options.connectionChecks == [.batch, .cleanup])
+}

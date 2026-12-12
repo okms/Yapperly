@@ -113,3 +113,13 @@ extension Options {
     if polish { _ = try cleanupRequest("") }
   }
 }
+
+extension Options {
+  public enum ConnectionCheck: Sendable { case localSpeech, live, batch, cleanup }
+
+  public var connectionChecks: [ConnectionCheck] {
+    var checks: [ConnectionCheck] = [route.isLocal ? .localSpeech : (route.isLive ? .live : .batch)]
+    if polish { checks.append(.cleanup) }
+    return checks
+  }
+}
