@@ -29,3 +29,11 @@
 For a manual keyboard setup check, open the in-app keyboard guide and follow **Open Yapperly Settings**. Check where Settings opens. If it shows the main list, tap Apps → Yapperly → Keyboards. Enable the extension and, if transcript insertion is desired, Allow Full Access. Return to Yapperly and verify the guide remains usable. This does not change microphone permission.
 
 On 12 December 2026, version 0.2.0 (2) passed all 31 core tests and the disposable iOS 26.5 onboarding test. The latter opened Settings, followed Apps → Yapperly → Keyboards, enabled the simulated keyboard, verified Allow Full Access appeared, left it off, and resumed setup. It verified microphone denial and relaunch. The signed app and extension passed signature and provisioning checks. An in-place update from 0.1.0 (1) was confirmed on the paired phone without resetting permissions. Physical keyboard insertion and the Settings destination on hardware remain unverified.
+
+## Multi-provider build 0.3.0 (3)
+
+On 12 December 2026 the portable Swift suite passed 48 tests on Linux. All 49 tests passed on Mac, including AVFoundation conversion. The iOS simulator exercised the model browser during first use, before entering a key. The signed app and keyboard passed provisioning checks. The paired phone reported 0.3.0 (3) after an in-place installation.
+
+A local AppKit harness sent synthetic modifier events to the Mac shortcut handler. It verified a Right Command tap, a runtime change to Right Option, a held press and release, and ignoring a tap in push-only mode. Physical global shortcuts in a separate app with Accessibility enabled remain to be checked.
+
+Provider tests used mock requests and events. The public Deepgram model endpoint returned STT records with streaming and batch flags. No authenticated OpenAI, Deepgram or xAI audio or catalog requests were made. The earlier Gemini tests predate this release. For manual checks use a short nonsensitive phrase, compare interim and final text and verify the same provider works in batch mode. Choosing a catalog entry does not guarantee access.
