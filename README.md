@@ -14,7 +14,7 @@ Yapperly turns speech into text on Mac and iPhone. Use a selected cloud provider
 
 Unzip the download, drag Yapperly into Applications and open it. The signed, notarized app runs on Apple silicon and Intel Macs with macOS 15 or later.
 
-The published Mac download is [0.3.1 (4)](https://github.com/okms/Yapperly/releases/tag/v0.3.1). The Mac menu, expanding Live preview and delivery checks below require 0.4.0 build 11 or later. The iPhone beta will be distributed through TestFlight. There’s no public invite link yet.
+The published Mac download is [0.3.1 (4)](https://github.com/okms/Yapperly/releases/tag/v0.3.1). The Mac menu, expanding Live preview and delivery checks below require 0.4.0 build 11 or later. See [TestFlight builds and distribution](docs/distribution.md#iphone-and-ipad) for the iPhone beta. There’s no public invite link yet.
 
 ## Dictate your first note
 

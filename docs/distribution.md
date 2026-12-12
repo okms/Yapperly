@@ -12,4 +12,32 @@ Check the workflow before announcing a release. If a runner fails, inspect the d
 
 ## iPhone and iPad
 
-Increment the build number for each upload. Archive YapperlyPhone for a generic iOS device with automatic signing and the same team for the app and its extensions. Use Xcode Organizer → Distribute App → App Store Connect. Check the processed build in TestFlight for compliance questions and assign it to a test group. For a public beta, complete the beta details and Apple review before enabling a public invitation link. Test the link before adding it to the website. Keep credentials and review contact details out of Git.
+### One-time GitHub setup
+
+Restrict the GitHub Actions environment `testflight` to **tags** matching `testflight-*`. Limit release tag creation to trusted maintainers. Anyone able to push a matching tag can change the workflow on that tag. Use a required reviewer if write access is shared.
+
+Configure these environment secrets in GitHub before pushing a release tag.
+
+- `APPLE_TEAM_ID` for the app, keyboard and Live Activity
+- `ASC_KEY_ID` and `ASC_ISSUER_ID` for a dedicated App Store Connect team API key
+- `ASC_PRIVATE_KEY` with the complete multiline contents of its .p8 file
+
+The team needs access to automatic provisioning for all three identifiers and cloud-managed distribution signing. Confirm the key's permissions with the account holder. [Team keys apply across apps](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/). Keep all credentials out of Git. Revoke unused keys.
+
+### Release from main
+
+1. Increment `CURRENT_PROJECT_VERSION` in `project.yml` for each upload. Regenerate with XcodeGen, commit both files and push to main.
+2. In GitHub Actions, **TestFlight → Run workflow** runs verification only. It checks the project version, Swift tests, Apple builds, embedded extensions and onboarding on a disposable simulator.
+3. From a clean checkout of the intended main commit, run the following once. For example, version 0.4.0 build 13 yields `testflight-0.4.0-13`.
+
+```sh
+tag=$(Scripts/testflight-tag.sh) && git tag -a "$tag" -m "$tag" && git push origin "refs/tags/$tag"
+```
+
+The tag runs verification again, checks that main contains the commit, archives YapperlyPhone and uploads the exact version to App Store Connect. A Mac release uses separate `v*` tags. If the upload job fails, check Apple's build history before retrying. Never reuse a build number Apple has accepted.
+
+For a manual upload, archive YapperlyPhone for a generic iOS device with automatic signing and the same team for all three targets. Use Xcode Organizer → Distribute App → App Store Connect. Keep the committed build number.
+
+### After upload
+
+Check processing and export compliance in TestFlight. Verify the internal group's automatic distribution or add the build manually. Add it to the existing external group and submit for TestFlight review if prompted. Confirm **Testing** for that group before retiring a previous working build. The upload job does not change group assignments, issue public invitations or submit an App Store release.
