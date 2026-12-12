@@ -1,3 +1,4 @@
+#if os(iOS)
 import AVFoundation
 import UniformTypeIdentifiers
 import SwiftUI
@@ -572,3 +573,4 @@ struct Studio: View {
       scheme == .dark ? Color(white: 0.14) : Color.white, in: RoundedRectangle(cornerRadius: 20))
   }
 }
+#endif
