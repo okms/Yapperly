@@ -18,3 +18,7 @@ Direct Google experiments using generated speech established that both dedicated
 A second live check through the new Swift client confirmed that Gemini Live acknowledges setup without audio. On 12 December, a one-second silent WAV sent to Gemini Transcribe 1 returned HTTP 200 and `status: completed` without a steps array. A successful connection check can therefore have no words. A real dictation still requires nonblank text before cleanup or insertion.
 
 Google cleanup uses the [OpenAI-compatible chat endpoint](https://aistudio.google.com/docs/openai) with the Google credential. This is distinct from the user-configured compatible server and its separately scoped credential.
+
+## iPhone keyboard setup
+
+The host requests its Settings page with [UIApplication.openSettingsURLString](https://developer.apple.com/documentation/uikit/uiapplication/opensettingsurlstring). It cannot set the keyboard switches. On a fresh iOS 26.5 simulator we saw the main Settings list before the first microphone request, even with a Settings bundle. Apps → Yapperly → Keyboards exposed the extension switch. Turning on Yapperly revealed Allow Full Access directly below it. Keep this fallback in the guide. The extension can check its own Full Access state. The main app remembers whether someone started a keyboard session, which does not prove access was granted.
