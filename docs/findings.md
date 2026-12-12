@@ -98,3 +98,5 @@ App Store Connect rejected build 12 during processing with error 90626 because a
 ### Electron cursor delivery
 
 T3 Code Nightly exposes a focused AXTextArea with writable AXSelectedText, a selection range and a character count. That capability alone does not establish that an edit reaches the editor. An acknowledged write suppresses the paste fallback to prevent duplicates. To avoid relying on that write, prefer one paste for eligible fields in apps bundling Electron Framework.framework. This is a compatibility heuristic. The observed attributes do not prove which step failed in a particular take.
+
+A controlled blank-composer test in T3 Code Nightly reproduced the failure. AXSelectedText returned success without changing the field. A targeted ⌘V inserted the exact 12-unit sample and moved the caret from 0 to 12, while the character count went from 1 to 12. The empty editor therefore reported one extra unit. Confirmation accepts this discrepancy only with exact range and caret evidence.

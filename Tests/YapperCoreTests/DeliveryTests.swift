@@ -226,3 +226,13 @@ private final class Editor: CursorDestination {
   #expect(await Delivery.clipboard.perform("words", to: target, allowPaste: true, preferPaste: true) == .clipboard)
   #expect(target.attempts == ["copy"])
 }
+
+@Test func replacingAnEditorPlaceholderRequiresExactTextAndCaretEvidence() {
+  let blank = CursorState(selection: NSRange(location: 0, length: 0), count: 1)
+  let filled = CursorState(selection: NSRange(location: 4, length: 0), count: 4)
+  #expect(blank.confirms("test", after: filled, inserted: "test"))
+  #expect(!blank.confirms("test", after: filled, inserted: nil))
+  #expect(!blank.confirms("test", after: filled, inserted: "else"))
+  let unmoved = CursorState(selection: blank.selection, count: 4)
+  #expect(!blank.confirms("test", after: unmoved, inserted: "test"))
+}

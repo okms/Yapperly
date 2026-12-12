@@ -64,7 +64,12 @@ public struct CursorState: Equatable, Sendable {
     let replaced = selection?.length ?? 0
     var lengthChanged = false
     if let count, let newCount = after.count {
-      guard newCount - count == added - replaced else { return false }
+      if newCount - count != added - replaced {
+        // Some empty editors count one placeholder that disappears on first input.
+        return count == 1 && selection == NSRange(location: 0, length: 0)
+          && newCount == added && after.selection == NSRange(location: added, length: 0)
+          && inserted == text
+      }
       lengthChanged = count != newCount
     }
     guard let selection, let caret = after.selection else { return lengthChanged }
