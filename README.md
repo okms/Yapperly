@@ -42,7 +42,9 @@ The optional Yapperly keyboard has one large dictation button. Use the globe to 
 2. On iOS 26 or later, open Yapperly, save your speech provider and key, and allow microphone access. Open the app once after upgrading to share an existing configuration. Cloud dictation requires no Apple speech download.
 3. In a text field, hold the globe, choose Yapperly and tap **Dictate**. Wait for **Listening**, speak, then tap **Finish and insert**. Stay in that field until insertion finishes. Switching keyboards cancels the take. Live audio already sent cannot be recalled.
 
-Direct keyboard dictation is experimental. The keyboard uses the selected speech provider for up to ten minutes. Live sends audio as you speak. Batch uploads when you finish. Only the active speech configuration and its key are shared through device-only Keychain. Direct takes skip cleanup and history. For an offline alternative, select **On-device** and prepare Apple speech for the chosen language in the app.
+Direct keyboard dictation is experimental. The keyboard uses the selected speech provider for up to ten minutes. Live sends audio as you speak. Batch uploads when you finish. The keyboard displays the provider, mode and model. Live previews follow incoming words and corrections. Only the final text is inserted. Direct takes skip cleanup and history. For an offline alternative, select **On-device** and prepare Apple speech for the chosen language in the app.
+
+**Switch models** by tapping the model name on the idle keyboard. Choose Live or Batch for your provider where available. To add another saved provider, open **Yapperly → Settings → Keyboard shortcuts**, enable the desired models and save. The app shares these speech profiles and keys through device-only Keychain. Switching changes only the keyboard. Updating the shared configuration restores the app’s selection.
 
 For earlier iOS versions or a separate app-managed recording, start a keyboard recording in Yapperly or run **Toggle Yapperly Dictation** in Shortcuts. Select Yapperly with the globe, tap **Finish**, then **Insert**. This separate session lasts up to 90 seconds.
 

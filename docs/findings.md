@@ -70,3 +70,9 @@ Build 7 cleared the visible message when the keyboard disappeared. A brief messa
 The build 8 preparation message came from the Apple asset check before capture. Cloud takes now skip that check entirely. The speech route and key travel together in one unlocked, device-only Keychain item scoped to the existing [App Group access group](https://developer.apple.com/documentation/security/ksecattraccessgroup). Shared preferences contain a route identifier and random revision for selection. The keyboard does not read the key to render the idle state.
 
 [Gemini Live](https://aistudio.google.com/docs/live-api/live-transcribe) and [batch](https://aistudio.google.com/docs/transcribe) take language codes. Supported [OpenAI speech models](https://developers.openai.com/api/docs/guides/speech-to-text) and [Deepgram Nova-3](https://developers.deepgram.com/changelog/2026/10/23) use their respective multilingual hints. Tests inspect synthetic requests and responses. Recognition quality with real code switching requires a provider and microphone test.
+
+## Live keyboard, build 10
+
+Build 9 discarded the transport’s transcript callbacks. A simulated Live session delivered no preview for three updates until the keyboard forwarded the callback. The extension now consumes the latest complete snapshot, with a rolling preview bounded to 256 characters. Final delivery still comes from the transport’s finish result. Preview timing depends on when the provider emits interim text.
+
+The model picker reads public labels and a revision from shared preferences. Exact destinations and credentials stay in Keychain. The app publishes the active provider’s Live and Batch profiles where supported. Other saved routes require opt-in. A switch rotates the keyboard revision without changing the app’s provider. Opening the app once after upgrading publishes the new profile format.
