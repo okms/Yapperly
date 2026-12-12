@@ -1,34 +1,87 @@
-@preconcurrency import AVFoundation
-import Security
-import SwiftUI
+#if os(macOS)
+  import AppKit
+  import AudioToolbox
+  import CoreAudio
+  import Darwin
+  import Foundation
+  import Security
+  import os
+#else
+  @preconcurrency import AVFoundation
+  import Security
+  import UIKit
+#endif
 import YapperCore
 
+#if os(macOS)
+  enum MacMemory {
+    /// Return freed malloc pages (such as Security's 2.7 MB keychain buffer or closed views) to the OS.
+    static func relievePressure() {
+      malloc_zone_pressure_relief(nil, 0)
+    }
+  }
+#endif
+
 enum Vault {
+  private static let cacheKey = "knownKeyAccounts"
+
   private static func query(_ account: String) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account,
       kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "Yapperly") + ".provider",
     ]
   }
+
+  /// Non-secret hint indicating whether a credential was last observed in Keychain.
+  static func cachedContains(_ account: String) -> Bool? {
+    let map = UserDefaults.standard.dictionary(forKey: cacheKey)
+    return map?[account] as? Bool
+  }
+
+  private static func updateCache(_ account: String, present: Bool) {
+    var map = (UserDefaults.standard.dictionary(forKey: cacheKey) as? [String: Bool]) ?? [:]
+    if map[account] != present {
+      map[account] = present
+      UserDefaults.standard.set(map, forKey: cacheKey)
+    }
+  }
+
   // A readiness check must never fetch key material or display a Keychain authorization dialog.
   static func contains(_ account: String) -> Bool {
+    #if os(macOS)
+      defer { MacMemory.relievePressure() }
+    #endif
     var q = query(account)
     q[kSecReturnAttributes as String] = true
     q[kSecMatchLimit as String] = kSecMatchLimitOne
-    return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
+    let found = SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
+    updateCache(account, present: found)
+    return found
   }
+
   static func read(_ account: String) throws -> String {
+    #if os(macOS)
+      defer { MacMemory.relievePressure() }
+    #endif
     var q = query(account)
     q[kSecReturnData as String] = true
     var item: CFTypeRef?
     let status = SecItemCopyMatching(q as CFDictionary, &item)
-    if status == errSecItemNotFound { return "" }
+    if status == errSecItemNotFound {
+      updateCache(account, present: false)
+      return ""
+    }
     guard status == errSecSuccess, let bytes = item as? Data else {
       throw Problem("Keychain access failed (\(status)).")
     }
+    updateCache(account, present: !bytes.isEmpty)
     return String(decoding: bytes, as: UTF8.self)
   }
+
   static func save(_ value: String, for account: String) throws {
+    #if os(macOS)
+      defer { MacMemory.relievePressure() }
+    #endif
     var q = query(account)
     let data = value.trimmingCharacters(in: .whitespacesAndNewlines)
     #if os(iOS)
@@ -42,6 +95,7 @@ enum Vault {
       guard status == errSecSuccess || status == errSecItemNotFound else {
         throw Problem("Keychain deletion failed.")
       }
+      updateCache(account, present: false)
       return
     }
     let attr = [kSecValueData as String: Data(data.utf8)]
@@ -52,61 +106,205 @@ enum Vault {
       status = SecItemAdd(q as CFDictionary, nil)
     }
     guard status == errSecSuccess else { throw Problem("Keychain write failed (\(status)).") }
+    updateCache(account, present: true)
   }
 }
 
-@MainActor
-final class Microphone {
-  private var engine: AVAudioEngine?
-  private var pipe: AsyncThrowingStream<Frame, Error>.Continuation?
-  func start(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) throws
-    -> AsyncThrowingStream<Frame, Error>
-  {
-    #if os(iOS)
+#if os(macOS)
+  private final class AudioQueueContext: @unchecked Sendable {
+    let sink: AsyncThrowingStream<Frame, Error>.Continuation
+    let onLevel: @Sendable (Float) -> Void
+    private let draining = OSAllocatedUnfairLock(initialState: false)
+
+    init(
+      sink: AsyncThrowingStream<Frame, Error>.Continuation,
+      onLevel: @escaping @Sendable (Float) -> Void
+    ) {
+      self.sink = sink
+      self.onLevel = onLevel
+    }
+
+    var isDraining: Bool { draining.withLock { $0 } }
+    func markDraining() { draining.withLock { $0 = true } }
+  }
+
+  private func audioQueueInputCallback(
+    _ inUserData: UnsafeMutableRawPointer?,
+    _ inAQ: AudioQueueRef,
+    _ inBuffer: AudioQueueBufferRef,
+    _ inStartTime: UnsafePointer<AudioTimeStamp>,
+    _ inNumberPacketDescriptions: UInt32,
+    _ inPacketDescs: UnsafePointer<AudioStreamPacketDescription>?
+  ) {
+    guard let inUserData else { return }
+    let ctx = Unmanaged<AudioQueueContext>.fromOpaque(inUserData).takeUnretainedValue()
+    let byteSize = Int(inBuffer.pointee.mAudioDataByteSize)
+    if byteSize >= 2 {
+      let sampleCount = byteSize / 2
+      let pcm = Data(bytes: inBuffer.pointee.mAudioData, count: sampleCount * 2)
+      let samples = inBuffer.pointee.mAudioData.assumingMemoryBound(to: Int16.self)
+      let rms = MicrophoneHistory.rms(samples: UnsafeBufferPointer(start: samples, count: sampleCount))
+      ctx.onLevel(rms)
+      if case .dropped = ctx.sink.yield(Frame(pcm: pcm, level: rms)) {
+        ctx.sink.finish(throwing: Problem("Network too slow for live dictation."))
+      }
+    }
+    if !ctx.isDraining {
+      AudioQueueEnqueueBuffer(inAQ, inBuffer, 0, nil)
+    }
+  }
+
+  @MainActor
+  final class Microphone {
+    private static let bufferCount = 3
+    private static let bufferByteSize: UInt32 = 640  // 20 ms at 16 kHz mono Int16
+
+    private var queue: AudioQueueRef?
+    private var contextRef: Unmanaged<AudioQueueContext>?
+    private var pipe: AsyncThrowingStream<Frame, Error>.Continuation?
+
+    func start(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) throws
+      -> AsyncThrowingStream<Frame, Error>
+    {
+      stop()
+      var format = AudioStreamBasicDescription(
+        mSampleRate: 16_000,
+        mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+        mBytesPerPacket: 2,
+        mFramesPerPacket: 1,
+        mBytesPerFrame: 2,
+        mChannelsPerFrame: 1,
+        mBitsPerChannel: 16,
+        mReserved: 0
+      )
+      let (frames, sink) = AsyncThrowingStream<Frame, Error>.makeStream(
+        bufferingPolicy: .bufferingOldest(400))
+      let context = AudioQueueContext(sink: sink, onLevel: onLevel)
+      let box = Unmanaged.passRetained(context)
+
+      var newQueue: AudioQueueRef?
+      let createStatus = AudioQueueNewInput(
+        &format, audioQueueInputCallback, box.toOpaque(), nil, nil, 0, &newQueue)
+      guard createStatus == noErr, let audioQueue = newQueue else {
+        box.release()
+        throw Problem("Select an available microphone.")
+      }
+
+      if let uid = AudioInput.preferredUID() {
+        let cfUID = uid as CFString
+        let propStatus = withExtendedLifetime(cfUID) {
+          var rawRef = Unmanaged.passUnretained(cfUID).toOpaque()
+          return AudioQueueSetProperty(
+            audioQueue, kAudioQueueProperty_CurrentDevice, &rawRef,
+            UInt32(MemoryLayout<UnsafeMutableRawPointer>.size))
+        }
+        guard propStatus == noErr else {
+          AudioQueueDispose(audioQueue, true)
+          box.release()
+          throw Problem(
+            "Couldn’t select the preferred microphone. Check Microphones in Dictation tools.")
+        }
+      }
+
+      for _ in 0..<Self.bufferCount {
+        var buffer: AudioQueueBufferRef?
+        let allocStatus = AudioQueueAllocateBuffer(audioQueue, Self.bufferByteSize, &buffer)
+        guard allocStatus == noErr, let buffer else {
+          AudioQueueDispose(audioQueue, true)
+          box.release()
+          throw Problem("Audio buffer unavailable.")
+        }
+        let enqueueStatus = AudioQueueEnqueueBuffer(audioQueue, buffer, 0, nil)
+        guard enqueueStatus == noErr else {
+          AudioQueueDispose(audioQueue, true)
+          box.release()
+          throw Problem("Could not prepare microphone capture.")
+        }
+      }
+
+      let startStatus = AudioQueueStart(audioQueue, nil)
+      guard startStatus == noErr else {
+        AudioQueueDispose(audioQueue, true)
+        box.release()
+        throw Problem("Could not start the microphone.")
+      }
+
+      queue = audioQueue
+      contextRef = box
+      pipe = sink
+      return frames
+    }
+
+    func stop() {
+      if let box = contextRef {
+        box.takeUnretainedValue().markDraining()
+      }
+      if let audioQueue = queue {
+        // Synchronous stop flushes trailing captured buffers before returning.
+        AudioQueueStop(audioQueue, true)
+        AudioQueueDispose(audioQueue, true)
+        queue = nil
+      }
+      if let box = contextRef {
+        box.release()
+        contextRef = nil
+      }
+      pipe?.finish()
+      pipe = nil
+    }
+  }
+#else
+  @MainActor
+  final class Microphone {
+    private var engine: AVAudioEngine?
+    private var pipe: AsyncThrowingStream<Frame, Error>.Continuation?
+    func start(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) throws
+      -> AsyncThrowingStream<Frame, Error>
+    {
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
       try session.setActive(true)
       try session.setPreferredInput(nil)
-    #endif
-    let engine = AVAudioEngine()
-    let input = engine.inputNode
-    try AudioInput.configure(input)
-    let format = input.outputFormat(forBus: 0)
-    let resampler = try Resampler(format)
-    let (frames, sink) = AsyncThrowingStream<Frame, Error>.makeStream(
-      bufferingPolicy: .bufferingOldest(400))
-    self.engine = engine
-    pipe = sink
-    Self.attach(input, format, resampler, sink, onLevel)
-    engine.prepare()
-    try engine.start()
-    return frames
-  }
-  private nonisolated static func attach(
-    _ input: AVAudioInputNode, _ format: AVAudioFormat, _ resampler: Resampler,
-    _ sink: AsyncThrowingStream<Frame, Error>.Continuation, _ onLevel: @escaping @Sendable (Float) -> Void
-  ) {
-    input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
-      do {
-        let frame = try resampler.convert(buffer)
-        if !frame.pcm.isEmpty { onLevel(frame.level) }
-        if case .dropped = sink.yield(frame) {
-          sink.finish(throwing: Problem("Network too slow for live dictation."))
-        }
-      } catch { sink.finish(throwing: error) }
+      let engine = AVAudioEngine()
+      let input = engine.inputNode
+      try AudioInput.configure(input)
+      let format = input.outputFormat(forBus: 0)
+      let resampler = try Resampler(format)
+      let (frames, sink) = AsyncThrowingStream<Frame, Error>.makeStream(
+        bufferingPolicy: .bufferingOldest(400))
+      self.engine = engine
+      pipe = sink
+      Self.attach(input, format, resampler, sink, onLevel)
+      engine.prepare()
+      try engine.start()
+      return frames
+    }
+    private nonisolated static func attach(
+      _ input: AVAudioInputNode, _ format: AVAudioFormat, _ resampler: Resampler,
+      _ sink: AsyncThrowingStream<Frame, Error>.Continuation,
+      _ onLevel: @escaping @Sendable (Float) -> Void
+    ) {
+      input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+        do {
+          let frame = try resampler.convert(buffer)
+          if !frame.pcm.isEmpty { onLevel(frame.level) }
+          if case .dropped = sink.yield(frame) {
+            sink.finish(throwing: Problem("Network too slow for live dictation."))
+          }
+        } catch { sink.finish(throwing: error) }
+      }
+    }
+    func stop() {
+      engine?.stop()
+      engine?.inputNode.removeTap(onBus: 0)
+      engine = nil
+      pipe?.finish()
+      pipe = nil
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
   }
-  func stop() {
-    engine?.stop()
-    engine?.inputNode.removeTap(onBus: 0)
-    engine = nil
-    pipe?.finish()
-    pipe = nil
-    #if os(iOS)
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    #endif
-  }
-}
+#endif
 
 @discardableResult
 @MainActor func copyText(_ value: String) -> Bool {

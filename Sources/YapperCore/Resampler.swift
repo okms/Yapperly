@@ -1,10 +1,17 @@
-#if canImport(AVFoundation)
-@preconcurrency import AVFoundation
+import Foundation
 
 public struct Frame: Sendable {
   public let pcm: Data
   public let level: Float
+
+  public init(pcm: Data, level: Float) {
+    self.pcm = pcm
+    self.level = level
+  }
 }
+
+#if canImport(AVFoundation)
+@preconcurrency import AVFoundation
 
 // Each instance belongs to one serial AVAudioEngine tap.
 public final class Resampler: @unchecked Sendable {

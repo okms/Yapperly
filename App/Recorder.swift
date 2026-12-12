@@ -1,18 +1,81 @@
-import AVFoundation
+import Foundation
+import Observation
 #if os(iOS)
+  import AVFoundation
   import ActivityKit
+  import UIKit
 #endif
-import SwiftUI
 import YapperCore
 
 @MainActor @Observable
 final class Recorder {
   static let shared = Recorder()
-  var style = (UserDefaults.standard.data(forKey: "studioStyle").flatMap {
-    try? JSONDecoder().decode(StudioStyle.self, from: $0).validated()
-  }) ?? StudioStyle()
+  private static let liveEndPadding = Data(repeating: 0, count: 12800)
+
+  #if os(macOS)
+    @ObservationIgnored private var stateObservers: [UUID: @MainActor () -> Void] = [:]
+    @ObservationIgnored private var waveformObservers: [UUID: @MainActor () -> Void] = [:]
+    @ObservationIgnored var onStateChange: (@MainActor () -> Void)?
+    @ObservationIgnored var onWaveform: (@MainActor () -> Void)?
+
+    @discardableResult
+    func addStateObserver(_ observer: @escaping @MainActor () -> Void) -> UUID {
+      let id = UUID()
+      stateObservers[id] = observer
+      return id
+    }
+
+    func removeStateObserver(_ id: UUID) {
+      stateObservers.removeValue(forKey: id)
+    }
+
+    @discardableResult
+    func addWaveformObserver(_ observer: @escaping @MainActor () -> Void) -> UUID {
+      let id = UUID()
+      waveformObservers[id] = observer
+      return id
+    }
+
+    func removeWaveformObserver(_ id: UUID) {
+      waveformObservers.removeValue(forKey: id)
+    }
+
+    private func notifyState() {
+      onStateChange?()
+      for observer in stateObservers.values { observer() }
+    }
+
+    private func notifyWaveform() {
+      onWaveform?()
+      for observer in waveformObservers.values { observer() }
+    }
+  #else
+    private func notifyState() {}
+    private func notifyWaveform() {}
+  #endif
+
+  @ObservationIgnored private var cachedRulesSource: String?
+  @ObservationIgnored private var cachedRules: WritingRules?
+
+  private func compiledRules(for source: String) throws -> WritingRules {
+    if cachedRulesSource == source, let cachedRules { return cachedRules }
+    let rules = try WritingRules(source)
+    cachedRulesSource = source
+    cachedRules = rules
+    return rules
+  }
+
+  var style =
+    (UserDefaults.standard.data(forKey: "studioStyle").flatMap {
+      try? JSONDecoder().decode(StudioStyle.self, from: $0).validated()
+    }) ?? StudioStyle()
+  {
+    didSet { notifyState() }
+  }
   let library = TakeLibrary()
-  var failed: FailedTake?
+  var failed: FailedTake? {
+    didSet { notifyState() }
+  }
   private var retrySettings: Options?
   private var pendingDelivery: UUID?
   private var copyOnFinish = false
@@ -23,7 +86,10 @@ final class Recorder {
 
   func saveStyle(_ value: StudioStyle) throws {
     let value = try value.validated()
+    let compiled = try WritingRules(value.rules)
     UserDefaults.standard.set(try JSONEncoder().encode(value), forKey: "studioStyle")
+    cachedRulesSource = value.rules
+    cachedRules = compiled
     style = value
     failed = nil
   }
@@ -33,17 +99,46 @@ final class Recorder {
       let saved = try? JSONDecoder().decode(Options.self, from: data)
     else { return Options() }
     return saved
-  }()
+  }() {
+    didSet { notifyState() }
+  }
   var modal = false
-  var showingSetup = false
-  var showingExtras = false
-  private(set) var consent = Consent(hasKey: false, microphone: .unknown)
+  var showingSetup = false {
+    didSet { notifyState() }
+  }
+  var showingExtras = false {
+    didSet { notifyState() }
+  }
+  private(set) var consent = Consent(hasKey: false, microphone: .unknown) {
+    didSet { notifyState() }
+  }
 
   init() {
-    refreshAccess()
-    showingSetup = consent.showWelcome(
-      previouslySeen: UserDefaults.standard.bool(forKey: "welcomeSeen"),
-      savedOptions: UserDefaults.standard.data(forKey: "options") != nil)
+    #if os(macOS)
+      // Avoid synchronous Keychain and AVCaptureDevice IPC on the launch path.
+      let welcomeSeen = UserDefaults.standard.bool(forKey: "welcomeSeen")
+      let savedOptions = UserDefaults.standard.data(forKey: "options") != nil
+      if !welcomeSeen && !savedOptions {
+        consent = Consent(hasKey: options.route.isLocal, microphone: .unknown)
+        showingSetup = consent.showWelcome(previouslySeen: false, savedOptions: false)
+      } else {
+        let hasKey: Bool
+        if options.route.isLocal {
+          hasKey = true
+        } else if let account = try? options.account, let cached = Vault.cachedContains(account) {
+          hasKey = cached
+        } else {
+          hasKey = savedOptions
+        }
+        consent = Consent(hasKey: hasKey, microphone: AccessGuide.cachedLaunchMicrophone)
+        showingSetup = false
+      }
+    #else
+      refreshAccess()
+      showingSetup = consent.showWelcome(
+        previouslySeen: UserDefaults.standard.bool(forKey: "welcomeSeen"),
+        savedOptions: UserDefaults.standard.data(forKey: "options") != nil)
+    #endif
   }
 
   func refreshAccess() {
@@ -72,11 +167,25 @@ final class Recorder {
 
   func exitSetup() {
     UserDefaults.standard.set(true, forKey: "welcomeSeen")
-    refreshAccess()
+    #if os(macOS)
+      let hasKey: Bool
+      if options.route.isLocal {
+        hasKey = true
+      } else if let account = try? options.account, let cached = Vault.cachedContains(account) {
+        hasKey = cached
+      } else {
+        hasKey = false
+      }
+      consent = Consent(hasKey: hasKey, microphone: AccessGuide.cachedLaunchMicrophone)
+    #else
+      refreshAccess()
+    #endif
     showingSetup = false
   }
 
-  var flow = Flow()
+  var flow = Flow() {
+    didSet { notifyState() }
+  }
   var text = "" {
     didSet {
       #if os(iOS)
@@ -85,13 +194,24 @@ final class Recorder {
           self.pendingDelivery = nil
         }
       #endif
+      if oldValue != text { notifyState() }
     }
   }
-  var original = ""
-  var draft = ""
-  var notice = ""
-  private(set) var microphoneHistory = MicrophoneHistory()
-  var seconds = 0
+  var original = "" {
+    didSet { if oldValue != original { notifyState() } }
+  }
+  var draft = "" {
+    didSet { if oldValue != draft { notifyState() } }
+  }
+  var notice = "" {
+    didSet { if oldValue != notice { notifyState() } }
+  }
+  private(set) var microphoneHistory = MicrophoneHistory() {
+    didSet { notifyWaveform() }
+  }
+  var seconds = 0 {
+    didSet { if oldValue != seconds { notifyState() } }
+  }
   var busy: Bool { flow.phase != .idle }
   private let mic = Microphone()
   private var work: Task<Void, Never>?
@@ -102,7 +222,9 @@ final class Recorder {
     private var background = UIBackgroundTaskIdentifier.invalid
   #else
     var shortcutTesting = false
-    var shortcutDetected = false
+    var shortcutDetected = false {
+      didSet { if oldValue != shortcutDetected { notifyState() } }
+    }
     private var destination: MacTarget?
     private var shortcutStarted = ContinuousClock.now
 
@@ -115,7 +237,9 @@ final class Recorder {
       shortcutResult = "No speech detected"
       cancel()
     }
-    var shortcutResult = ""
+    var shortcutResult = "" {
+      didSet { if oldValue != shortcutResult { notifyState() } }
+    }
   #endif
 
   func save(_ value: Options) throws {
@@ -126,9 +250,11 @@ final class Recorder {
     refreshAccess()
   }
 
-  func start(keyboard: Bool = false, copy: Bool = false, atCursor: Bool = false) {
+  func start(
+    keyboard: Bool = false, copy: Bool = false, atCursor: Bool = false, refresh: Bool = true
+  ) {
     guard !busy, !modal, !showingSetup, !showingExtras else { return }
-    refreshAccess()
+    if refresh { refreshAccess() }
     switch consent.next {
     case .provider:
       showingSetup = true
@@ -192,12 +318,13 @@ final class Recorder {
     #else
       let filterPauses = false
     #endif
+    let keepRawPCM = !filterPauses || library.mode == .audio
     var filter = PauseFilter()
     var filtered = Data()
     func collect(_ frame: Frame) -> Data {
-      pcm.append(frame.pcm)
+      if keepRawPCM { pcm.append(frame.pcm) }
       guard filterPauses else { return frame.pcm }
-      let audio = filter.consume(frame.pcm)
+      let audio = filter.consume(frame.pcm, rms: frame.level)
       filtered.append(audio)
       return audio
     }
@@ -206,15 +333,36 @@ final class Recorder {
     do {
       try Task.checkCancellation()
       _ = try config.route.resolve(config.model)
-      let key = config.route.isLocal ? "" : try Vault.read(config.account)
-      guard config.route.isLocal || !key.isEmpty else { throw Problem("Add your API key in Settings to start.") }
-      if config.route.isLocal { try await LocalSpeech.preflight(language: config.localLanguage) }
+      let speechAccount = config.route.isLocal ? nil : try config.account
+      let key = try speechAccount.map { try Vault.read($0) } ?? ""
+      guard config.route.isLocal || !key.isEmpty else {
+        throw Problem("Add your API key in Settings to start.")
+      }
+      // Prefetch cleanup credential before recording finishes so release never stalls on Keychain.
+      let prefetchedEditorKey: Result<String, Error>?
+      if config.polish {
+        let editorAccount = try? config.editorAccount
+        if let editorAccount, editorAccount == speechAccount {
+          prefetchedEditorKey = .success(key)
+        } else {
+          prefetchedEditorKey = Result { try Vault.read(config.editorAccount) }
+        }
+      } else {
+        prefetchedEditorKey = nil
+      }
+      if config.route.isLocal {
+        #if os(macOS)
+          try await MacExtrasLoader.preflightSpeech(language: config.localLanguage)
+        #else
+          try await LocalSpeech.preflight(language: config.localLanguage)
+        #endif
+      }
       try Task.checkCancellation()
       switch source {
       case .microphone:
         let access = await AccessGuide.requestMicrophone()
         try Task.checkCancellation()
-        refreshAccess()
+        if consent.microphone != access { refreshAccess() }
         guard access == .allowed else { throw Problem("Allow microphone access in Settings.") }
         // The tap queues samples while the Live service negotiates. Nothing is sent before setup.
         microphoneHistory.reset()
@@ -238,7 +386,11 @@ final class Recorder {
       case .file(let url):
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        pcm = try await LocalSpeech.decodeMedia(fileAt: url)
+        #if os(macOS)
+          pcm = try await MacExtrasLoader.decodeMedia(fileAt: url)
+        #else
+          pcm = try await LocalSpeech.decodeMedia(fileAt: url)
+        #endif
       case .audio: break
       }
       try Task.checkCancellation()
@@ -293,9 +445,10 @@ final class Recorder {
       if filterPauses && upload.isEmpty { throw Problem("No speech detected.", reason: .noSpeech) }
       let raw: String
       if let current {
-        try await current.write(Data(repeating: 0, count: 12800))
+        try await current.write(Self.liveEndPadding)
         raw = try await current.finish()
-        await current.close()
+        let closing = current
+        Task { await closing.close() }
       } else {
         let terms = style.vocabulary.split(whereSeparator: \.isNewline).map(String.init)
         var parts = [String]()
@@ -305,7 +458,15 @@ final class Recorder {
           try Task.checkCancellation()
           let segment = upload.subdata(in: range)
           if config.route.isLocal {
-            parts.append(try await LocalSpeech.transcribe(segment, language: config.localLanguage, terms: terms))
+            #if os(macOS)
+              parts.append(
+                try await MacExtrasLoader.transcribeSpeech(
+                  segment, language: config.localLanguage, terms: terms))
+            #else
+              parts.append(
+                try await LocalSpeech.transcribe(
+                  segment, language: config.localLanguage, terms: terms))
+            #endif
           } else {
             parts.append(try await Client.batch(config, key: key, pcm: segment))
           }
@@ -326,8 +487,8 @@ final class Recorder {
       draft = ""
       if config.polish {
         do {
-          let edited = try await Client.polish(
-            raw, options: config, key: Vault.read(config.editorAccount))
+          let editorKey = try prefetchedEditorKey?.get() ?? Vault.read(config.editorAccount)
+          let edited = try await Client.polish(raw, options: config, key: editorKey)
           try Task.checkCancellation()
           text = edited
         } catch {
@@ -335,7 +496,7 @@ final class Recorder {
           notice = "Cleanup failed. Kept your transcript. " + error.localizedDescription
         }
       }
-      let corrected = try WritingRules(style.rules).apply(text)
+      let corrected = try compiledRules(for: style.rules).apply(text)
       if !corrected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = corrected }
       #if os(macOS)
         // Keep the take busy while the destination processes the edit.
@@ -344,8 +505,21 @@ final class Recorder {
       #endif
       guard flow.complete(id) else { return }
       stream = nil
-      do { try library.archive(text: text, pcm: pcm) }
-      catch { notice = "Couldn’t save history. Your transcript is still here." }
+      let archiveMode = library.mode
+      if archiveMode != .off {
+        let store = library.store
+        let archiveText = text
+        let archivePCM = pcm
+        Task.detached(priority: .utility) {
+          do {
+            try store.save(archiveText, audio: archivePCM, mode: archiveMode)
+          } catch {
+            await MainActor.run { [weak self] in
+              self?.notice = "Couldn’t save history. Your transcript is still here."
+            }
+          }
+        }
+      }
       if copyOnFinish { copyText(text) }
       #if os(macOS)
         MacAccess.play("Tink")
@@ -361,13 +535,15 @@ final class Recorder {
             notice = "Copied to clipboard. Press ⌘V to paste your dictation."
           case .copiedUnconfirmed:
             shortcutResult = "Copied to clipboard · Check before pasting"
-            notice = "Couldn’t confirm insertion. Copied to clipboard. Check the field before pressing ⌘V."
+            notice =
+              "Couldn’t confirm insertion. Copied to clipboard. Check the field before pressing ⌘V."
           case .review:
             shortcutResult = "Copy from Yapperly"
             notice = "Couldn’t confirm delivery. Your transcript is here."
           }
           CapturePanel.finish()
         }
+        MacMemory.relievePressure()
       #else
         deliver(id)
       #endif
@@ -383,12 +559,14 @@ final class Recorder {
       #if os(macOS)
         let reason = (error as? Problem)?.reason
         if destination != nil, flow.phase == .finishing, reason == .noSpeech,
-          !hasPreview, config.route.isLive || retryAudio.count <= (config.route.isLocal ? 45 : 300) * 32000
+          !hasPreview,
+          config.route.isLive || retryAudio.count <= (config.route.isLocal ? 45 : 300) * 32000
         {
           endEmptyShortcut()
           return
         }
-        shortcutResult = reason == .finalTimeout && !hasPreview
+        shortcutResult =
+          reason == .finalTimeout && !hasPreview
           ? "No transcript received · Retry in Yapperly"
           : "Couldn’t finish. Open Yapperly."
       #endif
@@ -400,14 +578,22 @@ final class Recorder {
         let token = take.id
         Task { [weak self] in
           try? await Task.sleep(for: .seconds(300))
-          if self?.failed?.id == token { self?.failed = nil }
+          if self?.failed?.id == token {
+            self?.failed = nil
+            #if os(macOS)
+              MacMemory.relievePressure()
+            #endif
+          }
         }
       }
       #if os(iOS)
         if keyboard {
-          try? Bridge.send(Handoff(id: id, action: .failed, text: failed == nil
-            ? "Couldn’t record. Open Yapperly for details."
-            : "Transcription failed. Open Yapperly to retry within five minutes."))
+          try? Bridge.send(
+            Handoff(
+              id: id, action: .failed,
+              text: failed == nil
+                ? "Couldn’t record. Open Yapperly for details."
+                : "Transcription failed. Open Yapperly to retry within five minutes."))
         }
       #endif
       refreshAccess()
@@ -444,8 +630,9 @@ final class Recorder {
   func stop() {
     guard flow.stop() else { return }
     #if os(macOS)
-      if destination != nil, microphoneHistory.shouldDiscardShortcut(
-        elapsed: ContinuousClock.now - shortcutStarted, hasPreview: hasPreview)
+      if destination != nil,
+        microphoneHistory.shouldDiscardShortcut(
+          elapsed: ContinuousClock.now - shortcutStarted, hasPreview: hasPreview)
       {
         endEmptyShortcut()
         return
@@ -484,6 +671,7 @@ final class Recorder {
     #else
       if destination != nil { CapturePanel.finish() }
       destination = nil
+      MacMemory.relievePressure()
     #endif
   }
 
@@ -509,7 +697,8 @@ final class Recorder {
           }
         } catch {
           notice = "Keyboard unavailable. Copy the result here."
-          try? Bridge.send(Handoff(id: id, action: .failed, text: "Open Yapperly to copy your transcript."))
+          try? Bridge.send(
+            Handoff(id: id, action: .failed, text: "Open Yapperly to copy your transcript."))
         }
       }
       endBackground()
