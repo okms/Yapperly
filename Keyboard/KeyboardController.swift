@@ -2,9 +2,11 @@ import UIKit
 import YapperCore
 
 @MainActor final class KeyboardController: UIInputViewController {
+  private static let previewHeight: CGFloat = 64
   private let action = UIButton(type: .system)
   private let cancel = UIButton(type: .system)
   private let status = UILabel()
+  private lazy var listeningStatusHeight = status.heightAnchor.constraint(equalToConstant: Self.previewHeight)
   private let preview = UITextView()
   private let body = UIStackView()
   private let model = UIButton(type: .system)
@@ -93,9 +95,10 @@ import YapperCore
       header.heightAnchor.constraint(equalToConstant: 46),
       action.heightAnchor.constraint(greaterThanOrEqualToConstant: 56)
     ])
-    let previewHeight = preview.heightAnchor.constraint(equalToConstant: 64)
+    let previewHeight = preview.heightAnchor.constraint(equalToConstant: Self.previewHeight)
     previewHeight.priority = .defaultHigh
     previewHeight.isActive = true
+    listeningStatusHeight.priority = previewHeight.priority
     refresh()
   }
 
@@ -247,13 +250,14 @@ import YapperCore
     }
     let choices = menu?.choices ?? []
     let selected = provider?.choice ?? choices.first { $0.route == menu?.route }
+    let route = selected?.route
     updateModel(selected, canSwitch: take.id == nil && choices.count > 1)
+    listeningStatusHeight.isActive = take.phase == .listening && route?.isLive == true
     displayPreview(take.previewText)
     guard access else {
       show("Dictate", "mic.fill", "Turn on Allow Full Access for Yapperly in Settings.", enabled: false)
       return
     }
-    let route = selected?.route
     switch take.phase {
     case .starting:
       show("Starting…", "mic", "Wait for the microphone", enabled: false, cancellable: true)
