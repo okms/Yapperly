@@ -316,6 +316,9 @@ final class Recorder {
           case .clipboard:
             shortcutResult = "Copied to clipboard · ⌘V to paste"
             notice = "Copied to clipboard. Press ⌘V to paste your dictation."
+          case .copiedUnconfirmed:
+            shortcutResult = "Copied to clipboard · Check before pasting"
+            notice = "Couldn’t confirm insertion. Copied to clipboard. Check the field before pressing ⌘V."
           case .review:
             shortcutResult = "Copy from Yapperly"
             notice = "Couldn’t confirm delivery. Your transcript is here."

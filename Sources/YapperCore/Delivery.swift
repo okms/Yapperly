@@ -12,7 +12,7 @@ import Foundation
 }
 
 public enum Delivery: Sendable {
-  case insert, insertedAndCopied, clipboard, review
+  case insert, insertedAndCopied, clipboard, copiedUnconfirmed, review
   public static let defaultPasteFallback = true
 
   public static func choose(
@@ -29,26 +29,22 @@ public enum Delivery: Sendable {
       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     else { return .review }
 
-    var tryPaste = false
-    if self == .insert {
-      if target.requestInsertion(text) {
-        if await target.confirmInsertion(text) { return .insert }
-        // An acknowledged or timed-out write may still land later. Never duplicate it.
-      } else {
-        tryPaste = allowPaste
-      }
-    }
+    let sentEdit = self == .insert && target.requestInsertion(text)
+    if sentEdit, await target.confirmInsertion(text) { return .insert }
+
+    // An acknowledged or timed-out write may still land later. Never duplicate it.
+    let tryPaste = self == .insert && !sentEdit && allowPaste
     guard !Task.isCancelled, target.copy(text, forPaste: tryPaste) else { return .review }
-    if tryPaste, target.ownsCopy(text), target.requestPaste(text),
-      await target.confirmInsertion(text)
-    {
+    let sentPaste = tryPaste && target.ownsCopy(text) && target.requestPaste(text)
+    if sentPaste, await target.confirmInsertion(text) {
       if target.ownsCopy(text) {
         target.restoreClipboard()
         if target.ownsCopy(text) { return .insertedAndCopied }
       }
       return .insert
     }
-    return target.ownsCopy(text) ? .clipboard : .review
+    guard target.ownsCopy(text) else { return .review }
+    return sentEdit || sentPaste ? .copiedUnconfirmed : .clipboard
   }
 }
 

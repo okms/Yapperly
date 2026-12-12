@@ -84,7 +84,8 @@ private final class Editor: CursorDestination {
 @MainActor @Test func acceptedButUnconfirmedDirectWriteCopiesWithoutSendingTwice() async {
   let target = Editor()
   target.acceptsDirect = true
-  #expect(await Delivery.insert.perform("four", to: target, allowPaste: true) == .clipboard)
+  let result = await Delivery.insert.perform("four", to: target, allowPaste: true)
+  #expect(result == .copiedUnconfirmed)
   #expect(target.attempts == ["insert", "verify", "copy"])
   #expect(target.clipboard == "four")
 }
@@ -101,7 +102,8 @@ private final class Editor: CursorDestination {
   for allowed in [true, false] {
     let target = Editor()
     target.pasteAllowed = allowed
-    #expect(await Delivery.insert.perform("six", to: target, allowPaste: true) == .clipboard)
+    let result = await Delivery.insert.perform("six", to: target, allowPaste: true)
+    #expect(result == (allowed ? .copiedUnconfirmed : .clipboard))
     #expect(target.clipboard == "six")
     #expect(!target.attempts.contains("restore"))
   }
