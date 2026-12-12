@@ -22,7 +22,7 @@ final class Recorder {
   private var work: Task<Void, Never>?
   private var stream: StreamSession?
   private var clock: Task<Void, Never>?
-  private var keyboard = false
+  private(set) var keyboard = false
   #if os(iOS)
     private var background = UIBackgroundTaskIdentifier.invalid
   #else

@@ -19,7 +19,7 @@ public enum Editor: String, Codable, Sendable {
   case google, compatible
 }
 
-public struct Options: Codable, Sendable {
+public struct Options: Codable, Sendable, Equatable {
   public var route: Route = .live
   public var liveID = "gemini-transcribe-live-1"
   public var batchID = "gemini-transcribe-1"
