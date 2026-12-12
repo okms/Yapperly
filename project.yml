@@ -41,6 +41,7 @@ targets:
         ENABLE_RESOURCE_ACCESS_AUDIO_INPUT: YES
         CODE_SIGN_ENTITLEMENTS: Config/Mac.entitlements
   YapperlyPhone:
+    sources: [Config/Settings.bundle]
     templates: [Client]
     platform: iOS
     dependencies:

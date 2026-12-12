@@ -155,16 +155,23 @@ struct Studio: View {
           ExtrasGuide()
           #if os(iOS)
             Section {
-              Button("Start keyboard recording", systemImage: "mic.fill") {
-                keyboardGuideSeen = true
-                recorder.showingExtras = false
-                recorder.start(keyboard: true)
-              }.disabled(recorder.consent.next != .record && recorder.consent.next != .request)
-              Text(
-                "Recording continues when you switch apps, for up to 90 seconds. "
-                  + recorder.options.disclosure
-              )
-              .font(.footnote).foregroundStyle(.secondary)
+              if recorder.consent.next == .provider {
+                Button("Set up dictation") {
+                  recorder.showingExtras = false
+                  recorder.showingSetup = true
+                }
+              } else {
+                Button("Start keyboard recording", systemImage: "mic.fill") {
+                  keyboardGuideSeen = true
+                  recorder.showingExtras = false
+                  recorder.start(keyboard: true)
+                }.disabled(recorder.consent.next != .record && recorder.consent.next != .request)
+                Text(
+                  "Recording continues when you switch apps, for up to 90 seconds. "
+                    + recorder.options.disclosure
+                )
+                .font(.footnote).foregroundStyle(.secondary)
+              }
             }
           #endif
         }.formStyle(.grouped).navigationTitle("Dictate in other apps")
@@ -229,9 +236,7 @@ struct Studio: View {
             keyboardGuideSeen ? "Start keyboard recording" : "Use the Yapperly keyboard",
             systemImage: "keyboard"
           ) {
-            if !recorder.consent.hasKey {
-              recorder.showingSetup = true
-            } else if !keyboardGuideSeen {
+            if !keyboardGuideSeen {
               recorder.showingExtras = true
             } else {
               recorder.start(keyboard: true)

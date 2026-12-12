@@ -27,10 +27,16 @@ enum AccessGuide {
     return microphone
   }
 
-  static func openMicrophoneSettings() {
-    #if os(iOS)
+  #if os(iOS)
+    static func openAppSettings() {
       guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
       UIApplication.shared.open(url)
+    }
+  #endif
+
+  static func openMicrophoneSettings() {
+    #if os(iOS)
+      openAppSettings()
     #elseif os(macOS)
       guard
         let url = URL(
@@ -47,8 +53,9 @@ enum AccessGuide {
 struct ExtrasGuide: View {
   @Environment(\.scenePhase) private var scenePhase
   @State private var microphone = AccessGuide.microphone
-  @State private var requestingMicrophone = false
-  @State private var showingKeyboardSteps = false
+  #if os(macOS)
+    @State private var trusted = AXIsProcessTrusted()
+  #endif
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -64,9 +71,9 @@ struct ExtrasGuide: View {
       #endif
     }
     .buttonStyle(.borderless)
-    .task { refreshMicrophone() }
+    .task { refreshAccess() }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active { refreshMicrophone() }
+      if phase == .active { refreshAccess() }
     }
   }
 
@@ -85,17 +92,7 @@ struct ExtrasGuide: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       Spacer(minLength: 4)
-      if microphone == .unknown {
-        Button {
-          Task { await askForMicrophone() }
-        } label: {
-          if requestingMicrophone { ProgressView().controlSize(.small) } else { Text("Continue") }
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .disabled(requestingMicrophone)
-        .accessibilityHint("Shows Apple's microphone permission prompt")
-      } else if microphone == .denied {
+      if microphone == .denied {
         Button("Settings") { AccessGuide.openMicrophoneSettings() }
           .buttonStyle(.bordered)
           .controlSize(.small)
@@ -114,48 +111,41 @@ struct ExtrasGuide: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        Text("Dictation works here without a keyboard. Add Yapperly to use it in other apps.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-        DisclosureGroup("Show keyboard setup", isExpanded: $showingKeyboardSteps) {
-          VStack(alignment: .leading, spacing: 5) {
-            setupStep(
-              "Open Settings → General → Keyboard → Keyboards → Add New Keyboard → Yapperly.")
-            setupStep(
-              "Choose Yapperly's keyboard with the globe key. Use Full Access to share a transcript for insertion."
-            )
-            Text(
-              "The main app records and contacts your provider. Full Access lets the keyboard share the result with the app. The keyboard never receives your API key."
-            )
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-          }
-          .padding(.top, 6)
+        Text("In Settings, tap Keyboards. Turn on Yapperly, then Allow Full Access.")
+          .font(.subheadline)
+        Text(
+          "Full Access permits network access and lets the keyboard share transcripts with Yapperly. Only the main app records audio and uses your API key."
+        )
+        .font(.footnote).foregroundStyle(.secondary)
+        Button {
+          AccessGuide.openAppSettings()
+        } label: {
+          Label("Open Yapperly Settings", systemImage: "gearshape")
+            .frame(maxWidth: .infinity, minHeight: 32)
         }
-        .font(.caption.weight(.medium))
-      }
-    }
-
-    private func setupStep(_ text: String) -> some View {
-      Label(text, systemImage: "circle.fill")
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .labelStyle(SetupStepStyle())
-        .fixedSize(horizontal: false, vertical: true)
+        .buttonStyle(.borderedProminent)
+        .accessibilityIdentifier("keyboardSettings")
+        Text(
+          "If Settings opens at the top, tap Apps → Yapperly. Missing Keyboards? Go to General → Keyboard → Keyboards → Add New Keyboard → Yapperly."
+        )
+        .font(.caption).foregroundStyle(.secondary)
+        Text(
+          "Start a keyboard recording here, then hold the globe key in another app and choose Yapperly."
+        )
+        .font(.subheadline).padding(.top, 6)
+      }.fixedSize(horizontal: false, vertical: true)
     }
   #else
     private var accessibilityRow: some View {
       HStack(alignment: .top, spacing: 10) {
-        Image(systemName: AXIsProcessTrusted() ? "checkmark.circle.fill" : "cursorarrow.click")
-          .foregroundStyle(AXIsProcessTrusted() ? .green : .secondary)
+        Image(systemName: trusted ? "checkmark.circle.fill" : "cursorarrow.click")
+          .foregroundStyle(trusted ? .green : .secondary)
           .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 3) {
           Text("Insert at the cursor")
             .font(.subheadline.weight(.medium))
           Text(
-            AXIsProcessTrusted()
+            trusted
               ? "Accessibility is allowed."
               : "Allow Accessibility for cursor insertion. Otherwise the shortcut copies the result to your clipboard."
           )
@@ -164,7 +154,7 @@ struct ExtrasGuide: View {
           .fixedSize(horizontal: false, vertical: true)
         }
         Spacer(minLength: 4)
-        if !AXIsProcessTrusted() {
+        if !trusted {
           Button("Settings") {
             NSWorkspace.shared.open(
               URL(
@@ -181,32 +171,17 @@ struct ExtrasGuide: View {
 
   private var microphoneDescription: String {
     switch microphone {
-    case .unknown: "Lets Yapperly hear your dictation. Continue to the system prompt."
+    case .unknown: "You’ll be asked when you start recording."
     case .allowed: "Access allowed."
     case .denied: "Allow access in system settings to record."
     case .restricted: "Microphone access is restricted on this device."
     }
   }
 
-  private func refreshMicrophone() {
+  private func refreshAccess() {
     microphone = AccessGuide.microphone
-  }
-
-  private func askForMicrophone() async {
-    requestingMicrophone = true
-    defer { requestingMicrophone = false }
-    microphone = await AccessGuide.requestMicrophone()
+    #if os(macOS)
+      trusted = AXIsProcessTrusted()
+    #endif
   }
 }
-
-#if os(iOS)
-  private struct SetupStepStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-      HStack(alignment: .firstTextBaseline, spacing: 7) {
-        configuration.icon
-          .font(.system(size: 4))
-        configuration.title
-      }
-    }
-  }
-#endif
