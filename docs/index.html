@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Yapperly — Open-source dictation for Mac and iPhone</title>
+  <meta name="description" content="Turn speech into text on Mac and iPhone. Bring your own API key and send audio straight to your provider. Free, open-source software under the MIT license.">
+  <link rel="stylesheet" href="site.css">
+  <link rel="icon" href="bird.svg">
+</head>
+<body>
+<header>
+  <a class="brand" href="./"><img src="bird.svg" alt="" width="40" height="40">Yapperly</a>
+  <nav aria-label="Main">
+    <a href="#setup">How it works</a>
+    <a class="github" href="https://github.com/okms/Yapperly">GitHub <span aria-hidden="true">↗</span></a>
+  </nav>
+</header>
+<main>
+  <section class="hero" aria-labelledby="headline">
+    <div>
+      <h1 id="headline">Only you yap,<br><em>not the app.</em></h1>
+      <p>Open-source dictation for Mac and iPhone. Bring your own API key and turn your voice into text wherever you write.</p>
+      <a class="button" href="https://github.com/okms/Yapperly#install-from-source">Get Yapperly <span aria-hidden="true">↗</span></a>
+      <small>Build from source with Xcode</small>
+    </div>
+    <figure aria-label="Example of a dictated note">
+      <img src="bird.svg" alt="" width="400" height="400">
+      <figcaption>
+        <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M3 17v6m6-12v18m6-25v32m6-26v20m6-23v26m6-18v10m5-7v4"/></svg>
+        <span>Let’s meet by the lake at five.</span>
+      </figcaption>
+    </figure>
+  </section>
+  <section class="features" aria-label="Features">
+    <article>
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M15 20a9 9 0 1 1 6-6L30 23v6h-6v-4h-4z"/><circle cx="10" cy="10" r="2"/></svg>
+      <h2>Bring your own key</h2>
+      <p>Choose Google, OpenAI, Grok, Deepgram or a compatible service. Your key stays in Keychain and audio goes straight to your provider.</p>
+    </article>
+    <article>
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="m9 9-7 7 7 7m14-14 7 7-7 7M19 4l-6 24"/></svg>
+      <h2>Open source</h2>
+      <p>Read the Swift code, change it or build your own version. Yapperly is free under the <a href="https://github.com/okms/Yapperly/blob/main/LICENSE">MIT license</a>. Provider charges may apply.</p>
+    </article>
+    <article>
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="10" y="2" width="12" height="18" rx="6"/><path d="M5 14a11 11 0 0 0 22 0M16 25v5m-5 0h10"/></svg>
+      <h2>Tap, talk, done</h2>
+      <p>Tap Right Command on your Mac to start and again to finish. On iPhone, copy the result or insert it with the Yapperly keyboard.</p>
+    </article>
+  </section>
+  <section id="setup">
+    <h2>How it works</h2>
+    <ol>
+      <li><strong>Build the app.</strong> Open the <a href="https://github.com/okms/Yapperly#install-from-source">Xcode project</a> on a Mac. Choose macOS 15+ or iOS 18+. A physical iPhone needs developer signing.</li>
+      <li><strong>Pick your provider.</strong> Add your API key and choose a model. Live sends audio as you speak. Batch waits until you finish.</li>
+      <li><strong>Start dictation.</strong> Allow microphone access, wait for Listening and speak. Choose Finish to edit or copy your text.</li>
+    </ol>
+  </section>
+</main>
+<footer><b>Yapperly</b><a href="https://github.com/okms/Yapperly/blob/main/docs/providers.md">Providers</a><a href="https://github.com/okms/Yapperly/blob/main/docs/validation.md">Privacy</a></footer>
+</body>
+</html>

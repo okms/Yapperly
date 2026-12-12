@@ -26,7 +26,7 @@ Choose Live or batch explicitly for custom IDs. Google IDs accept one optional `
 
 ## Optional cleanup
 
-Cleanup sends your transcript to a text model.  Choose a Google or compatible chat model and edit the instructions. You can restore the unedited transcript afterward. The same compatible base is used for compatible speech and text. Use only trusted HTTPS endpoints that accept Bearer authentication.
+Cleanup sends your transcript to a text model. Choose a Google or compatible chat model and edit the instructions. You can restore the unedited transcript afterward. The same compatible base is used for compatible speech and text. Use only trusted HTTPS endpoints that accept Bearer authentication.
 
 ## Test your connection
 

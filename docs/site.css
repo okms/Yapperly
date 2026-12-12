@@ -1,0 +1,58 @@
+:root { --ink: #101439; --blue: #1111cb; --rule: #d9d9ce; }
+* { box-sizing: border-box; }
+body { margin: auto; width: min(88%, 1160px); background: #fffdf5; color: var(--ink); font: 18px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+a { color: var(--blue); text-underline-offset: .2em; }
+a:hover { text-decoration-thickness: 2px; }
+header, nav, .brand, footer, figcaption, .button { display: flex; align-items: center; }
+header, footer { padding: 24px 0; justify-content: space-between; font-size: 16px; font-weight: 550; }
+header a, .button { color: inherit; text-decoration: none; }
+header a:hover { color: var(--blue); }
+.brand { gap: 10px; font-size: 26px; font-weight: 750; letter-spacing: -.05em; }
+nav { gap: 34px; }
+.github { border: 1px solid; border-radius: 30px; padding: 8px 18px; }
+.hero { display: grid; grid-template-columns: 55% 45%; align-items: center; padding: clamp(48px, 6vw, 90px) 0 clamp(85px, 9vw, 135px); }
+h1 { margin: 0; font-size: min(7.5vw, 99px); line-height: 1; letter-spacing: -.045em; font-weight: 700; }
+em { font: italic 1.08em/.98 Georgia, serif; color: var(--blue); letter-spacing: -.045em; }
+p { color: #494b62; margin: 0; }
+.hero p { max-width: 465px; margin: 30px 8% 32px 0; font-size: clamp(18px, 1.6vw, 21px); }
+.button { width: fit-content; gap: 24px; border-radius: 40px; background: var(--blue); color: white; padding: 15px 26px; font-weight: 600; }
+.button:hover { background: #080894; }
+.button span { font-size: 24px; line-height: 1; }
+small { display: block; font-size: 14px; color: #606177; margin: 12px 0 0 4px; }
+figure { position: relative; margin: 0 auto; width: 87%; }
+figure img { width: 100%; height: auto; display: block; }
+figcaption { position: absolute; bottom: 1%; left: 50%; transform: translateX(-50%) rotate(-3deg); width: max-content; background: white; padding: 1em 1.25em; border-radius: 1em; box-shadow: 0 12px 34px #10143924, 0 1px 4px #10143912; gap: .9em; font-size: clamp(15px, 1.6vw, 21px); font-weight: 500; letter-spacing: -.025em; }
+svg { width: 34px; fill: none; stroke: var(--blue); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+figcaption svg { stroke: #fc6800; stroke-width: 3; width: 1.9em; }
+figcaption span { border-right: 2px solid var(--blue); padding-right: 3px; }
+.features, #setup, footer { border-top: 1px solid var(--rule); }
+.features, #setup { display: grid; gap: 6%; padding: 58px 0 72px; }
+.features { grid-template-columns: repeat(3, 1fr); }
+h2 { margin: 14px 0 10px; font-size: 26px; letter-spacing: -.045em; line-height: 1.2; }
+article p { font-size: 17px; }
+#setup { grid-template-columns: 1fr 2.2fr; }
+#setup h2 { margin: 0; font-size: 38px; }
+ol { margin: 0; padding-left: 1.4em; }
+li + li { margin-top: 18px; }
+li::marker { color: var(--blue); font-weight: bold; }
+footer { gap: 24px; }
+footer b { margin-right: auto; }
+@media (max-width: 760px) {
+  header { font-size: 14px; }
+  .brand { font-size: 21px; gap: 6px; }
+  .brand img { width: 32px; height: 32px; }
+  nav { gap: 14px; }
+  .github { padding: 6px 10px; }
+  .hero, .features, #setup { grid-template-columns: 1fr; gap: 36px; padding: 42px 0; }
+  .hero { text-align: center; padding-bottom: 64px; }
+  h1 { font-size: min(13vw, 84px); }
+  .hero p { margin: 22px auto; }
+  .button { margin: auto; }
+  figure { width: min(80%, 340px); }
+  figcaption { font-size: min(3.9vw, 18px); }
+  #setup { gap: 22px; }
+}
+@media (max-width: 370px) {
+  nav { gap: 8px; font-size: 12px; }
+  .github { padding: 5px; }
+}

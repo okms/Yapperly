@@ -10,7 +10,7 @@ Yapperly turns speech into text on Mac and iPhone. Bring your own API key, speak
 
 ## Install from source
 
-You’ll need a Mac with Xcode and a key from Google, OpenAI, xAI, Deepgram, or an OpenAI-compatible transcription service.
+You’ll need a Mac with Xcode. For cloud dictation, get a key from Google, OpenAI, xAI, Deepgram, or an OpenAI-compatible transcription service.
 
 ```sh
 git clone https://github.com/okms/Yapperly.git
