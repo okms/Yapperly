@@ -1,0 +1,59 @@
+import Foundation
+
+private final class DirectOnly: NSObject, URLSessionTaskDelegate {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
+  ) async -> URLRequest? { nil }
+}
+
+public enum Client {
+  static let session: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieStorage = nil
+    config.urlCache = nil
+    config.timeoutIntervalForRequest = 60
+    return URLSession(configuration: config, delegate: DirectOnly(), delegateQueue: nil)
+  }()
+
+  static func authorize(_ request: URLRequest, key: String, google: Bool) throws -> URLRequest {
+    let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !value.isEmpty, !value.contains(where: { $0.isWhitespace }) else {
+      throw Problem("Enter an API key in Settings.")
+    }
+    var copy = request
+    copy.setValue(
+      google ? value : "Bearer " + value,
+      forHTTPHeaderField: google ? "x-goog-api-key" : "Authorization")
+    return copy
+  }
+
+  private static func send(_ request: URLRequest) async throws -> Data {
+    let (data, response) = try await session.data(for: request)
+    guard let http = response as? HTTPURLResponse else {
+      throw Problem("Invalid provider response.")
+    }
+    switch http.statusCode {
+    case 200..<300: return data
+    case 401, 403: throw Problem("Access denied. Check your key and model permissions.")
+    case 429: throw Problem("Provider quota or rate limit reached.")
+    default:
+      throw Problem("Provider returned HTTP \(http.statusCode). Check the model and API endpoint.")
+    }
+  }
+
+  public static func batch(_ options: Options, key: String, pcm: Data, check: Bool = false)
+    async throws -> String
+  {
+    let request = try Wire.recording(
+      options.route, model: options.model, base: options.base, language: options.language, pcm: pcm)
+    let data = try await send(authorize(request, key: key, google: options.route == .batch))
+    if check { return "" }
+    return try Wire.transcript(data)
+  }
+
+  public static func polish(_ text: String, options: Options, key: String) async throws -> String {
+    let request = try authorize(options.cleanupRequest(text), key: key, google: false)
+    return try Options.cleaned(await send(request))
+  }
+}
