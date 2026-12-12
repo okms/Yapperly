@@ -1,0 +1,100 @@
+@preconcurrency import AVFoundation
+import Security
+import SwiftUI
+import YapperCore
+
+enum Vault {
+  private static func query(_ account: String) -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: account,
+      kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "Yapperly") + ".provider",
+    ]
+  }
+  static func read(_ account: String) throws -> String {
+    var q = query(account)
+    q[kSecReturnData as String] = true
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(q as CFDictionary, &item)
+    if status == errSecItemNotFound { return "" }
+    guard status == errSecSuccess, let bytes = item as? Data else {
+      throw Problem("Keychain access failed (\(status)).")
+    }
+    return String(decoding: bytes, as: UTF8.self)
+  }
+  static func save(_ value: String, for account: String) throws {
+    var q = query(account)
+    let data = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    if data.isEmpty {
+      let status = SecItemDelete(q as CFDictionary)
+      guard status == errSecSuccess || status == errSecItemNotFound else {
+        throw Problem("Keychain deletion failed.")
+      }
+      return
+    }
+    let attr = [kSecValueData as String: Data(data.utf8)]
+    var status = SecItemUpdate(q as CFDictionary, attr as CFDictionary)
+    if status == errSecItemNotFound {
+      q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      q.merge(attr) { _, new in new }
+      status = SecItemAdd(q as CFDictionary, nil)
+    }
+    guard status == errSecSuccess else { throw Problem("Keychain write failed (\(status)).") }
+  }
+}
+
+@MainActor
+final class Microphone {
+  private var engine: AVAudioEngine?
+  private var pipe: AsyncThrowingStream<Frame, Error>.Continuation?
+  func start() throws -> AsyncThrowingStream<Frame, Error> {
+    #if os(iOS)
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
+      try session.setActive(true)
+    #endif
+    let engine = AVAudioEngine()
+    let input = engine.inputNode
+    let format = input.outputFormat(forBus: 0)
+    let resampler = try Resampler(format)
+    let (frames, sink) = AsyncThrowingStream<Frame, Error>.makeStream(
+      bufferingPolicy: .bufferingOldest(100))
+    self.engine = engine
+    pipe = sink
+    Self.attach(input, format, resampler, sink)
+    engine.prepare()
+    try engine.start()
+    return frames
+  }
+  private nonisolated static func attach(
+    _ input: AVAudioInputNode, _ format: AVAudioFormat, _ resampler: Resampler,
+    _ sink: AsyncThrowingStream<Frame, Error>.Continuation
+  ) {
+    input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+      do {
+        let frame = try resampler.convert(buffer)
+        if case .dropped = sink.yield(frame) {
+          sink.finish(throwing: Problem("Network too slow for live dictation."))
+        }
+      } catch { sink.finish(throwing: error) }
+    }
+  }
+  func stop() {
+    engine?.stop()
+    engine?.inputNode.removeTap(onBus: 0)
+    engine = nil
+    pipe?.finish()
+    pipe = nil
+    #if os(iOS)
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    #endif
+  }
+}
+
+@MainActor func copyText(_ value: String) {
+  #if os(iOS)
+    UIPasteboard.general.string = value
+  #else
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(value, forType: .string)
+  #endif
+}
