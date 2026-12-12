@@ -4,14 +4,14 @@ import YapperCore
 
 @Test func deliveryOnlyAfterStop() throws {
   var flow = Flow()
-  #expect(!flow.stop())
+  #expect(!flow.stop() == true)
   let token = try flow.begin()
   #expect(throws: Problem.self) { try flow.begin() }
-  #expect(flow.started(token))
-  #expect(flow.stop())
-  #expect(!flow.stop())
-  #expect(flow.complete(token))
-  #expect(!flow.complete(token))
+  #expect(flow.started(token) == true)
+  #expect(flow.stop() == true)
+  #expect(!flow.stop() == true)
+  #expect(flow.complete(token) == true)
+  #expect(!flow.complete(token) == true)
 }
 
 @Test func cancellationInvalidatesWork() throws {
@@ -19,9 +19,9 @@ import YapperCore
   let old = try flow.begin()
   flow.cancel()
   let current = try flow.begin()
-  #expect(!flow.started(old))
-  #expect(flow.started(current))
-  #expect(!flow.complete(old))
+  #expect(!flow.started(old) == true)
+  #expect(flow.started(current) == true)
+  #expect(!flow.complete(old) == true)
   #expect(flow.phase == .recording)
 }
 
