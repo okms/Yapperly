@@ -10,6 +10,28 @@ final class Recorder {
     else { return Options() }
     return saved
   }()
+  var showingSetup = false
+  var showingExtras = false
+  private(set) var consent = Consent(hasKey: false, microphone: .unknown)
+
+  init() {
+    refreshAccess()
+    showingSetup = consent.showWelcome(
+      previouslySeen: UserDefaults.standard.bool(forKey: "welcomeSeen"),
+      savedOptions: UserDefaults.standard.data(forKey: "options") != nil)
+  }
+
+  func refreshAccess() {
+    let hasKey = (try? options.account).map(Vault.contains) ?? false
+    consent = Consent(hasKey: hasKey, microphone: AccessGuide.microphone)
+  }
+
+  func exitSetup() {
+    UserDefaults.standard.set(true, forKey: "welcomeSeen")
+    refreshAccess()
+    showingSetup = false
+  }
+
   var flow = Flow()
   var text = ""
   var original = ""
@@ -34,9 +56,24 @@ final class Recorder {
     let value = try value.forStorage()
     UserDefaults.standard.set(try JSONEncoder().encode(value), forKey: "options")
     options = value
+    refreshAccess()
   }
 
   func start(keyboard: Bool = false) {
+    guard !busy, !showingSetup, !showingExtras else { return }
+    refreshAccess()
+    switch consent.next {
+    case .provider:
+      showingSetup = true
+      return
+    case .settings:
+      AccessGuide.openMicrophoneSettings()
+      return
+    case .restricted:
+      notice = "Microphone access is restricted on this device."
+      return
+    case .record, .request: break
+    }
     guard let id = try? flow.begin() else { return }
     self.keyboard = keyboard
     notice = ""
@@ -55,10 +92,14 @@ final class Recorder {
       _ = try config.route.resolve(config.model)
       let key = try Vault.read(config.account)
       guard !key.isEmpty else { throw Problem("Add your API key in Settings to start.") }
-      guard await AVCaptureDevice.requestAccess(for: .audio) else {
-        throw Problem("Allow microphone access in System Settings.")
-      }
       try Task.checkCancellation()
+      let access = await AccessGuide.requestMicrophone()
+      try Task.checkCancellation()
+      refreshAccess()
+      guard access == .allowed else {
+        cancel()
+        return
+      }
       if config.route == .live {
         let socket = try StreamSession(key: key)
         stream = socket
@@ -126,6 +167,7 @@ final class Recorder {
           error is Problem ? error.localizedDescription : "Couldn’t finish. Open Yapperly."
       #endif
       cancel()
+      refreshAccess()
       notice = error.localizedDescription
     }
   }

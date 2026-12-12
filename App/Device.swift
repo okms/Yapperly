@@ -10,6 +10,13 @@ enum Vault {
       kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "Yapperly") + ".provider",
     ]
   }
+  // A readiness check must never fetch key material or display a Keychain authorization dialog.
+  static func contains(_ account: String) -> Bool {
+    var q = query(account)
+    q[kSecReturnAttributes as String] = true
+    q[kSecMatchLimit as String] = kSecMatchLimitOne
+    return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
+  }
   static func read(_ account: String) throws -> String {
     var q = query(account)
     q[kSecReturnData as String] = true

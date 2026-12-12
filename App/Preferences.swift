@@ -82,26 +82,7 @@ struct Preferences: View {
             Text(message).foregroundStyle(failed ? Color.red : Color.secondary)
           }
         }
-        #if os(macOS)
-          Section("At the cursor") {
-            Text(
-              "Press Control–Option–Space twice to start and finish. Allow Accessibility for direct insertion. Otherwise the result goes to the clipboard."
-            )
-            Button("Open Accessibility settings") {
-              NSWorkspace.shared.open(
-                URL(
-                  string:
-                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-              )
-            }
-          }
-        #else
-          Section("Keyboard") {
-            Text(
-              "Add Yapperly under Settings → General → Keyboard → Keyboards and enable Full Access. Start keyboard recording in Yapperly, switch apps, then finish and insert using the globe key. Only the app contacts providers."
-            )
-          }
-        #endif
+        Section("Access") { ExtrasGuide() }
       }
       .formStyle(.grouped)
       .autocorrectionDisabled()
@@ -125,12 +106,13 @@ struct Preferences: View {
   }
   private func refresh() {
     loadedBase = (try? options.compatibleAccount) ?? ""
-    hasGoogle = (try? Vault.read("google").isEmpty) == false
-    hasOther = !loadedBase.isEmpty && (try? Vault.read(loadedBase).isEmpty) == false
+    hasGoogle = Vault.contains("google")
+    hasOther = !loadedBase.isEmpty && Vault.contains(loadedBase)
   }
   private func remove(_ account: String) {
     do {
       try Vault.save("", for: account)
+      recorder.refreshAccess()
       if account == "google" { google = "" } else { other = "" }
       refresh()
     } catch {

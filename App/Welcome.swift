@@ -1,0 +1,166 @@
+import SwiftUI
+import YapperCore
+
+struct Welcome: View {
+  let recorder: Recorder
+  @State private var draft: ProviderDraft
+  @State private var error: String?
+  @State private var expanded = false
+  @FocusState private var editing: Bool
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  init(recorder: Recorder) {
+    self.recorder = recorder
+    _draft = State(initialValue: ProviderDraft(recorder.options))
+  }
+
+  private var usesGoogle: Bool { draft.route != .compatible }
+  private var stored: Bool {
+    guard let account = try? draft.options.account else { return false }
+    return Vault.contains(account)
+  }
+  private var ink: Color { scheme == .dark ? .white : .song }
+  private var hasCredential: Bool {
+    !draft.secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || stored
+  }
+  var body: some View {
+    GeometryReader { proxy in
+      ScrollView {
+        VStack(spacing: 0) {
+          banner
+          VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 6) {
+              Text("Set up dictation").font(.system(.title, design: .rounded, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+              Text("Choose where to send your voice.").foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+              HStack {
+                Label("Provider", systemImage: "waveform").font(.headline)
+                Spacer()
+                Picker("Provider", selection: $draft.route) {
+                  ForEach(Route.allCases, id: \.self) { route in Text(route.label).tag(route) }
+                }.labelsHidden().fixedSize(horizontal: false, vertical: true).tint(ink)
+              }
+              if !usesGoogle {
+                TextField("HTTPS base URL including /v1", text: $draft.base).textFieldStyle(
+                  .roundedBorder
+                )
+                .accessibilityLabel("API base URL")
+              }
+              DisclosureGroup(isExpanded: $expanded) {
+                TextField("Speech model", text: $draft.model).textFieldStyle(.roundedBorder)
+                  .padding(.top, 6)
+              } label: {
+                Text(draft.model.isEmpty ? "Choose a speech model" : draft.model)
+                  .font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+              }.tint(ink)
+              Divider()
+              HStack {
+                Image(systemName: "key.fill").foregroundStyle(ink).accessibilityHidden(true)
+                SecureField(
+                  stored
+                    ? "Saved in Keychain" : (usesGoogle ? "Google API key" : "Provider API key"),
+                  text: $draft.secret
+                )
+                .textFieldStyle(.plain).focused($editing).onSubmit { if hasCredential { save() } }
+                .accessibilityIdentifier("setupKey")
+                if stored && draft.secret.isEmpty {
+                  Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+              }.frame(minHeight: 34)
+            }
+            .padding(16)
+            .background(
+              scheme == .dark ? Color(white: 0.16) : Color.white,
+              in: RoundedRectangle(cornerRadius: 20)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 20).stroke(
+                editing ? ink.opacity(0.7) : Color.secondary.opacity(0.15), lineWidth: 1))
+            VStack(alignment: .leading, spacing: 9) {
+              Label(draft.options.disclosure, systemImage: "paperplane")
+              Label(
+                "Your key is saved in Keychain and sent only to your provider. Usage may cost money.",
+                systemImage: "lock")
+            }.foregroundStyle(.secondary).font(.subheadline).fixedSize(
+              horizontal: false, vertical: true)
+            if let error {
+              Text(error).font(.callout).foregroundStyle(.red).fixedSize(
+                horizontal: false, vertical: true)
+            }
+            VStack(spacing: 8) {
+              Button(action: save) {
+                HStack {
+                  Text("Save and continue")
+                  Image(systemName: "arrow.right")
+                }
+                .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                .foregroundStyle(.white).background(Color.song, in: Capsule())
+              }.buttonStyle(.plain).disabled(!hasCredential).opacity(hasCredential ? 1 : 0.48)
+                .accessibilityIdentifier("setupSave")
+              Text("Microphone access comes when you start dictating.").font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
+          }.padding(22)
+          Spacer(minLength: 0)
+        }.frame(maxWidth: 560).frame(minHeight: proxy.size.height)
+          .frame(maxWidth: .infinity)
+      }.scrollDismissesKeyboard(.interactively)
+    }
+    .background(scheme == .dark ? Color(white: 0.09) : Color(red: 0.968, green: 0.967, blue: 0.95))
+    .autocorrectionDisabled()
+    #if os(iOS)
+      .textInputAutocapitalization(.never)
+    #endif
+    .onChange(of: draft.options) { error = nil }
+    .onChange(of: draft.secret) { error = nil }
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: draft.route)
+  }
+
+  private var banner: some View {
+    HStack(spacing: 10) {
+      Image("Songbird").resizable().frame(width: 68, height: 68)
+        .clipShape(RoundedRectangle(cornerRadius: 19)).accessibilityHidden(true)
+      Text("Yapperly").font(.system(.title2, design: .rounded, weight: .bold))
+      Spacer()
+      Button("Later") { recorder.exitSetup() }
+        .buttonStyle(.plain).font(.subheadline.weight(.medium))
+        .padding(.horizontal, 15).frame(minHeight: 40)
+        .background(.white.opacity(0.17), in: Capsule())
+        .accessibilityHint("Explore Yapperly without adding a key")
+    }.foregroundStyle(.white).padding(.horizontal, 20).frame(minHeight: 118)
+      .background {
+        ZStack {
+          LinearGradient(
+            colors: [.song, Color(red: 0.12, green: 0.15, blue: 0.65)], startPoint: .topLeading,
+            endPoint: .bottomTrailing)
+          Canvas { context, size in
+            for i in 0..<9 {
+              var wave = Path()
+              wave.move(to: CGPoint(x: 0, y: size.height))
+              wave.addCurve(
+                to: CGPoint(x: size.width, y: 20 + CGFloat(i) * 10),
+                control1: CGPoint(x: size.width * 0.4, y: size.height - CGFloat(i) * 9),
+                control2: CGPoint(x: size.width * 0.68, y: size.height + 70))
+              context.stroke(wave, with: .color(.white.opacity(0.18)), lineWidth: 1)
+            }
+          }.clipped()
+        }
+      }
+  }
+
+  private func save() {
+    do {
+      let settings = try draft.options.forStorage()
+      if !draft.secret.isEmpty || !stored {
+        try Vault.save(draft.credential(), for: settings.account)
+      }
+      try recorder.save(settings)
+      recorder.notice = ""
+      recorder.exitSetup()
+    } catch { self.error = error.localizedDescription }
+  }
+}

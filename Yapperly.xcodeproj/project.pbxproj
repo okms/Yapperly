@@ -8,7 +8,9 @@
 
 /* Begin PBXBuildFile section */
 		0200D0B1CF96172B68D7E603 /* Bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 674EFC0CB80FB68CCE86168B /* Bridge.swift */; };
+		067F360568FF65BB192D231D /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56525A2D744DB5576B75DAE8 /* Welcome.swift */; };
 		097A224573456EA9A5787E2F /* MacAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C302948337597DF0732EE797 /* MacAccess.swift */; };
+		09D5D92544CEC730A4074D29 /* AccessGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */; };
 		0AE0F7DDA84CC07B96344C9E /* YapperCore in Frameworks */ = {isa = PBXBuildFile; productRef = BD6D692F1ED28298585908DF /* YapperCore */; };
 		1C97C012B1A9C7DB5284902A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */; };
 		1D44A1B77713A08FD930EE59 /* KeyboardController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03951BAE6E41F91CA55ABDD2 /* KeyboardController.swift */; };
@@ -21,9 +23,11 @@
 		4F77B6D6564B451DB5E0DFE7 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 795838AE87AD67D46C576007 /* Recorder.swift */; };
 		51DFBC2DE3D903ADA9F7B637 /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED4D3DA5C12F74C35FFF16D8 /* Device.swift */; };
 		5B9ED3A3FE7B3BEA6AD253F4 /* YapperlyKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BD5B97B6333683E4DD246C83 /* YapperlyKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		63F044B5585665BA0F938961 /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56525A2D744DB5576B75DAE8 /* Welcome.swift */; };
 		7C5D8B0842671C1BB05B7DEE /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED4D3DA5C12F74C35FFF16D8 /* Device.swift */; };
 		97F81971ABA387A1BB413745 /* YapperCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3A8DC3A8A09D7BA297CDB9C1 /* YapperCore */; };
 		A0E5E13B2F9BC77D2E9BB847 /* Bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 674EFC0CB80FB68CCE86168B /* Bridge.swift */; };
+		A99E289D07CBA2D33D4D7249 /* AccessGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */; };
 		C4C2D87517E59379D7CE9871 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */; };
 		D9995AB00D6AD62BCAFE8A38 /* Yapperly.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CEEAD2E6D95DA6FE98EEC6B /* Yapperly.swift */; };
 		F1CD3329A2D7A308547124B3 /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C0C17BB7F59630BEDF6156 /* Preferences.swift */; };
@@ -58,9 +62,11 @@
 		0FB4E77B7A6439B6C8B2116C /* Yapperly.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Yapperly.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4196119DB63534E0600A7A5E /* Yapperly.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Yapperly.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4CEEAD2E6D95DA6FE98EEC6B /* Yapperly.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Yapperly.swift; sourceTree = "<group>"; };
+		56525A2D744DB5576B75DAE8 /* Welcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Welcome.swift; sourceTree = "<group>"; };
 		674EFC0CB80FB68CCE86168B /* Bridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bridge.swift; sourceTree = "<group>"; };
 		795838AE87AD67D46C576007 /* Recorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recorder.swift; sourceTree = "<group>"; };
 		905204212CA75AC669D88DBF /* Yapperly */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Yapperly; path = .; sourceTree = SOURCE_ROOT; };
+		AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessGuide.swift; sourceTree = "<group>"; };
 		BD5B97B6333683E4DD246C83 /* YapperlyKeyboard.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YapperlyKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		C302948337597DF0732EE797 /* MacAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacAccess.swift; sourceTree = "<group>"; };
 		E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -134,11 +140,13 @@
 		C1469D83F272F87E75C483A0 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */,
 				E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */,
 				ED4D3DA5C12F74C35FFF16D8 /* Device.swift */,
 				C302948337597DF0732EE797 /* MacAccess.swift */,
 				E3C0C17BB7F59630BEDF6156 /* Preferences.swift */,
 				795838AE87AD67D46C576007 /* Recorder.swift */,
+				56525A2D744DB5576B75DAE8 /* Welcome.swift */,
 				4CEEAD2E6D95DA6FE98EEC6B /* Yapperly.swift */,
 			);
 			path = App;
@@ -295,11 +303,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A99E289D07CBA2D33D4D7249 /* AccessGuide.swift in Sources */,
 				0200D0B1CF96172B68D7E603 /* Bridge.swift in Sources */,
 				7C5D8B0842671C1BB05B7DEE /* Device.swift in Sources */,
 				3D4F685D035639D1CFE4D2FB /* MacAccess.swift in Sources */,
 				1F7F308B4A2E6CF5318BF55B /* Preferences.swift in Sources */,
 				3914B71742755E21B95C9AAD /* Recorder.swift in Sources */,
+				63F044B5585665BA0F938961 /* Welcome.swift in Sources */,
 				D9995AB00D6AD62BCAFE8A38 /* Yapperly.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -308,11 +318,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				09D5D92544CEC730A4074D29 /* AccessGuide.swift in Sources */,
 				4C0037DDBAFA5CE6CE33E2B3 /* Bridge.swift in Sources */,
 				51DFBC2DE3D903ADA9F7B637 /* Device.swift in Sources */,
 				097A224573456EA9A5787E2F /* MacAccess.swift in Sources */,
 				F1CD3329A2D7A308547124B3 /* Preferences.swift in Sources */,
 				4F77B6D6564B451DB5E0DFE7 /* Recorder.swift in Sources */,
+				067F360568FF65BB192D231D /* Welcome.swift in Sources */,
 				4768918644172700B11499BB /* Yapperly.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -363,7 +375,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -379,7 +391,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -426,7 +438,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -448,7 +460,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -487,7 +499,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Config/Phone.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record speech and send it to the transcription provider you choose.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Yapperly uses the microphone to turn your speech into text. Audio goes to your chosen provider when you dictate.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -528,7 +540,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record speech and send it to the transcription provider you choose.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Yapperly uses the microphone to turn your speech into text. Audio goes to your chosen provider when you dictate.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -547,7 +559,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Config/Phone.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record speech and send it to the transcription provider you choose.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Yapperly uses the microphone to turn your speech into text. Audio goes to your chosen provider when you dictate.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -570,7 +582,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record speech and send it to the transcription provider you choose.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Yapperly uses the microphone to turn your speech into text. Audio goes to your chosen provider when you dictate.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

@@ -11,8 +11,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: 0.1.0
-    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 0.2.0
+    CURRENT_PROJECT_VERSION: 2
     CODE_SIGN_STYLE: Automatic
     YAPPER_PREFIX: org.yapperly
     SHARED_GROUP: group.$(YAPPER_PREFIX).Yapperly
@@ -28,7 +28,7 @@ targetTemplates:
       base:
         PRODUCT_NAME: Yapperly
         PRODUCT_BUNDLE_IDENTIFIER: $(YAPPER_PREFIX).Yapperly
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: Record speech and send it to the transcription provider you choose.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Yapperly uses the microphone to turn your speech into text. Audio goes to your chosen provider when you dictate.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
 targets:
@@ -56,6 +56,8 @@ targets:
       path: Config/Phone.plist
       properties:
         CFBundleDisplayName: Yapperly
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         SharedGroup: $(SHARED_GROUP)
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
@@ -77,6 +79,8 @@ targets:
       path: Config/Keyboard.plist
       properties:
         CFBundleDisplayName: Yapperly
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         SharedGroup: $(SHARED_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service

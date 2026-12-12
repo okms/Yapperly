@@ -6,11 +6,12 @@ import YapperCore
 struct YapperlyApp: App {
   @State private var recorder = Recorder()
   @State private var configure = false
+  @Environment(\.openWindow) private var openWindow
   var body: some Scene {
     #if os(macOS)
       Window("Yapperly", id: "studio") {
         Studio(recorder: recorder, configure: $configure)
-          .frame(minWidth: 430, minHeight: 540)
+          .frame(minWidth: 440, minHeight: 560)
           .onAppear {
             if !MacAccess.register({ toggleFromShortcut() }) {
               recorder.notice = "Control–Option–Space is in use by another app."
@@ -18,11 +19,11 @@ struct YapperlyApp: App {
           }
       }
       .windowStyle(.hiddenTitleBar)
-      .defaultSize(width: 510, height: 610)
+      .defaultSize(width: 510, height: 680)
       .commands {
         CommandGroup(replacing: .appSettings) {
           Button("Settings…") { configure = true }.keyboardShortcut(",", modifiers: .command)
-            .disabled(recorder.busy)
+            .disabled(recorder.busy || recorder.showingSetup || recorder.showingExtras)
         }
       }
       MenuBarExtra {
@@ -43,6 +44,13 @@ struct YapperlyApp: App {
         return
       }
       guard !recorder.busy && !configure else { return }
+      recorder.refreshAccess()
+      if recorder.showingSetup || recorder.showingExtras || recorder.consent.next != .record {
+        if recorder.consent.next == .provider { recorder.showingSetup = true }
+        openWindow(id: "studio")
+        NSApp.activate(ignoringOtherApps: true)
+        return
+      }
       if let app = NSWorkspace.shared.frontmostApplication,
         app.processIdentifier != ProcessInfo.processInfo.processIdentifier
       {
@@ -89,18 +97,89 @@ struct Studio: View {
   @Bindable var recorder: Recorder
   @Binding var configure: Bool
   @Environment(\.colorScheme) var scheme
+  @Environment(\.scenePhase) private var lifecycle
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage("keyboardGuideSeen") private var keyboardGuideSeen = false
   @State private var copied = false
   @State private var confirmClear = false
   private var phase: Flow.Phase { recorder.flow.phase }
   private var status: String {
     switch phase {
-    case .idle: "Ready"
+    case .idle:
+      switch recorder.consent.next {
+      case .provider: "Setup needed"
+      case .request: "First dictation"
+      case .settings: "Microphone off"
+      case .restricted: "Access restricted"
+      case .record: "Ready"
+      }
     case .preparing: "Connecting…"
     case .recording: "Listening"
     case .finishing: "Finishing…"
     }
   }
+  private var actionTitle: String {
+    if phase != .idle { return phase == .recording ? "Finish" : status }
+    switch recorder.consent.next {
+    case .provider: return "Set up dictation"
+    case .settings: return "Open microphone settings"
+    case .restricted: return "Microphone restricted"
+    default: return "Start dictation"
+    }
+  }
+  private var guidance: String {
+    switch recorder.consent.next {
+    case .provider: "Add a provider key to record. You can still type and copy text below."
+    case .settings: "Allow microphone access in Settings, then return here to start."
+    case .restricted: "Device restrictions prevent recording. You can still edit and copy text."
+    case .request:
+      "Start to allow microphone access and begin recording. " + recorder.options.disclosure
+    case .record: recorder.options.disclosure
+    }
+  }
   var body: some View {
+    Group {
+      if recorder.showingSetup {
+        Welcome(recorder: recorder)
+      } else {
+        studio
+      }
+    }
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: recorder.showingSetup)
+    .onChange(of: lifecycle) { _, state in
+      if state == .active { recorder.refreshAccess() }
+    }
+    .sheet(isPresented: $recorder.showingExtras, onDismiss: { recorder.refreshAccess() }) {
+      NavigationStack {
+        Form {
+          ExtrasGuide()
+          #if os(iOS)
+            Section {
+              Button("Start keyboard recording", systemImage: "mic.fill") {
+                keyboardGuideSeen = true
+                recorder.showingExtras = false
+                recorder.start(keyboard: true)
+              }.disabled(recorder.consent.next != .record && recorder.consent.next != .request)
+              Text(
+                "Recording continues when you switch apps, for up to 90 seconds. "
+                  + recorder.options.disclosure
+              )
+              .font(.footnote).foregroundStyle(.secondary)
+            }
+          #endif
+        }.formStyle(.grouped).navigationTitle("Dictate in other apps")
+          .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+              Button("Done") { recorder.showingExtras = false }
+            }
+          }
+      }
+      #if os(macOS)
+        .frame(width: 450, height: 360)
+      #endif
+    }
+  }
+  @ViewBuilder private var studio: some View {
     #if os(iOS)
       GeometryReader { proxy in
         ScrollView {
@@ -141,11 +220,22 @@ struct Studio: View {
       }
       output
       #if os(macOS)
-        Text("⌃ ⌥ Space    ·    Dictate at the cursor").font(.callout).foregroundStyle(.secondary)
+        Button("⌃ ⌥ Space    ·    Dictate at the cursor", systemImage: "cursorarrow.click") {
+          recorder.showingExtras = true
+        }.font(.callout).buttonStyle(.borderless).disabled(recorder.busy)
       #else
         if !recorder.busy {
-          Button("Start keyboard recording", systemImage: "keyboard") {
-            recorder.start(keyboard: true)
+          Button(
+            keyboardGuideSeen ? "Start keyboard recording" : "Use the Yapperly keyboard",
+            systemImage: "keyboard"
+          ) {
+            if !recorder.consent.hasKey {
+              recorder.showingSetup = true
+            } else if !keyboardGuideSeen {
+              recorder.showingExtras = true
+            } else {
+              recorder.start(keyboard: true)
+            }
           }
           .font(.subheadline.weight(.medium))
         } else if recorder.keyboard {
@@ -155,7 +245,9 @@ struct Studio: View {
     }
     .padding(20)
     .background(scheme == .dark ? Color(white: 0.09) : Color(red: 0.967, green: 0.966, blue: 0.944))
-    .sheet(isPresented: $configure) { Preferences(recorder: recorder, options: recorder.options) }
+    .sheet(isPresented: $configure, onDismiss: { recorder.refreshAccess() }) {
+      Preferences(recorder: recorder, options: recorder.options)
+    }
     .confirmationDialog("Clear this transcript?", isPresented: $confirmClear) {
       Button("Clear", role: .destructive) {
         recorder.text = ""
@@ -182,18 +274,23 @@ struct Studio: View {
         Text(String(format: "%02d:%02d", recorder.seconds / 60, recorder.seconds % 60))
           .monospacedDigit()
       }
-      GeometryReader { proxy in
-        let step = proxy.size.width / CGFloat(recorder.levels.count)
-        HStack(spacing: 0) {
-          ForEach(recorder.levels.indices, id: \.self) { i in
-            let idle = 0.15 + abs(sin(Double(i) * 0.59) * cos(Double(i) * 0.12)) * 0.64
-            let amount = phase == .recording ? Double(recorder.levels[i]) : idle
-            Capsule().fill(.white.opacity(phase == .recording ? 1 : 0.65))
-              .frame(width: max(2, step * 0.47), height: max(4, proxy.size.height * amount))
-              .frame(width: step, height: proxy.size.height)
+      if phase == .idle {
+        Text(guidance).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+          .fixedSize(horizontal: false, vertical: true)
+      } else {
+        GeometryReader { proxy in
+          let step = proxy.size.width / CGFloat(recorder.levels.count)
+          HStack(spacing: 0) {
+            ForEach(recorder.levels.indices, id: \.self) { i in
+              let idle = 0.15 + abs(sin(Double(i) * 0.59) * cos(Double(i) * 0.12)) * 0.64
+              let amount = phase == .recording ? Double(recorder.levels[i]) : idle
+              Capsule().fill(.white.opacity(phase == .recording ? 1 : 0.65))
+                .frame(width: max(2, step * 0.47), height: max(4, proxy.size.height * amount))
+                .frame(width: step, height: proxy.size.height)
+            }
           }
-        }
-      }.frame(height: 50).accessibilityHidden(true)
+        }.frame(height: 50).accessibilityHidden(true)
+      }
       HStack(spacing: 12) {
         if recorder.busy {
           Button {
@@ -211,13 +308,19 @@ struct Studio: View {
             if phase == .finishing || phase == .preparing {
               ProgressView().controlSize(.small)
             } else {
-              Image(systemName: phase == .recording ? "stop.fill" : "mic.fill")
+              Image(
+                systemName: phase == .recording
+                  ? "stop.fill"
+                  : recorder.consent.next == .provider
+                    ? "key.fill" : recorder.consent.next == .settings ? "gearshape" : "mic.fill")
             }
-            Text(phase == .idle ? "Start dictation" : phase == .recording ? "Finish" : status)
+            Text(actionTitle)
               .fontWeight(.semibold)
           }.frame(maxWidth: .infinity, minHeight: 46).foregroundStyle(Color.song).background(
             .white, in: Capsule())
-        }.disabled(phase == .preparing || phase == .finishing)
+        }.disabled(
+          phase == .preparing || phase == .finishing
+            || (phase == .idle && recorder.consent.next == .restricted))
       }.buttonStyle(.plain)
     }.padding(20).foregroundStyle(.white)
       .background(
@@ -233,7 +336,8 @@ struct Studio: View {
         if !recorder.original.isEmpty && recorder.original != recorder.text {
           Button("Restore original", systemImage: "arrow.uturn.backward") {
             recorder.text = recorder.original
-          }.labelStyle(.iconOnly).disabled(recorder.busy)
+          }.labelStyle(.iconOnly).disabled(
+            recorder.busy || recorder.showingSetup || recorder.showingExtras)
         }
         Button("Clear", systemImage: "trash") { confirmClear = true }.labelStyle(.iconOnly)
           .disabled(recorder.busy || recorder.text.isEmpty)

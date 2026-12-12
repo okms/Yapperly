@@ -52,7 +52,7 @@ struct ExtrasGuide: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Label("One quick setup", systemImage: "sparkles")
+      Label("Dictation access", systemImage: "waveform")
         .font(.subheadline.weight(.semibold))
 
       microphoneRow
@@ -63,8 +63,7 @@ struct ExtrasGuide: View {
         accessibilityRow
       #endif
     }
-    .padding(14)
-    .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 18))
+    .buttonStyle(.borderless)
     .task { refreshMicrophone() }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { refreshMicrophone() }
@@ -90,7 +89,7 @@ struct ExtrasGuide: View {
         Button {
           Task { await askForMicrophone() }
         } label: {
-          if requestingMicrophone { ProgressView().controlSize(.small) } else { Text("Set up") }
+          if requestingMicrophone { ProgressView().controlSize(.small) } else { Text("Continue") }
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
@@ -127,7 +126,7 @@ struct ExtrasGuide: View {
               "Choose Yapperly's keyboard with the globe key. Use Full Access to share a transcript for insertion."
             )
             Text(
-              "Microphone recording and provider keys stay in the Yapperly app. The keyboard receives the finished transcript only. You can also copy it from the app."
+              "The main app records and contacts your provider. Full Access lets the keyboard share the result with the app. The keyboard never receives your API key."
             )
             .font(.caption2)
             .foregroundStyle(.secondary)
@@ -158,7 +157,7 @@ struct ExtrasGuide: View {
           Text(
             AXIsProcessTrusted()
               ? "Accessibility is allowed."
-              : "Allow Accessibility for cursor insertion. Clipboard copy is available as a fallback."
+              : "Allow Accessibility for cursor insertion. Otherwise the shortcut copies the result to your clipboard."
           )
           .font(.caption)
           .foregroundStyle(.secondary)
@@ -182,8 +181,8 @@ struct ExtrasGuide: View {
 
   private var microphoneDescription: String {
     switch microphone {
-    case .unknown: "Needed when you start your first recording."
-    case .allowed: "Ready when you are."
+    case .unknown: "Lets Yapperly hear your dictation. Continue to the system prompt."
+    case .allowed: "Access allowed."
     case .denied: "Allow access in system settings to record."
     case .restricted: "Microphone access is restricted on this device."
     }
