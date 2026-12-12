@@ -1,0 +1,77 @@
+import Foundation
+import Testing
+
+@testable import YapperCore
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
+@Test func xaiLiveRequestUsesOfficialRealtimeTranscriptionEndpoint() throws {
+  let request = try OtherLive.request(
+    provider: .xai, key: "test-key", model: "grok-voice-transcribe-2.0", language: "nb-NO"
+  )
+  let url = try #require(request.url)
+  #expect(url.host == "api.x.ai")
+  #expect(url.path == "/v1/stt")
+  let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+  let values = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
+  #expect(values["model"] == "grok-voice-transcribe-2.0")
+  #expect(values["sample_rate"] == "16000")
+  #expect(values["encoding"] == "pcm")
+  #expect(values["interim_results"] == "true")
+  #expect(values["language"] == "nb")
+  #expect(!url.absoluteString.contains("test-key"))
+  #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-key")
+}
+
+@Test func deepgramLiveRequestUsesRawLinearPCMAndTokenAuthentication() throws {
+  let request = try OtherLive.request(
+    provider: .deepgram, key: "test-key", model: "nova-3", language: "nb-NO"
+  )
+  let url = try #require(request.url)
+  #expect(url.host == "api.deepgram.com")
+  #expect(url.path == "/v1/listen")
+  let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+  let values = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
+  #expect(values["model"] == "nova-3")
+  #expect(values["encoding"] == "linear16")
+  #expect(values["sample_rate"] == "16000")
+  #expect(values["channels"] == "1")
+  #expect(values["interim_results"] == "true")
+  #expect(values["endpointing"] == "400")
+  #expect(values["language"] == "nb-NO")
+  #expect(!url.absoluteString.contains("test-key"))
+  #expect(request.value(forHTTPHeaderField: "Authorization") == "Token test-key")
+}
+
+@Test func xaiLiveEventsDistinguishReadyInterimFinalAndCompletion() throws {
+  #expect(
+    try OtherLive.event(.string(#"{"type":"transcript.created"}"#), provider: .xai) == .ready)
+  #expect(
+    try OtherLive.event(
+      .string(
+        #"{"type":"transcript.partial","text":"hello","is_final":false,"speech_final":false}"#),
+      provider: .xai) == .partial("hello", false))
+  #expect(
+    try OtherLive.event(
+      .string(
+        #"{"type":"transcript.partial","text":"hello there","is_final":true,"speech_final":true}"#),
+      provider: .xai) == .partial("hello there", true))
+  #expect(
+    try OtherLive.event(
+      .string(#"{"type":"transcript.done","text":"hello there"}"#), provider: .xai)
+      == .complete("hello there"))
+}
+
+@Test func deepgramLiveEventsParseFinalizedAndInterimResults() throws {
+  #expect(
+    try OtherLive.event(
+      .string(#"{"type":"Metadata","request_id":"fixture"}"#), provider: .deepgram) == .ready)
+  let interim =
+    #"{"type":"Results","is_final":false,"speech_final":false,"channel":{"alternatives":[{"transcript":"hello"}]}}"#
+  let final =
+    #"{"type":"Results","is_final":true,"speech_final":true,"channel":{"alternatives":[{"transcript":"hello there"}]}}"#
+  #expect(try OtherLive.event(.string(interim), provider: .deepgram) == .partial("hello", false))
+  #expect(try OtherLive.event(.string(final), provider: .deepgram) == .partial("hello there", true))
+}

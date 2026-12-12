@@ -1,0 +1,316 @@
+import Foundation
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
+private final class OtherSocket: Sendable {
+  let task: URLSessionWebSocketTask
+  init(_ task: URLSessionWebSocketTask) {
+    self.task = task
+    task.resume()
+  }
+  func send(_ message: URLSessionWebSocketTask.Message) async throws {
+    try await task.send(message)
+  }
+  func receive() async throws -> URLSessionWebSocketTask.Message { try await task.receive() }
+  func ping() async throws {
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+      task.sendPing { error in
+        if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+      }
+    }
+  }
+  func close() { task.cancel(with: .normalClosure, reason: nil) }
+  deinit { close() }
+}
+
+private final class OtherDeadline: @unchecked Sendable {
+  private let lock = NSLock()
+  private var didExpire = false
+  var expired: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return didExpire
+  }
+  func expire() {
+    lock.lock()
+    didExpire = true
+    lock.unlock()
+  }
+}
+
+enum OtherProviderEvent: Equatable {
+  case ready
+  case partial(String, Bool)
+  case complete(String)
+  case ignored
+}
+
+/// Live transcription for xAI and Deepgram. PCM arrives as signed 16-bit little-endian mono at 16 kHz.
+actor OtherLive: LiveTransport {
+  enum Provider { case xai, deepgram }
+  private let key: String
+  private var provider: Provider?
+  private var socket: OtherSocket?
+  private var reader: Task<Void, Never>?
+  private var transcript = Transcript()
+  private var committed = ""
+  private var draft = ""
+  private var failure: Error?
+  private var onUpdate: @Sendable (Transcript) -> Void = { _ in }
+  private var active = false
+  private var finishing = false
+  private var terminal = false
+
+  init(key: String) throws {
+    guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      !key.contains(where: { $0.isWhitespace })
+    else { throw Problem("Enter a provider API key in Settings.") }
+    self.key = key
+  }
+
+  func open(_ options: Options, update: @escaping @Sendable (Transcript) -> Void = { _ in })
+    async throws
+  {
+    guard socket == nil else { throw Problem("Create a new Live session.") }
+    let model = try options.route.resolve(options.model)
+    let selected: Provider
+    switch options.route {
+    case .xaiLive: selected = .xai
+    case .deepgramLive: selected = .deepgram
+    default: throw Problem("Select xAI or Deepgram Live.")
+    }
+    let request = try Self.request(
+      provider: selected, key: key, model: model, language: options.language)
+    let task = Client.session.webSocketTask(with: request)
+    let connection = OtherSocket(task)
+    self.socket = connection
+    self.provider = selected
+    self.onUpdate = update
+    do {
+      if selected == .deepgram {
+        try await Self.awaitDeepgramHandshake(connection)
+      } else {
+        try await Self.awaitXAIReady(connection)
+      }
+    } catch {
+      connection.close()
+      socket = nil
+      throw error
+    }
+    active = true
+    reader = Task { [weak self, connection] in
+      do {
+        while !Task.isCancelled {
+          let message = try await connection.receive()
+          let event = try Self.event(message, provider: selected)
+          await self?.accept(event)
+        }
+      } catch {
+        await self?.receiveFailed(error, closeCode: connection.task.closeCode)
+      }
+    }
+  }
+
+  func write(_ pcm: Data) async throws {
+    if let failure { throw failure }
+    guard active, let socket else { throw Problem("Live connection unavailable.") }
+    try await socket.send(.data(pcm))
+  }
+
+  func finish() async throws -> String {
+    guard active, let socket, let provider else { throw Problem("Live connection unavailable.") }
+    if let failure { throw failure }
+    finishing = true
+    active = false
+    switch provider {
+    case .xai:
+      try await socket.send(.string(#"{"type":"audio.done"}"#))
+    case .deepgram:
+      try await socket.send(.string(#"{"type":"Finalize"}"#))
+      try await socket.send(.string(#"{"type":"CloseStream"}"#))
+    }
+    let start = ContinuousClock.now
+    while ContinuousClock.now - start < .seconds(8) {
+      if let failure { throw failure }
+      if terminal {
+        guard !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+          throw Problem("The provider returned no transcription.")
+        }
+        return transcript.text
+      }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    socket.close()
+    throw Problem("The provider did not finish the transcription in time.")
+  }
+
+  func close() async {
+    active = false
+    reader?.cancel()
+    reader = nil
+    socket?.close()
+    socket = nil
+  }
+
+  private func accept(_ event: OtherProviderEvent) {
+    guard active || finishing else { return }
+    switch event {
+    case .ready:
+      if finishing && provider == .deepgram { terminal = true }
+    case .ignored:
+      return
+    case .partial(let text, let isFinal):
+      if isFinal {
+        committed = Self.join(committed, text)
+        draft = ""
+      } else {
+        draft = text
+      }
+      publish()
+    case .complete(let text):
+      if !text.isEmpty { committed = text }
+      draft = ""
+      publish()
+      terminal = true
+    }
+  }
+
+  private func publish() {
+    transcript = Transcript()
+    transcript.accept(.final(committed))
+    if !draft.isEmpty { transcript.accept(.draft(draft)) }
+    onUpdate(transcript)
+  }
+
+  private func receiveFailed(_ error: Error, closeCode: URLSessionWebSocketTask.CloseCode) {
+    if finishing && provider == .deepgram && closeCode == .normalClosure {
+      terminal = true
+    } else if !terminal && !(error is CancellationError) {
+      failure = error
+    }
+  }
+
+  private static func join(_ first: String, _ next: String) -> String {
+    guard !first.isEmpty else { return next }
+    guard !next.isEmpty else { return first }
+    return first + (first.last?.isWhitespace == true ? "" : " ") + next
+  }
+
+  private static func awaitDeepgramHandshake(_ socket: OtherSocket) async throws {
+    let deadline = OtherDeadline()
+    let timer = Task {
+      try? await Task.sleep(for: .seconds(8))
+      guard !Task.isCancelled else { return }
+      deadline.expire()
+      socket.close()
+    }
+    defer { timer.cancel() }
+    do {
+      try await socket.ping()
+    } catch {
+      if deadline.expired { throw Problem("Deepgram did not open the Live connection in time.") }
+      throw error
+    }
+  }
+
+  private static func awaitXAIReady(_ socket: OtherSocket) async throws {
+    let deadline = OtherDeadline()
+    let timer = Task {
+      try? await Task.sleep(for: .seconds(8))
+      guard !Task.isCancelled else { return }
+      deadline.expire()
+      socket.close()
+    }
+    defer { timer.cancel() }
+    do {
+      while true {
+        let message = try await socket.receive()
+        if try event(message, provider: .xai) == .ready { return }
+      }
+    } catch {
+      if deadline.expired { throw Problem("xAI did not acknowledge the Live connection in time.") }
+      throw error
+    }
+  }
+
+  static func request(provider: Provider, key: String, model: String, language: String) throws
+    -> URLRequest
+  {
+    var components: URLComponents
+    switch provider {
+    case .xai:
+      components = URLComponents(string: "wss://api.x.ai/v1/stt")!
+      components.queryItems = [
+        URLQueryItem(name: "model", value: model),
+        URLQueryItem(name: "sample_rate", value: "16000"),
+        URLQueryItem(name: "encoding", value: "pcm"),
+        URLQueryItem(name: "interim_results", value: "true"),
+        URLQueryItem(name: "endpointing", value: "400"),
+      ]
+      let languageCode = language.split(separator: "-").first.map(String.init) ?? ""
+      if !languageCode.isEmpty {
+        components.queryItems?.append(URLQueryItem(name: "language", value: languageCode))
+      }
+    case .deepgram:
+      components = URLComponents(string: "wss://api.deepgram.com/v1/listen")!
+      components.queryItems = [
+        URLQueryItem(name: "model", value: model),
+        URLQueryItem(name: "encoding", value: "linear16"),
+        URLQueryItem(name: "sample_rate", value: "16000"),
+        URLQueryItem(name: "channels", value: "1"),
+        URLQueryItem(name: "interim_results", value: "true"),
+        URLQueryItem(name: "endpointing", value: "400"),
+        URLQueryItem(name: "punctuate", value: "true"),
+        URLQueryItem(name: "smart_format", value: "true"),
+      ]
+      if !language.isEmpty {
+        components.queryItems?.append(URLQueryItem(name: "language", value: language))
+      }
+    }
+    guard let url = components.url else {
+      throw Problem("Could not create the provider connection.")
+    }
+    var request = URLRequest(url: url)
+    request.setValue(
+      provider == .deepgram ? "Token \(key)" : "Bearer \(key)",
+      forHTTPHeaderField: "Authorization")
+    return request
+  }
+
+  static func event(_ message: URLSessionWebSocketTask.Message, provider: Provider) throws
+    -> OtherProviderEvent
+  {
+    let data: Data
+    switch message {
+    case .string(let value): data = Data(value.utf8)
+    case .data(let value): data = value
+    @unknown default: return .ignored
+    }
+    guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      throw Problem("Provider returned an invalid Live event.")
+    }
+    if object["error"] != nil || object["type"] as? String == "error" {
+      throw Problem("Provider rejected the Live request. Check the key, model and language.")
+    }
+    let type = object["type"] as? String ?? ""
+    switch provider {
+    case .xai:
+      if type == "transcript.created" { return .ready }
+      if type == "transcript.done" { return .complete(object["text"] as? String ?? "") }
+      if type == "transcript.partial" {
+        return .partial(object["text"] as? String ?? "", object["is_final"] as? Bool ?? false)
+      }
+    case .deepgram:
+      if type == "Metadata" { return .ready }
+      if type == "Results" {
+        let alternatives =
+          (object["channel"] as? [String: Any])?["alternatives"] as? [[String: Any]]
+        let text = alternatives?.first?["transcript"] as? String ?? ""
+        return .partial(text, object["is_final"] as? Bool ?? false)
+      }
+    }
+    return .ignored
+  }
+}
