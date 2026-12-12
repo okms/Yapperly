@@ -23,15 +23,37 @@ final class Onboarding: XCTestCase {
       let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
       XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 8))
       let keyboards = settings.descendants(matching: .any).matching(
-        NSPredicate(format: "label == 'Keyboards'")
+        NSPredicate(format: "label BEGINSWITH 'Keyboards'")
       ).firstMatch
-      XCTAssertTrue(keyboards.waitForExistence(timeout: 5), settings.debugDescription)
+      if !keyboards.waitForExistence(timeout: 5) && settings.buttons["General"].exists {
+        // Some simulator runtimes land at the root. Exercise the documented fallback.
+        settings.swipeUp()
+        let apps = settings.buttons["Apps"]
+        XCTAssertTrue(apps.waitForExistence(timeout: 4), settings.debugDescription)
+        apps.tap()
+        let entry = settings.staticTexts["Yapperly"].firstMatch
+        for _ in 0..<5 where !entry.isHittable { settings.swipeUp() }
+        XCTAssertTrue(entry.exists, settings.debugDescription)
+        entry.tap()
+      }
+      XCTAssertTrue(keyboards.waitForExistence(timeout: 6), settings.debugDescription)
       keyboards.tap()
       XCTAssertTrue(
         settings.switches.firstMatch.waitForExistence(timeout: 5), settings.debugDescription)
+      if ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "YapperlyConsentTest" {
+        settings.switches["org.yapperly.qa.Yapperly.Keyboard"].coordinate(
+          withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)
+        ).tap()
+        XCTAssertTrue(
+          settings.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS[c] 'Allow Full Access'")
+          ).firstMatch.waitForExistence(timeout: 5), settings.debugDescription)
+      }
       app.activate()
-      app.buttons["Done"].tap()
-      app.buttons["Set up dictation"].tap()
+      XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+      let resume = app.collectionViews.buttons["Set up dictation"]
+      XCTAssertTrue(resume.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      resume.tap()
       let field = app.secureTextFields["setupKey"]
       XCTAssertTrue(field.waitForExistence(timeout: 5))
       field.tap()
