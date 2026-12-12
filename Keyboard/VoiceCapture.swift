@@ -17,6 +17,7 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
   func start(in parent: UIView, onFrame: @escaping (Data) -> Void, onFailure: @escaping (String) -> Void) {
     stop()
     let config = WKWebViewConfiguration()
+    config.allowsInlineMediaPlayback = true
     config.websiteDataStore = .nonPersistent()
     config.mediaTypesRequiringUserActionForPlayback = []
     config.userContentController.add(self, name: "pcm")
@@ -106,8 +107,14 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
     guard payload.utf8.count <= 8192, let bytes = Data(base64Encoded: payload),
       !bytes.isEmpty, bytes.count.isMultiple(of: 2)
     else {
-      fail(payload == "!permission" ? "Open Yapperly and allow microphone access, then retry."
-        : "Microphone unavailable. Start recording in Yapperly instead.")
+      switch payload {
+      case "!permission": fail("Open Yapperly and allow microphone access, then retry.")
+      case "!unsupported": fail("iOS did not expose a microphone to the keyboard.")
+      case "!ended": fail("iOS ended microphone capture. Tap to retry.")
+      case "!format": fail("Unsupported audio format. Try the built-in microphone.")
+      case "!busy": fail("Microphone unavailable. End other recordings and retry.")
+      default: fail("Keyboard audio failed to start. Tap to retry.")
+      }
       return
     }
     lastFrame = .now
@@ -129,22 +136,25 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
     function interrupt(reason) {
       if (closed) return;
       window.finish();
-      send(reason === "NotAllowedError" ? "!permission" : "!interrupted");
+      send(reason);
     }
     window.addEventListener("pagehide", window.finish);
     (async () => {
+      if (!navigator.mediaDevices?.getUserMedia) return interrupt("!unsupported");
       mic = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}});
       if (closed) return window.finish();
       const track = mic.getAudioTracks()[0];
-      track.onended = track.onmute = () => interrupt();
+      if (!track || track.readyState === "ended") return interrupt("!ended");
+      track.onended = () => interrupt("!ended");
       audio = new AudioContext({sampleRate: 16000});
-      if (audio.sampleRate !== 16000) return interrupt();
+      if (audio.sampleRate !== 16000) return interrupt("!format");
       await audio.resume();
       if (closed) return;
       const source = audio.createMediaStreamSource(mic);
       processor = audio.createScriptProcessor(1024, 1, 1);
       processor.onaudioprocess = event => {
-        if (closed) return;
+        // WebKit can briefly mute a live track. The native watchdog bounds the wait.
+        if (closed || track.muted || track.readyState === "ended") return;
         const samples = event.inputBuffer.getChannelData(0);
         const data = new DataView(new ArrayBuffer(2 * samples.length));
         samples.forEach((x, i) => data.setInt16(2 * i, Math.max(-32768, Math.min(32767, x * 32768)), true));
@@ -153,7 +163,14 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
       source.connect(processor);
       // The output buffer stays silent. Connecting it keeps the input graph running.
       processor.connect(audio.destination);
-    })().catch(error => interrupt(error.name));
+    })().catch(error => {
+      switch (error.name) {
+        case "NotAllowedError": interrupt("!permission"); break;
+        case "NotReadableError": interrupt("!busy"); break;
+        case "NotSupportedError": interrupt("!format"); break;
+        default: interrupt("!interrupted");
+      }
+    });
     </script>
     """#
 }

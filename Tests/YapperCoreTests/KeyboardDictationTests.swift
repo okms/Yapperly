@@ -56,3 +56,38 @@ import YapperCore
   #expect(!KeyboardMicrophone.canRequest(extensionGranted: true, appGranted: false))
   #expect(!KeyboardMicrophone.canRequest(extensionGranted: false, appGranted: false))
 }
+
+#if canImport(JavaScriptCore)
+import JavaScriptCore
+
+@Test func keyboardWaitsThroughTemporaryMuteButStopsOnTrackEnd() throws {
+  let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+  let source = try String(contentsOf: root.appending(path: "Keyboard/VoiceCapture.swift"), encoding: .utf8)
+  let script = try #require(source.components(separatedBy: "<script>").last?
+    .components(separatedBy: "</script>").first)
+  let js = try #require(JSContext())
+  js.evaluateScript("""
+    const events = [], trackStub = {muted:false, stop(){this.stopped=true}};
+    const stream = {getTracks:()=>[trackStub],getAudioTracks:()=>[trackStub]};
+    const node = {connect(){},disconnect(){}};
+    const window = {webkit:{messageHandlers:{pcm:{postMessage:x=>events.push(x)}}},addEventListener(){}};
+    const navigator = {mediaDevices:{getUserMedia:async()=>stream}};
+    class AudioContext {
+      get sampleRate(){return 16000}
+      resume(){} close(){} createMediaStreamSource(){return {connect(){}}} createScriptProcessor(){return node}
+    }
+    function btoa(){return "encoded"}
+    function emit(){node.onaudioprocess({inputBuffer:{getChannelData:()=>[0.25]}})}
+    """)
+  js.evaluateScript(script)
+  #expect(js.exception == nil)
+  js.evaluateScript("trackStub.muted=true; trackStub.onmute?.(); emit()")
+  #expect(js.evaluateScript("events.length")?.toInt32() == 0)
+  js.evaluateScript("trackStub.muted=false; trackStub.onunmute?.(); emit()")
+  #expect(js.evaluateScript("events.join()")?.toString() == "encoded")
+  js.evaluateScript("trackStub.onended(); emit()")
+  #expect(js.evaluateScript("trackStub.stopped && events.length === 2")?.toBool() == true)
+  #expect(js.exception == nil)
+}
+#endif
