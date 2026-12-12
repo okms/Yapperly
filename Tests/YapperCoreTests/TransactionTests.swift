@@ -22,4 +22,14 @@ import YapperCore
   #expect(state == ["old-key", "old-options", "old-login"])
 }
 
-private enum TestFailure: Error { case failed }
+private enum TestFailure: Error { case failed, restore }
+
+@Test func failedRollbackIsVisibleToTheCaller() {
+  let failure = #expect(throws: TransactionRollbackFailure.self) {
+    try TransactionalCommit.run(
+      operations: [{ throw TestFailure.failed }],
+      rollback: [{ throw TestFailure.restore }])
+  }
+  #expect(failure?.rollbackFailures.count == 1)
+  #expect(failure?.operation.isEmpty == false)
+}

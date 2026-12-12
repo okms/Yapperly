@@ -42,7 +42,9 @@ enum LocalSpeech {
     if !terms.isEmpty { request.contextualStrings = Array(terms.prefix(100)) }
     request.append(buffer)
     request.endAudio()
-    return try await recognize(recognizer, request: request)
+    let duration = Double(frames) / 16_000
+    let timeout = Duration.seconds(min(7_200, max(120, duration * 3 + 60)))
+    return try await recognize(recognizer, request: request, timeout: timeout)
   }
 
   /// Extracts audio from an audio or video file as mono, 16 kHz, signed 16-bit PCM.
@@ -74,6 +76,7 @@ enum LocalSpeech {
       try Task.checkCancellation()
       guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
       let count = CMBlockBufferGetDataLength(block)
+      guard count > 0 else { continue }
       guard pcm.count <= 230_400_000 - count else {
         reader.cancelReading()
         throw Problem("Media files longer than two hours are not supported.")
@@ -112,7 +115,7 @@ enum LocalSpeech {
     let request = SFSpeechURLRecognitionRequest(url: url)
     request.requiresOnDeviceRecognition = true
     if !terms.isEmpty { request.contextualStrings = Array(terms.prefix(100)) }
-    return try await recognize(recognizer, request: request)
+    return try await recognize(recognizer, request: request, timeout: .seconds(7_200))
   }
 
   private static func makeRecognizer(language: String) -> SFSpeechRecognizer? {
@@ -129,23 +132,34 @@ enum LocalSpeech {
   }
 
   private static func recognize(
-    _ recognizer: SFSpeechRecognizer, request: SFSpeechRecognitionRequest
+    _ recognizer: SFSpeechRecognizer, request: SFSpeechRecognitionRequest,
+    timeout: Duration
   ) async throws -> String {
-    try await withCheckedThrowingContinuation { continuation in
-      let gate = ResultGate()
-      recognizer.recognitionTask(with: request) { result, error in
-        if let error {
-          gate.finish(continuation, with: .failure(Problem(
-            "On-device recognition failed. \(error.localizedDescription)")))
-        } else if let result, result.isFinal {
-          let text = result.bestTranscription.formattedString
-          guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            gate.finish(continuation, with: .failure(Problem("No speech was recognized.")))
-            return
+    let gate = ResultGate()
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        gate.install(continuation)
+        let task = recognizer.recognitionTask(with: request) { result, error in
+          if let error {
+            gate.finish(with: .failure(Problem(
+              "On-device recognition failed. \(error.localizedDescription)")))
+          } else if let result, result.isFinal {
+            let text = result.bestTranscription.formattedString
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+              gate.finish(with: .failure(Problem("No speech was recognized.")))
+              return
+            }
+            gate.finish(with: .success(text))
           }
-          gate.finish(continuation, with: .success(text))
         }
+        gate.install(task)
+        gate.installTimeout(Task {
+          do { try await Task.sleep(for: timeout) } catch { return }
+          gate.finish(with: .failure(Problem("On-device recognition timed out.")))
+        })
       }
+    } onCancel: {
+      gate.finish(with: .failure(CancellationError()))
     }
   }
 }
@@ -153,13 +167,50 @@ enum LocalSpeech {
 private final class ResultGate: @unchecked Sendable {
   private let lock = NSLock()
   private var completed = false
-  func finish(
-    _ continuation: CheckedContinuation<String, Error>, with result: Result<String, Error>
-  ) {
+  private var continuation: CheckedContinuation<String, Error>?
+  private var recognitionTask: SFSpeechRecognitionTask?
+  private var timeoutTask: Task<Void, Never>?
+
+  func install(_ value: CheckedContinuation<String, Error>) {
     lock.lock()
-    defer { lock.unlock() }
-    guard !completed else { return }
+    let alreadyCompleted = completed
+    if !alreadyCompleted { continuation = value }
+    lock.unlock()
+    if alreadyCompleted { value.resume(throwing: CancellationError()) }
+  }
+
+  func install(_ task: SFSpeechRecognitionTask) {
+    lock.lock()
+    let alreadyCompleted = completed
+    if !alreadyCompleted { recognitionTask = task }
+    lock.unlock()
+    if alreadyCompleted { task.cancel() }
+  }
+
+  func installTimeout(_ task: Task<Void, Never>) {
+    lock.lock()
+    let alreadyCompleted = completed
+    if !alreadyCompleted { timeoutTask = task }
+    lock.unlock()
+    if alreadyCompleted { task.cancel() }
+  }
+
+  func finish(with result: Result<String, Error>) {
+    lock.lock()
+    guard !completed else {
+      lock.unlock()
+      return
+    }
     completed = true
-    continuation.resume(with: result)
+    let continuation = continuation
+    let recognitionTask = recognitionTask
+    let timeoutTask = timeoutTask
+    self.continuation = nil
+    self.recognitionTask = nil
+    self.timeoutTask = nil
+    lock.unlock()
+    timeoutTask?.cancel()
+    recognitionTask?.cancel()
+    continuation?.resume(with: result)
   }
 }

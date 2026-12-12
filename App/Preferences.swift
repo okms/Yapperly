@@ -200,22 +200,24 @@ struct Preferences: View {
           },
           { try recorder.save(options) },
         ]
-        var rollback: [() -> Void] = [
+        var rollback: [() throws -> Void] = [
           {
-            _ = MacAccess.configure(oldKey, mode: oldMode)
+            guard MacAccess.configure(oldKey, mode: oldMode) else {
+              throw Problem("Could not restore the previous dictation shortcut.")
+            }
             UserDefaults.standard.set(oldKey.rawValue, forKey: "dictationKey")
             UserDefaults.standard.set(oldMode.rawValue, forKey: "dictationMode")
           },
-          { try? recorder.save(oldOptions) },
+          { try recorder.save(oldOptions) },
         ]
         for account in accounts {
           guard let value = keys[account], !value.isEmpty else { continue }
           let previous = oldKeys[account] ?? ""
           operations.append { try Vault.save(value, for: account) }
-          rollback.append { try? Vault.save(previous, for: account) }
+          rollback.append { try Vault.save(previous, for: account) }
         }
         operations.append { try MacAccess.setLaunchAtLogin(launchAtLogin) }
-        rollback.append { try? MacAccess.setLaunchAtLogin(oldLaunch) }
+        rollback.append { try MacAccess.setLaunchAtLogin(oldLaunch) }
         operations.append {
           UserDefaults.standard.set(pasteFallback, forKey: "pasteFallback")
           UserDefaults.standard.set(playSoundEffects, forKey: "playSoundEffects")
@@ -229,12 +231,12 @@ struct Preferences: View {
         let oldOptions = recorder.options
         let oldKeys = try Dictionary(uniqueKeysWithValues: accounts.map { ($0, try Vault.read($0)) })
         var operations: [() throws -> Void] = [{ try recorder.save(options) }]
-        var rollback: [() -> Void] = [{ try? recorder.save(oldOptions) }]
+        var rollback: [() throws -> Void] = [{ try recorder.save(oldOptions) }]
         for account in accounts {
           guard let value = keys[account], !value.isEmpty else { continue }
           let previous = oldKeys[account] ?? ""
           operations.append { try Vault.save(value, for: account) }
-          rollback.append { try? Vault.save(previous, for: account) }
+          rollback.append { try Vault.save(previous, for: account) }
         }
         try TransactionalCommit.run(operations: operations, rollback: rollback)
       #endif

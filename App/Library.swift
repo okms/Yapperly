@@ -13,8 +13,19 @@ import YapperCore
   func archive(text: String, pcm: Data) throws {
     try store.save(text, audio: pcm, mode: mode)
   }
-  func play(_ item: Take) throws {
+  func stop() {
     player?.stop()
+    player = nil
+    #if os(iOS)
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    #endif
+  }
+  func play(_ item: Take) throws {
+    stop()
+    #if os(iOS)
+      try AVAudioSession.sharedInstance().setCategory(.playback)
+      try AVAudioSession.sharedInstance().setActive(true)
+    #endif
     player = try AVAudioPlayer(data: Wire.wav(store.audio(item)))
     guard player?.play() == true else { throw Problem("Audio playback unavailable.") }
   }
@@ -57,12 +68,12 @@ struct HistorySheet: View {
               Button("Open") { recorder.text = item.text; recorder.original = item.text; dismiss() }
               if item.hasAudio {
                 Button("Play") { update { try library.play(item) } }
-                Button("Stop") { library.player?.stop() }
+                Button("Stop") { library.stop() }
               }
               ShareLink(item: item.text)
               Spacer()
               Button("Delete", systemImage: "trash", role: .destructive) {
-                update { library.player?.stop(); try library.store.remove(item) }
+                update { library.stop(); try library.store.remove(item) }
               }.labelStyle(.iconOnly)
             }.buttonStyle(.borderless)
           }
@@ -72,10 +83,10 @@ struct HistorySheet: View {
       .navigationTitle("History")
       .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
       .confirmationDialog("Delete saved text and recordings?", isPresented: $erase) {
-        Button("Delete all", role: .destructive) { update { library.player?.stop(); try library.store.erase() } }
+        Button("Delete all", role: .destructive) { update { library.stop(); try library.store.erase() } }
       }
       .onAppear { update() }
-      .onDisappear { library.player?.stop(); library.player = nil }
+      .onDisappear { library.stop() }
     }
   }
 }
@@ -97,7 +108,7 @@ struct StylesSheet: View {
             .font(.footnote).foregroundStyle(.secondary)
           ForEach($style.presets) { $preset in
             DisclosureGroup(preset.name.isEmpty ? "Unnamed" : preset.name) {
-              TextField("Name", text: $preset.name)
+              TextField("Name", text: $preset.name).accessibilityIdentifier("presetName")
               TextField("Instructions", text: $preset.instruction, axis: .vertical).lineLimit(2...6)
               #if os(macOS)
                 TextField("Use in app (optional bundle ID)", text: $preset.bundleID)

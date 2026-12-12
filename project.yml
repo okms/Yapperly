@@ -11,8 +11,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: 0.3.1
-    CURRENT_PROJECT_VERSION: 4
+    MARKETING_VERSION: 0.4.0
+    CURRENT_PROJECT_VERSION: 5
     CODE_SIGN_STYLE: Automatic
     YAPPER_PREFIX: org.yapperly
     SHARED_GROUP: group.$(YAPPER_PREFIX).Yapperly
@@ -28,15 +28,28 @@ targetTemplates:
       base:
         PRODUCT_NAME: Yapperly
         PRODUCT_BUNDLE_IDENTIFIER: $(YAPPER_PREFIX).Yapperly
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: Yapperly uses the microphone to turn your speech into text. Audio goes to your chosen provider when you dictate.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Yapperly records speech for dictation using the provider or nearby device you choose.
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Yapperly uses Apple Speech for on-device transcription.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Yapperly pairs with nearby devices you select for remote dictation and settings transfer.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
 targets:
   YapperlyMac:
     templates: [Client]
     platform: macOS
+    info:
+      path: Config/Mac.plist
+      properties:
+        NSBonjourServices: ["_yapperly._tcp"]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSMicrophoneUsageDescription: Yapperly records audio for dictation when you choose to start.
+        NSAudioCaptureUsageDescription: Record audio from other apps during meeting capture.
+        NSSpeechRecognitionUsageDescription: Yapperly uses Apple Speech for on-device transcription.
+        NSLocalNetworkUsageDescription: Pair with a nearby device to exchange dictation audio or writing settings.
     settings:
       base:
+        INFOPLIST_KEY_NSAudioCaptureUsageDescription: Record meeting audio from other apps when you choose to capture a meeting.
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_RESOURCE_ACCESS_AUDIO_INPUT: YES
         CODE_SIGN_ENTITLEMENTS: Config/Mac.entitlements
@@ -45,6 +58,8 @@ targets:
     templates: [Client]
     platform: iOS
     dependencies:
+      - target: YapperlyActivity
+        embed: true
       - target: YapperlyKeyboard
         embed: true
     settings:
@@ -61,6 +76,12 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         SharedGroup: $(SHARED_GROUP)
         UIBackgroundModes: [audio]
+        NSSupportsLiveActivities: true
+        NSBonjourServices: ["_yapperly._tcp"]
+        NSSpeechRecognitionUsageDescription: Yapperly uses Apple Speech for on-device transcription.
+        NSLocalNetworkUsageDescription: Pair with a nearby device to exchange dictation audio or writing settings.
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [yapperly]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortraitUpsideDown]
   YapperlyKeyboard:
@@ -91,6 +112,24 @@ targets:
             PrefersRightToLeft: false
             PrimaryLanguage: en-US
             RequestsOpenAccess: true
+  YapperlyActivity:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared/ListeningActivity.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(YAPPER_PREFIX).Yapperly.Activity
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: Config/Activity.plist
+      properties:
+        CFBundleDisplayName: Yapperly
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   YapperlyOnboardingTests:
     type: bundle.ui-testing
     platform: iOS

@@ -107,14 +107,21 @@ final class Onboarding: XCTestCase {
       app.buttons["Writing presets and dictionary"].tap()
       XCTAssertTrue(app.navigationBars["Writing"].waitForExistence(timeout: 5))
       XCTAssertTrue(app.staticTexts["Word replacements"].exists)
-      XCTAssertTrue(app.staticTexts["On-device dictionary"].exists)
+      let dictionary = app.staticTexts["On-device dictionary"]
+      if !dictionary.exists {
+        app.staticTexts["Word replacements"].swipeUp()
+        XCTAssertTrue(dictionary.waitForExistence(timeout: 4))
+        dictionary.swipeDown()
+      } else {
+        XCTAssertTrue(dictionary.exists)
+      }
       let preset = app.buttons["New preset"]
       let addPreset = app.buttons["Add preset"]
       XCTAssertTrue(addPreset.exists)
       addPreset.tap()
       XCTAssertTrue(preset.waitForExistence(timeout: 3))
       preset.tap()
-      let name = app.textFields.matching(identifier: "Name").firstMatch
+      let name = app.textFields.matching(identifier: "presetName").firstMatch
       XCTAssertTrue(name.waitForExistence(timeout: 3))
       name.tap()
       name.press(forDuration: 1.1)

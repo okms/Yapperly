@@ -222,21 +222,17 @@
         UserDefaults.standard.bool(forKey: "pasteFallback"), sameField, !secure,
         let field, Self.paste(text, to: pid, field: field)
       {
-        return .insert
+        return .pasteRequested
       }
       return choice
     }
 
     private static func paste(_ text: String, to pid: pid_t, field: AXUIElement) -> Bool {
-      guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-        let current = focused(pid), CFEqual(current, field)
-      else { return false }
-      var role: CFTypeRef?
-      AXUIElementCopyAttributeValue(current, kAXSubroleAttribute as CFString, &role)
-      guard (role as? String) != kAXSecureTextFieldSubrole else { return false }
+      guard isEligible(pid: pid, field: field) else { return false }
 
       let board = NSPasteboard.general
-      guard let previous = board.pasteboardItems, !previous.isEmpty else { return false }
+      let originalCount = board.changeCount
+      let previous = board.pasteboardItems ?? []
       var snapshot: [[NSPasteboard.PasteboardType: Data]] = []
       for item in previous {
         var values: [NSPasteboard.PasteboardType: Data] = [:]
@@ -246,38 +242,67 @@
         }
         snapshot.append(values)
       }
+      guard board.changeCount == originalCount, isEligible(pid: pid, field: field) else {
+        return false
+      }
       board.clearContents()
+      let clearedCount = board.changeCount
+      let unchangedOrCleared = clearedCount == originalCount || clearedCount == originalCount + 1
+      guard unchangedOrCleared, board.changeCount == clearedCount,
+        (board.pasteboardItems ?? []).isEmpty
+      else {
+        return false
+      }
       guard board.setString(text, forType: .string) else {
-        restore(snapshot, on: board, ifUnchangedSince: board.changeCount)
+        restore(snapshot, on: board, ifUnchangedSince: clearedCount, expectedText: nil)
         return false
       }
       let writtenCount = board.changeCount
+      guard writtenCount == clearedCount + 1, board.string(forType: .string) == text else {
+        return false
+      }
 
       guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0x09, keyDown: true),
-        let up = CGEvent(keyboardEventSource: nil, virtualKey: 0x09, keyDown: false)
-      else { restore(snapshot, on: board, ifUnchangedSince: writtenCount); return false }
+        let up = CGEvent(keyboardEventSource: nil, virtualKey: 0x09, keyDown: false),
+        board.changeCount == writtenCount, board.string(forType: .string) == text,
+        isEligible(pid: pid, field: field)
+      else {
+        restore(snapshot, on: board, ifUnchangedSince: writtenCount, expectedText: text)
+        return false
+      }
       down.flags = .maskCommand
       up.flags = .maskCommand
       down.postToPid(pid)
       up.postToPid(pid)
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-        restore(snapshot, on: board, ifUnchangedSince: writtenCount)
+        restore(snapshot, on: board, ifUnchangedSince: writtenCount, expectedText: text)
       }
       return true
     }
 
+    private static func isEligible(pid: pid_t, field: AXUIElement) -> Bool {
+      guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+        let current = focused(pid), CFEqual(current, field)
+      else { return false }
+      var role: CFTypeRef?
+      AXUIElementCopyAttributeValue(current, kAXSubroleAttribute as CFString, &role)
+      return (role as? String) != kAXSecureTextFieldSubrole
+    }
+
     private static func restore(
       _ snapshot: [[NSPasteboard.PasteboardType: Data]], on board: NSPasteboard,
-      ifUnchangedSince changeCount: Int
+      ifUnchangedSince changeCount: Int, expectedText: String?
     ) {
-      guard board.changeCount == changeCount else { return }
+      guard board.changeCount == changeCount,
+        expectedText == nil || board.string(forType: .string) == expectedText
+      else { return }
       let items = snapshot.map { values -> NSPasteboardItem in
         let item = NSPasteboardItem()
         for (type, data) in values { item.setData(data, forType: type) }
         return item
       }
       board.clearContents()
-      board.writeObjects(items)
+      if !items.isEmpty { board.writeObjects(items) }
     }
   }
 
@@ -331,7 +356,14 @@
     var body: some View {
       HStack(spacing: 10) {
         Image("Songbird").resizable().frame(width: 32, height: 32).clipShape(Circle())
-        Text(label).font(.headline).lineLimit(2)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(label).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
+          if recorder.flow.phase == .recording, !recorder.draft.isEmpty {
+            Text(recorder.draft).font(.caption).lineLimit(2).truncationMode(.tail)
+              .foregroundStyle(.white.opacity(0.85))
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         Spacer()
         if recorder.flow.phase == .recording {
           Button("Finish", systemImage: "stop.circle.fill") { recorder.stop() }

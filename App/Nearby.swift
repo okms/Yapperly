@@ -13,6 +13,8 @@ final class NearbyLink: NSObject, ObservableObject {
   @Published private(set) var pendingStyle: StudioStyle?
   @Published private(set) var pendingPCM: Data?
   @Published private(set) var recording = false
+  @Published private(set) var requestingMicrophone = false
+  var displayName: String { localPeer.displayName }
 
   private let localPeer: MCPeerID
   private let session: MCSession
@@ -20,6 +22,7 @@ final class NearbyLink: NSObject, ObservableObject {
   private var advertiser: MCNearbyServiceAdvertiser?
   private var invitation: InvitationBox?
   private var connectingPeer: MCPeerID?
+  private var invitationTimeout: Task<Void, Never>?
   private let microphone = Microphone()
   private var capture: Task<Void, Never>?
   private var captured = Data()
@@ -63,6 +66,8 @@ final class NearbyLink: NSObject, ObservableObject {
     advertiser?.stopAdvertisingPeer()
     browser = nil
     advertiser = nil
+    invitationTimeout?.cancel()
+    invitationTimeout = nil
     if let invitation { invitation.handler(false, nil) }
     invitation = nil
     invitationName = nil
@@ -80,22 +85,37 @@ final class NearbyLink: NSObject, ObservableObject {
   }
 
   func connect(_ peer: MCPeerID) {
-    guard session.connectedPeers.isEmpty, connectingPeer == nil else {
+    guard session.connectedPeers.isEmpty, connectingPeer == nil, invitation == nil else {
       status = "Disconnect the current peer before connecting to another device."
       return
     }
     connectingPeer = peer
     browser?.invitePeer(peer, to: session, withContext: Data("explicit-pairing".utf8), timeout: 25)
     status = "Waiting for \(peer.displayName) to accept."
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(26))
+      guard let self, self.connectingPeer == peer, self.session.connectedPeers.isEmpty else { return }
+      self.connectingPeer = nil
+      self.status = "The pairing request expired."
+    }
   }
 
   func acceptInvitation() {
-    invitation?.handler(true, session)
+    guard let pending = invitation, session.connectedPeers.isEmpty, connectingPeer == nil else {
+      declineInvitation()
+      return
+    }
+    invitationTimeout?.cancel()
+    invitationTimeout = nil
+    connectingPeer = pending.peer
+    pending.handler(true, session)
     invitation = nil
     invitationName = nil
   }
 
   func declineInvitation() {
+    invitationTimeout?.cancel()
+    invitationTimeout = nil
     invitation?.handler(false, nil)
     invitation = nil
     invitationName = nil
@@ -139,20 +159,22 @@ final class NearbyLink: NSObject, ObservableObject {
       status = "Connect to your Mac before starting the remote microphone."
       return
     }
-    guard !recording else { return }
-    recording = true
+    guard !recording, !requestingMicrophone else { return }
+    requestingMicrophone = true
     captured.removeAll(keepingCapacity: true)
     status = "Requesting microphone access."
     capture = Task { [weak self] in
       guard let self else { return }
       let access = await AccessGuide.requestMicrophone()
-      guard access == .allowed, !Task.isCancelled else {
-        recording = false
+      guard !Task.isCancelled, requestingMicrophone else { return }
+      requestingMicrophone = false
+      guard access == .allowed else {
         status = "Microphone access is required. Check Settings."
         return
       }
       do {
         let frames = try microphone.start()
+        recording = true
         status = "Remote microphone is listening."
         for try await frame in frames {
           try Task.checkCancellation()
@@ -172,12 +194,18 @@ final class NearbyLink: NSObject, ObservableObject {
         microphone.stop()
         captured.removeAll(keepingCapacity: false)
         recording = false
+        requestingMicrophone = false
         status = error.localizedDescription
       }
     }
   }
 
   func finishRemoteRecording() {
+    if requestingMicrophone {
+      cancelRecording()
+      status = "Remote recording cancelled before the microphone started."
+      return
+    }
     guard recording else { return }
     microphone.stop()
   }
@@ -185,6 +213,7 @@ final class NearbyLink: NSObject, ObservableObject {
   func cancelRecording() {
     capture?.cancel()
     capture = nil
+    requestingMicrophone = false
     microphone.stop()
     captured.removeAll(keepingCapacity: false)
     recording = false
@@ -289,8 +318,13 @@ final class NearbyLink: NSObject, ObservableObject {
   }
 
   private final class InvitationBox: @unchecked Sendable {
+    let peer: MCPeerID
     let handler: (Bool, MCSession?) -> Void
-    init(_ handler: @escaping (Bool, MCSession?) -> Void) { self.handler = handler }
+    let id = UUID()
+    init(peer: MCPeerID, _ handler: @escaping (Bool, MCSession?) -> Void) {
+      self.peer = peer
+      self.handler = handler
+    }
   }
 }
 
@@ -314,7 +348,7 @@ extension NearbyLink: MCNearbyServiceBrowserDelegate, MCNearbyServiceAdvertiserD
     _ advertiser: MCNearbyServiceAdvertiser, didReceiveInvitationFromPeer peerID: MCPeerID,
     withContext context: Data?, invitationHandler: @escaping (Bool, MCSession?) -> Void
   ) {
-    let box = InvitationBox(invitationHandler)
+    let box = InvitationBox(peer: peerID, invitationHandler)
     Task { @MainActor [weak self] in
       guard let self else { box.handler(false, nil); return }
       guard self.session.connectedPeers.isEmpty, self.connectingPeer == nil,
@@ -323,6 +357,13 @@ extension NearbyLink: MCNearbyServiceBrowserDelegate, MCNearbyServiceAdvertiserD
       self.invitation = box
       self.invitationName = peerID.displayName
       self.status = "Review the nearby pairing request."
+      self.invitationTimeout?.cancel()
+      self.invitationTimeout = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(30))
+        guard let self, self.invitation?.id == box.id else { return }
+        self.declineInvitation()
+        self.status = "The pairing request expired."
+      }
     }
   }
 
@@ -394,6 +435,8 @@ struct NearbyView: View {
         Spacer()
         Button("Stop") { link.stop() }.controlSize(.small)
       }
+      Text("This device is \(link.displayName). Select a discovered peer to pair.")
+        .font(.caption).foregroundStyle(.secondary)
       Text(link.status).font(.footnote).foregroundStyle(.secondary)
       if link.peers.isEmpty && link.connected.isEmpty {
         Button("Find nearby Yapperly devices", systemImage: "antenna.radiowaves.left.and.right") {
@@ -437,6 +480,12 @@ struct NearbyView: View {
         if recorder.busy {
           Text("Finish the current Yapperly recording before using the remote microphone.")
             .font(.footnote).foregroundStyle(.secondary)
+        } else if link.requestingMicrophone {
+          HStack {
+            Text("Waiting for microphone permission…").font(.footnote)
+            Button("Cancel", role: .destructive) { link.cancelRecording() }
+              .buttonStyle(.bordered)
+          }
         } else {
           HStack {
             Button(link.recording ? "Finish remote recording" : "Start remote microphone") {

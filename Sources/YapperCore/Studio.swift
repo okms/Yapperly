@@ -90,3 +90,36 @@ public struct WritingRules {
     return result as String
   }
 }
+
+public enum InputPriority {
+  public static func first(_ order: [String], available: Set<String>) -> String? {
+    order.first { available.contains($0) }
+  }
+}
+
+/// Signed little-endian mono PCM at 16 kHz. Prefer a quiet 50 ms window near each cut.
+public enum AudioSegments {
+  public static func ranges(in data: Data, seconds: Int) -> [Range<Int>] {
+    let maximum = min(max(seconds, 1), 7200) * 32_000
+    var result = [Range<Int>]()
+    var start = data.startIndex
+    while data.endIndex - start > maximum {
+      let limit = start + maximum
+      var cut = limit
+      var quietest = Int.max
+      for end in stride(from: limit, through: limit - min(maximum / 2, 5 * 32_000), by: -1600) {
+        var energy = 0
+        for i in stride(from: end - 1600, to: end, by: 8) {
+          let value = Int16(bitPattern: UInt16(data[i]) | (UInt16(data[i+1]) << 8))
+          energy += abs(Int(value))
+        }
+        if energy < quietest { quietest = energy; cut = end }
+        if energy == 0 { break }
+      }
+      result.append(start..<cut)
+      start = cut
+    }
+    if start < data.endIndex { result.append(start..<data.endIndex) }
+    return result
+  }
+}

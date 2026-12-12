@@ -1,10 +1,11 @@
 import AVFoundation
+import UniformTypeIdentifiers
 import SwiftUI
 import YapperCore
 
 @main
 struct YapperlyApp: App {
-  @State private var recorder = Recorder()
+  @State private var recorder = Recorder.shared
   @State private var configure = false
   @Environment(\.openWindow) private var openWindow
   #if os(macOS)
@@ -18,7 +19,13 @@ struct YapperlyApp: App {
         Studio(recorder: recorder, configure: $configure)
           .frame(minWidth: 440, minHeight: 560)
           .onAppear {
-            if !MacAccess.register(key, mode: mode, action: shortcut) {
+            if UserDefaults.standard.object(forKey: "dictationKey") == nil && !AXIsProcessTrusted() {
+              if MacAccess.register(.space, mode: mode, action: shortcut) {
+                key = .space
+              } else {
+                recorder.notice = "Shortcut unavailable. Choose another in Settings."
+              }
+            } else if !MacAccess.register(key, mode: mode, action: shortcut) {
               recorder.notice = "Shortcut unavailable. Choose another in Settings."
             }
           }
@@ -44,6 +51,10 @@ struct YapperlyApp: App {
 
   #if os(macOS)
     private func shortcut(_ action: DictationGesture.Action) {
+      if recorder.shortcutTesting {
+        if action == .toggle || action == .begin { recorder.shortcutDetected = true }
+        return
+      }
       switch action {
       case .toggle:
         if recorder.flow.phase == .preparing { recorder.cancel() } else { toggleFromShortcut() }
@@ -68,7 +79,7 @@ struct YapperlyApp: App {
         recorder.stop()
         return
       }
-      guard !recorder.busy && !configure else { return }
+      guard !recorder.busy && !recorder.modal && !configure else { return }
       recorder.refreshAccess()
       if recorder.showingSetup || recorder.showingExtras || recorder.consent.next != .record {
         if recorder.consent.next == .provider { recorder.showingSetup = true }
@@ -108,6 +119,7 @@ struct YapperlyApp: App {
 extension Route {
   var label: String {
     switch self {
+    case .apple: return "Apple on-device"
     case .live: return "Gemini Live"
     case .batch: return "Gemini batch"
     case .compatible: return "Custom · batch"
@@ -132,6 +144,16 @@ struct Studio: View {
     @AppStorage("dictationKey") private var shortcutKey = DictationKey.command
     @AppStorage("dictationMode") private var shortcutMode = DictationMode.both
   #endif
+  enum Tool: String, Identifiable {
+    case history, writing, nearby, inputs
+    #if os(macOS)
+      case meeting
+    #endif
+    var id: String { rawValue }
+  }
+  @State private var tool: Tool?
+  @State private var importing = false
+  @State private var selectedFile: URL?
   @State private var copied = false
   @State private var confirmClear = false
   private var phase: Flow.Phase { recorder.flow.phase }
@@ -178,15 +200,33 @@ struct Studio: View {
       }
     }
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: recorder.showingSetup)
+    .onOpenURL { url in
+      if url.scheme == "yapperly", url.host == "keyboard", !recorder.busy, !recorder.showingSetup {
+        recorder.showingExtras = true
+      }
+    }
     .onChange(of: lifecycle) { _, state in
-      if state == .active { recorder.refreshAccess() }
+      if state == .active {
+        recorder.refreshAccess()
+        if let take = recorder.failed, !take.permits(take.options) { recorder.failed = nil }
+      }
     }
     .sheet(isPresented: $recorder.showingExtras, onDismiss: { recorder.refreshAccess() }) {
       NavigationStack {
         Form {
-          ExtrasGuide()
+          ExtrasGuide(showSpeech: recorder.options.route.isLocal)
+          #if os(macOS)
+            Section("Test shortcut") {
+              Text("Press " + shortcutKey.rawValue + " to test without recording.")
+              Text(recorder.shortcutDetected ? "Shortcut detected" : "Waiting for shortcut…")
+                .foregroundStyle(recorder.shortcutDetected ? Color.green : Color.secondary)
+            }
+            .onAppear { recorder.shortcutDetected = false; recorder.shortcutTesting = true }
+            .onDisappear { recorder.shortcutTesting = false }
+          #endif
           #if os(iOS)
             Section {
+              Text("In Shortcuts, add Toggle Yapperly Dictation. Run once to record, then again to copy. Enable Live Activities and first grant microphone access here.")
               if recorder.consent.next == .provider {
                 Button("Set up dictation") {
                   recorder.showingExtras = false
@@ -240,6 +280,19 @@ struct Studio: View {
           RoundedRectangle(cornerRadius: 11))
         Text("Yapperly").font(.system(size: 24, weight: .bold, design: .rounded))
         Spacer()
+        Menu {
+          Button("Writing presets and dictionary", systemImage: "textformat") { tool = .writing }
+          Button("Microphones", systemImage: "mic") { tool = .inputs }
+          Button("Nearby devices", systemImage: "dot.radiowaves.left.and.right") { tool = .nearby }
+          Button("History", systemImage: "clock") { tool = .history }
+          #if os(macOS)
+            Button("Record meeting", systemImage: "person.2") { tool = .meeting }
+              .disabled(recorder.consent.next == .provider)
+          #endif
+          Button("Transcribe file", systemImage: "waveform") { importing = true }
+        } label: {
+          Image(systemName: "ellipsis.circle").font(.title2).frame(width: 36, height: 40)
+        }.accessibilityLabel("Dictation tools").disabled(recorder.busy)
         Button {
           configure = true
         } label: {
@@ -249,6 +302,15 @@ struct Studio: View {
         .buttonStyle(.plain).accessibilityLabel("Settings").disabled(recorder.busy)
       }
       deck
+      if let take = recorder.failed, !recorder.busy {
+        VStack(alignment: .leading, spacing: 6) {
+          Text("Failed audio stays in memory for five minutes. Retry uses the original settings and may incur charges.").font(.footnote)
+          HStack {
+            Button("Retry with " + take.options.route.provider) { recorder.retry() }
+            Button("Discard", role: .destructive) { recorder.failed = nil }
+          }.buttonStyle(.bordered)
+        }
+      }
       if !recorder.notice.isEmpty {
         HStack {
           Text(recorder.notice).font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -277,6 +339,7 @@ struct Studio: View {
             }
           }
           .font(.subheadline.weight(.medium))
+          .keyboardShortcut("d", modifiers: [.command, .shift])
         } else if recorder.keyboard {
           Text("Switch to the Yapperly keyboard to finish. Limit 90 seconds.").font(.footnote)
         }
@@ -284,6 +347,41 @@ struct Studio: View {
     }
     .padding(20)
     .background(scheme == .dark ? Color(white: 0.09) : Color(red: 0.967, green: 0.966, blue: 0.944))
+    .onChange(of: tool != nil || configure || importing || selectedFile != nil) { _, showing in
+      recorder.modal = showing
+    }
+    .sheet(item: $tool) { selection in
+      Group {
+        switch selection {
+        #if os(macOS)
+        case .meeting: MeetingSheet(recorder: recorder)
+        #endif
+        case .inputs: InputsSheet()
+        case .nearby:
+          NavigationStack {
+            ScrollView { NearbyView(recorder: recorder).padding() }
+              .navigationTitle("Nearby devices")
+              .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { tool = nil } } }
+          }
+        case .history: HistorySheet(recorder: recorder)
+        case .writing: StylesSheet(recorder: recorder, style: recorder.style)
+        }
+      }
+      #if os(macOS)
+        .frame(minWidth: 510, minHeight: 540)
+      #endif
+    }
+    .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie]) { result in
+      do { selectedFile = try result.get() } catch { recorder.notice = error.localizedDescription }
+    }
+    .confirmationDialog("Transcribe this file?", isPresented: Binding(
+      get: { selectedFile != nil }, set: { if !$0 { selectedFile = nil } }
+    ), presenting: selectedFile) { file in
+      Button("Transcribe with " + recorder.options.route.provider) { recorder.importFile(file) }
+      Button("Cancel", role: .cancel) {}
+    } message: { file in
+      Text(file.lastPathComponent + " · " + (recorder.options.route.isLocal ? "On-device transcription." : "The selected provider will receive the audio.") + (recorder.options.polish ? " Cleanup sends text to your text provider." : ""))
+    }
     .sheet(isPresented: $configure, onDismiss: { recorder.refreshAccess() }) {
       Preferences(recorder: recorder, options: recorder.options)
     }
@@ -360,6 +458,9 @@ struct Studio: View {
         }.disabled(
           phase == .preparing || phase == .finishing
             || (phase == .idle && recorder.consent.next == .restricted))
+        #if os(iOS)
+        .keyboardShortcut(.return, modifiers: [.command])
+        #endif
       }.buttonStyle(.plain)
     }.padding(20).foregroundStyle(.white)
       .background(

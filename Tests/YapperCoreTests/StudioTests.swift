@@ -45,3 +45,20 @@ import Testing
   try store.erase()
   #expect(try store.entries().isEmpty)
 }
+
+@Test func inputChoiceSkipsDisconnectedDevices() {
+  #expect(InputPriority.first(["usb", "wired", "builtin"], available: ["wired", "builtin"]) == "wired")
+  #expect(InputPriority.first(["usb"], available: ["builtin"]) == nil)
+  #expect(InputPriority.first([], available: ["builtin"]) == nil)
+}
+
+@Test func longAudioSplitsAtQuietBoundariesWithoutDroppingSamples() {
+  var signal = Data(repeating: 127, count: 32000 * 50 + 2)
+  signal.replaceSubrange(32000 * 41..<32000 * 42, with: Data(repeating: 0, count: 32000))
+  let ranges = AudioSegments.ranges(in: signal, seconds: 45)
+  #expect(ranges.count == 2)
+  #expect(ranges[0].upperBound >= 32000 * 41)
+  #expect(ranges[0].upperBound <= 32000 * 42)
+  #expect(ranges.reduce(into: Data()) { $0.append(signal[$1]) } == signal)
+  #expect(AudioSegments.ranges(in: Data(), seconds: 45).isEmpty)
+}

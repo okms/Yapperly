@@ -25,3 +25,98 @@ public enum KeyboardText {
     return (spaces, mark + automaticSpace)
   }
 }
+
+public enum KeyboardLayout {
+  public static let identifiers = ["en", "fr", "de", "es", "it", "no", "da", "sv"]
+
+  public enum Mode: Sendable { case letters, symbols, emoji }
+
+  public static func identifier(for languageTag: String?) -> String {
+    guard let languageTag else { return "en" }
+    let language = languageTag.lowercased().split(separator: "-").first.map(String.init) ?? "en"
+    return identifiers.contains(language) ? language : "en"
+  }
+
+  public static func next(after identifier: String) -> String {
+    guard let index = identifiers.firstIndex(of: identifier) else { return identifiers[0] }
+    return identifiers[(index + 1) % identifiers.count]
+  }
+
+  public static func rows(for identifier: String) -> [String] {
+    switch identifier {
+    case "fr": ["azertyuiop", "qsdfghjklm", "wxcvbn"]
+    case "de": ["qwertzuiop", "asdfghjkl", "yxcvbnm"]
+    case "es": ["qwertyuiop", "asdfghjklñ", "zxcvbnm"]
+    case "it": ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+    case "no": ["qwertyuiop", "asdfghjklæ", "øzxcvbnmå"]
+    case "da": ["qwertyuiop", "asdfghjklæ", "øzxcvbnmå"]
+    case "sv": ["qwertyuiop", "asdfghjklö", "äzxcvbnmå"]
+    default: ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+    }
+  }
+
+  public static func keyTitles(language: String, mode: Mode) -> [String] {
+    let titles: [String]
+    switch mode {
+    case .letters: titles = rows(for: identifier(for: language)).flatMap { $0.map(String.init) }
+    case .symbols: titles = Array("1234567890@#$&-+()/\\\"':;!?".map(String.init))
+    case .emoji:
+      titles = [
+        "😀", "😂", "🙂", "😉", "😍", "🥰", "😎", "🤔", "😴", "😢", "😭", "😡", "👍", "👎", "👏", "🙏",
+        "❤️", "🔥", "🎉", "💯", "✨", "🙌", "🤝", "✅", "❌", "👋",
+      ]
+    }
+    return titles + Array(repeating: "", count: max(0, 29 - titles.count))
+  }
+}
+
+public struct KeyboardUndoAction: Equatable, Sendable {
+  public let deleteCount: Int
+  public let restore: String
+}
+
+/// A single insertion can be undone only while both surrounding field contexts still match.
+public struct KeyboardUndoState: Sendable {
+  private var inserted = ""
+  private var restore = ""
+  private var expectedBeforeSuffix = ""
+  private var expectedAfterPrefix = ""
+  public init() {}
+  public var isEmpty: Bool { inserted.isEmpty }
+
+  public mutating func record(
+    inserted: String, restore: String = "", beforeContext: String?, afterContext: String?,
+    replacingTrailing: Int = 0
+  ) {
+    clear()
+    guard !inserted.isEmpty, let beforeContext, let afterContext else { return }
+    let retained = beforeContext.dropLast(min(replacingTrailing, beforeContext.count))
+    self.inserted = inserted
+    self.restore = restore
+    expectedBeforeSuffix = String((String(retained) + inserted).suffix(16))
+    expectedAfterPrefix = String(afterContext.prefix(16))
+  }
+
+  public func matches(before: String?, after: String?) -> Bool {
+    guard !inserted.isEmpty, let before, let after else { return false }
+    let afterMatches = expectedAfterPrefix.isEmpty ? after.isEmpty : after.hasPrefix(expectedAfterPrefix)
+    return before.hasSuffix(expectedBeforeSuffix) && afterMatches
+  }
+
+  public mutating func take(before: String?, after: String?) -> KeyboardUndoAction? {
+    guard matches(before: before, after: after) else {
+      clear()
+      return nil
+    }
+    let result = KeyboardUndoAction(deleteCount: inserted.count, restore: restore)
+    clear()
+    return result
+  }
+
+  public mutating func clear() {
+    inserted = ""
+    restore = ""
+    expectedBeforeSuffix = ""
+    expectedAfterPrefix = ""
+  }
+}

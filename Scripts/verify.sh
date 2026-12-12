@@ -23,6 +23,10 @@ for folder in .build/Phone/Build/Products/Debug-iphonesimulator .build/ReleasePh
   app="$folder/Yapperly.app"
   keyboard="$app/PlugIns/YapperlyKeyboard.appex"
   test -s "$keyboard/YapperlyKeyboard"
+  test -s "$app/PlugIns/YapperlyActivity.appex/YapperlyActivity"
+  test "$(plutil -extract NSSupportsLiveActivities raw "$app/Info.plist")" = true
+  plutil -extract NSSpeechRecognitionUsageDescription raw "$app/Info.plist" >/dev/null
+  plutil -extract NSBonjourServices.0 raw "$app/Info.plist" >/dev/null
   plutil -lint "$app/Settings.bundle/Root.plist" >/dev/null
   test "$(plutil -extract NSExtension.NSExtensionAttributes.RequestsOpenAccess raw "$keyboard/Info.plist")" = true
   plutil -extract NSMicrophoneUsageDescription raw "$app/Info.plist" >/dev/null

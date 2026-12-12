@@ -11,5 +11,5 @@ sim=$(xcrun simctl create YapperlyConsentTest "${DEVICE_TYPE:-com.apple.CoreSimu
 trap 'xcrun simctl shutdown "$sim" >/dev/null 2>&1 || true; xcrun simctl delete "$sim"' EXIT
 xcrun simctl boot "$sim"
 xcodebuild -quiet -project Yapperly.xcodeproj -scheme Onboarding \
-  -destination "platform=iOS Simulator,id=$sim" -derivedDataPath .build/UITest \
-  -parallel-testing-enabled NO YAPPER_PREFIX=org.yapperly.qa test
+  -destination "platform=iOS Simulator,id=$sim" -derivedDataPath ".build/UITest-${DEVICE_TYPE:-phone}" \
+  -parallel-testing-enabled NO YAPPER_PREFIX=org.yapperly.qa "$@" test

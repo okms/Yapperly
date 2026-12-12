@@ -58,13 +58,15 @@ final class Microphone {
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
       try session.setActive(true)
+      try session.setPreferredInput(nil)
     #endif
     let engine = AVAudioEngine()
     let input = engine.inputNode
+    try AudioInput.configure(input)
     let format = input.outputFormat(forBus: 0)
     let resampler = try Resampler(format)
     let (frames, sink) = AsyncThrowingStream<Frame, Error>.makeStream(
-      bufferingPolicy: .bufferingOldest(100))
+      bufferingPolicy: .bufferingOldest(400))
     self.engine = engine
     pipe = sink
     Self.attach(input, format, resampler, sink)
