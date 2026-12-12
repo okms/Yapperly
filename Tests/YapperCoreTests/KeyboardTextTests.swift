@@ -19,7 +19,14 @@ import YapperCore
   #expect(KeyboardLayout.identifier(for: "nn-NO") == "nn")
   #expect(KeyboardLayout.keyTitles(language: "en", mode: .letters).filter { !$0.isEmpty }.count == 26)
   #expect(KeyboardLayout.keyTitles(language: "es", mode: .letters).filter { !$0.isEmpty }.count == 27)
-  #expect(KeyboardLayout.keyTitles(language: "nb", mode: .letters).count == 29)
+  #expect(KeyboardLayout.keyTitles(language: "nb", mode: .letters).count == 31)
+  #expect(KeyboardLayout.keyTitles(language: "nb", mode: .letters).filter { !$0.isEmpty }.count == 29)
+}
+
+@Test func norwegianLayoutsPlaceAllLanguageLettersInKeyboardRows() {
+  #expect(KeyboardLayout.identifier(for: "no-NO") == "nb")
+  #expect(KeyboardLayout.rows(for: "nb") == ["qwertyuiopå", "asdfghjkløæ", "zxcvbnm"])
+  #expect(KeyboardLayout.rows(for: "nn") == ["qwertyuiopå", "asdfghjkløæ", "zxcvbnm"])
   #expect(KeyboardLayout.keyTitles(language: "nb", mode: .letters).filter { !$0.isEmpty }.count == 29)
 }
 

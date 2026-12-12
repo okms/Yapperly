@@ -27,15 +27,15 @@ public enum KeyboardText {
 }
 
 public enum KeyboardLayout {
-  public static let identifiers = ["en", "fr", "de", "es", "it", "nb", "nn", "no", "da", "sv"]
+  public static let identifiers = ["en", "fr", "de", "es", "it", "nb", "nn", "da", "sv"]
 
   public enum Mode: Sendable { case letters, symbols, emoji }
 
   public static func identifier(for languageTag: String?) -> String {
     guard let languageTag else { return "en" }
     let language = languageTag.lowercased().split(separator: "-").first.map(String.init) ?? "en"
-    if identifiers.contains(language) { return language }
     if language == "no" { return "nb" }
+    if identifiers.contains(language) { return language }
     return "en"
   }
 
@@ -50,9 +50,9 @@ public enum KeyboardLayout {
     case "de": ["qwertzuiop", "asdfghjkl", "yxcvbnm"]
     case "es": ["qwertyuiop", "asdfghjklñ", "zxcvbnm"]
     case "it": ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
-    case "nb", "nn", "no": ["qwertyuiop", "asdfghjklæ", "øzxcvbnmå"]
-    case "da": ["qwertyuiop", "asdfghjklæ", "øzxcvbnmå"]
-    case "sv": ["qwertyuiop", "asdfghjklö", "äzxcvbnmå"]
+    case "nb", "nn", "no": ["qwertyuiopå", "asdfghjkløæ", "zxcvbnm"]
+    case "da": ["qwertyuiopå", "asdfghjklæø", "zxcvbnm"]
+    case "sv": ["qwertyuiopå", "asdfghjklöä", "zxcvbnm"]
     default: ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
     }
   }
@@ -62,7 +62,7 @@ public enum KeyboardLayout {
     switch mode {
     case .letters:
       titles = rows(for: identifier(for: language)).enumerated().flatMap { index, row in
-        Array(row.map(String.init)) + Array(repeating: "", count: max(0, [10, 10, 9][index] - row.count))
+        Array(row.map(String.init)) + Array(repeating: "", count: max(0, [11, 11, 9][index] - row.count))
       }
     case .symbols: titles = Array("1234567890@#$&-+()/\\\"':;!?".map(String.init))
     case .emoji:
@@ -71,7 +71,7 @@ public enum KeyboardLayout {
         "❤️", "🔥", "🎉", "💯", "✨", "🙌", "🤝", "✅", "❌", "👋",
       ]
     }
-    return titles + Array(repeating: "", count: max(0, 29 - titles.count))
+    return titles + Array(repeating: "", count: max(0, 31 - titles.count))
   }
 }
 

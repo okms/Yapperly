@@ -85,8 +85,8 @@ import YapperCore
   private var controlsStack: UIStackView!
 
   private func buildKeyboard() {
-    let row1 = makeLetters(10)
-    let row2 = makeLetters(10)
+    let row1 = makeLetters(11)
+    let row2 = makeLetters(11)
     let row3 = UIStackView()
     row3.axis = .horizontal
     row3.spacing = 4
