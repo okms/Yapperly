@@ -75,13 +75,17 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
 
   func webView(
     _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-    initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType
-  ) async -> WKPermissionDecision {
-    guard webView === page, frame.isMainFrame, local(origin), type == .microphone else { return .deny }
+    initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+    decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
+  ) {
+    guard webView === page, frame.isMainFrame, local(origin), type == .microphone else {
+      decisionHandler(.deny)
+      return
+    }
     switch AVAudioApplication.shared.recordPermission {
-    case .granted: return .grant
-    case .denied: return .deny
-    default: return .prompt
+    case .granted: decisionHandler(.grant)
+    case .denied: decisionHandler(.deny)
+    default: decisionHandler(.prompt)
     }
   }
 

@@ -28,7 +28,9 @@
 		4C0037DDBAFA5CE6CE33E2B3 /* Bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 674EFC0CB80FB68CCE86168B /* Bridge.swift */; };
 		4F77B6D6564B451DB5E0DFE7 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 795838AE87AD67D46C576007 /* Recorder.swift */; };
 		51DFBC2DE3D903ADA9F7B637 /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED4D3DA5C12F74C35FFF16D8 /* Device.swift */; };
+		5B506E0D827EBAD2B7A5F590 /* VoiceCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BB89C8F1CB93C2FC2A507D5 /* VoiceCapture.swift */; };
 		5B9ED3A3FE7B3BEA6AD253F4 /* YapperlyKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BD5B97B6333683E4DD246C83 /* YapperlyKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		6300D2F144473C3D17718638 /* KeyboardSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 987B473BB7EB78332C8BA8D4 /* KeyboardSpeech.swift */; };
 		63F044B5585665BA0F938961 /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56525A2D744DB5576B75DAE8 /* Welcome.swift */; };
 		65DB643FD8B58176407D0E3E /* YapperlyActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8A6D9DE8762398AB98F2C180 /* YapperlyActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		67E7BCEBD93615CBFCCF7F64 /* Meeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71534845B18065A4D6C4C1CE /* Meeting.swift */; };
@@ -52,6 +54,7 @@
 		EA23AF77004994A4FDB4448F /* ListeningActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0176B588421F830A3BF5207 /* ListeningActivity.swift */; };
 		ECD2B2EC4CA89D705EF4F8B9 /* Inputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80DC864D0C0299FB4B2642B /* Inputs.swift */; };
 		F1CD3329A2D7A308547124B3 /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C0C17BB7F59630BEDF6156 /* Preferences.swift */; };
+		F4E6A0E4391123B5443872D0 /* KeyboardSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 987B473BB7EB78332C8BA8D4 /* KeyboardSpeech.swift */; };
 		FF9592E717A932D39C2B6290 /* Meeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71534845B18065A4D6C4C1CE /* Meeting.swift */; };
 /* End PBXBuildFile section */
 
@@ -99,6 +102,7 @@
 		0F5FC175B3095A1E4092CD69 /* Nearby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nearby.swift; sourceTree = "<group>"; };
 		0FB4E77B7A6439B6C8B2116C /* Yapperly.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Yapperly.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1C3EB7509296745C35E3B8ED /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = Settings.bundle; sourceTree = "<group>"; };
+		2BB89C8F1CB93C2FC2A507D5 /* VoiceCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceCapture.swift; sourceTree = "<group>"; };
 		2C573E2D7C1CD80D6307C5AE /* ListeningActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningActivityWidget.swift; sourceTree = "<group>"; };
 		4196119DB63534E0600A7A5E /* Yapperly.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Yapperly.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4BE0636AA1CB77B7C65906E2 /* MeetingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingSheet.swift; sourceTree = "<group>"; };
@@ -111,6 +115,7 @@
 		844C014D42236759946E6459 /* Actions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Actions.swift; sourceTree = "<group>"; };
 		8A6D9DE8762398AB98F2C180 /* YapperlyActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YapperlyActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		905204212CA75AC669D88DBF /* Yapperly */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Yapperly; path = .; sourceTree = SOURCE_ROOT; };
+		987B473BB7EB78332C8BA8D4 /* KeyboardSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardSpeech.swift; sourceTree = "<group>"; };
 		AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessGuide.swift; sourceTree = "<group>"; };
 		AB4594B8F996C6E5E8BAAD17 /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
 		BD5B97B6333683E4DD246C83 /* YapperlyKeyboard.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YapperlyKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -203,6 +208,8 @@
 			isa = PBXGroup;
 			children = (
 				03951BAE6E41F91CA55ABDD2 /* KeyboardController.swift */,
+				987B473BB7EB78332C8BA8D4 /* KeyboardSpeech.swift */,
+				2BB89C8F1CB93C2FC2A507D5 /* VoiceCapture.swift */,
 			);
 			path = Keyboard;
 			sourceTree = "<group>";
@@ -437,7 +444,9 @@
 			files = (
 				A0E5E13B2F9BC77D2E9BB847 /* Bridge.swift in Sources */,
 				1D44A1B77713A08FD930EE59 /* KeyboardController.swift in Sources */,
+				6300D2F144473C3D17718638 /* KeyboardSpeech.swift in Sources */,
 				0FB289ED24BFF2D4287CC8E7 /* ListeningActivity.swift in Sources */,
+				5B506E0D827EBAD2B7A5F590 /* VoiceCapture.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -450,6 +459,7 @@
 				0200D0B1CF96172B68D7E603 /* Bridge.swift in Sources */,
 				7C5D8B0842671C1BB05B7DEE /* Device.swift in Sources */,
 				ECD2B2EC4CA89D705EF4F8B9 /* Inputs.swift in Sources */,
+				F4E6A0E4391123B5443872D0 /* KeyboardSpeech.swift in Sources */,
 				9F6DB1237AB35E8C65D35942 /* Library.swift in Sources */,
 				A8BF45FAC91EEF993C729516 /* ListeningActivity.swift in Sources */,
 				3E9B0D724BC35F87DF10EA1D /* LocalSpeech.swift in Sources */,
@@ -552,7 +562,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -615,7 +625,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;

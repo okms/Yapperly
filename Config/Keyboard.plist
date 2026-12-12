@@ -38,6 +38,8 @@
 		<key>NSExtensionPrincipalClass</key>
 		<string>$(PRODUCT_MODULE_NAME).KeyboardController</string>
 	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Tap Dictate to record your voice for on-device transcription.</string>
 	<key>SharedGroup</key>
 	<string>$(SHARED_GROUP)</string>
 </dict>
