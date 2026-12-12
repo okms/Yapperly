@@ -13,7 +13,7 @@ echo '{"images":[{"idiom":"universal","platform":"ios","size":"1024x1024","filen
 for size in 16 32 128 256 512; do
   for scale in 1 2; do
     file="Mac-$size-$scale.png"
-    magick "$icons/iOS.png" \( +clone -alpha transparent -fill white -draw 'roundrectangle 0,0 1023,1023 224,224' \) -compose CopyOpacity -composite -resize "$((size*scale*83/100))x" -background none -gravity center -extent "$((size*scale))x$((size*scale))" "$icons/$file"
+    magick "$icons/iOS.png" \( +clone -alpha transparent -fill white -draw 'roundrectangle 0,0 1023,1023 224,224' \) -compose CopyOpacity -composite -compose Over -resize "$((size*scale*83/100))x" -background none -gravity center -extent "$((size*scale))x$((size*scale))" "$icons/$file"
     printf ',{"idiom":"mac","size":"%sx%s","scale":"%sx","filename":"%s"}\n' "$size" "$size" "$scale" "$file"
   done
 done
