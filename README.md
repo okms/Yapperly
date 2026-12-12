@@ -1,0 +1,45 @@
+<img src="App/Assets.xcassets/Songbird.imageset/Bird.png" width="84" alt="Yapperly songbird">
+
+# Yapperly
+
+Dictate with your own provider key on Mac or iPhone. Yapperly sends speech straight to the provider you select. There is no Yapperly server or account.
+
+## Start here
+
+1. Open `Yapperly.xcodeproj` with Xcode 27.2 or a compatible Swift 6 toolchain. Run **YapperlyMac** on macOS 15+ or **YapperlyPhone** on iOS 18+. Device signing is described below.
+2. Open the sliders in the top right. Choose a speech route and enter the corresponding key. For Google, the default uses `gemini-transcribe-live-1`.
+3. Choose **Test connection**, then **Save**. A test opens a Live session or sends one second of silence. With cleanup enabled, it also submits a sample sentence. Provider usage can cost money.
+4. Tap **Start dictation**, wait for **Listening**, speak, then choose **Finish**. You can edit, copy or clear the result. Starting a new recording replaces it.
+
+| Route | Example | When audio leaves the device |
+| --- | --- | --- |
+| Gemini Live | `gemini-transcribe-live-1`, `gemini-3.5-transcribe-live` | As you speak |
+| Gemini batch | `gemini-transcribe-1` | On finish |
+| OpenAI compatible | `whisper-1` at `https://api.openai.com/v1` | On finish |
+
+Choose the transport explicitly for custom IDs. Google IDs accept one optional `models/` prefix. The text-only Live route does not support the conversational `gemini-4-live` model. Leave language blank for automatic detection. The language field accepts tags such as `nb-NO`. Compatible servers receive the primary subtag.
+
+**Cleanup** is optional. Choose a Google or compatible chat model and edit the instructions. You can restore the unedited transcript afterward. The same compatible base is used for compatible speech and text. Use only trusted HTTPS endpoints that accept Bearer authentication.
+
+## Dictate across apps
+
+**Mac.** Leave Yapperly running. Focus a text field, press Control–Option–Space, wait for the listening indicator, then press the shortcut again to finish. Grant Accessibility to insert directly. If insertion is unavailable, the result replaces the clipboard. If focus moved to another app or a detected field changed, review the text in Yapperly. The menu bar provides a second way to start, cancel and reopen the window.
+
+**iPhone.** You can always copy from the main app. For keyboard delivery, add Yapperly in Settings → General → Keyboard → Keyboards and grant Full Access for the shared group. Choose **Start keyboard recording** in the main app. Wait for **Listening**, switch to the destination, select Yapperly with the globe key, then finish and insert. The extension cannot start microphone capture on its own. Secure fields and some apps disallow third-party keyboards.
+
+## Build
+
+The generated project is committed. XcodeGen 2.49.1 is needed only to regenerate it from `project.yml`. The app has no third-party runtime packages.
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+swift test
+xcodebuild -project Yapperly.xcodeproj -scheme YapperlyMac -configuration Release \
+  -destination 'generic/platform=macOS' -derivedDataPath .build/Mac CODE_SIGN_IDENTITY=- build
+xcodebuild -project Yapperly.xcodeproj -scheme YapperlyPhone -configuration Debug \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/Phone build
+```
+
+For an iPhone, select your Apple development team for **both** YapperlyPhone and YapperlyKeyboard. Use a unique reverse-DNS `YAPPER_PREFIX` at project level. Register the same App Group, `group.<prefix>.Yapperly`, on both targets. Use Xcode to run on the device. A team with the App Groups capability is required for keyboard sharing. Keep personal signing changes local.
+
+See [specification](docs/spec.md), [protocol findings](docs/findings.md), [privacy and validation](docs/validation.md), and [contribution guidance](AGENTS.md). The [MIT license](LICENSE) covers this repository. Provider services have their own terms.

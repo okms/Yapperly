@@ -1,0 +1,23 @@
+# Data handling and verification
+
+## Boundaries
+
+- Speech, text, optional instructions and language hints go only to the selected endpoints. Live audio starts after setup acknowledgment. Cancel stops additional work, but it cannot retract already transmitted data. Google batch requests set `store` to false. Provider retention policies still apply.
+- API keys use the system Keychain. A compatible endpoint has its own account, keyed by the base URL. No automatic credential migration between URLs. To remove a previous key, enter that base again and choose Forget. Forget acts immediately. Provider models, language, base and instructions use ordinary app preferences. Keep sensitive material out of those fields.
+- The main app holds recordings and transcripts in memory. There is no history database. The iOS keyboard path uses a protected App Group file for control messages and the latest requested output. A result expires after two minutes. Suspended apps cannot guarantee deletion at that instant. Copying or pasting also places data under the control of the OS or destination app.
+- The Mac shortcut checks the foreground process and, when accessible, the focused element. Some editors do not expose a writable selected-text attribute. Copy fallback replaces the current clipboard. Check Accessibility permissions again after changing a local signature.
+
+## Checks on 12 December 2026
+
+- Swift Testing runs offline with simulated provider replies, in-memory PCM and a mock socket.
+- A separate one-time check used locally synthesized speech and a user-authorized Gemini key delivered through a pipe. The Swift client returned “The bluebird sings at 7 in the morning.” from both dedicated Live 1 and batch 1. Google cleanup returned “Please send the notes on Monday.” after a spoken Friday-to-Monday correction. This checked the provider client, not a physical microphone, Keychain enrollment or an installed device.
+- The macOS app launched and showed the expected model. Entering a batch ID under Live blocked saving and directed the user to the correct route. The iPhone app launched in an iOS 26.5 simulator. An unsigned device build checks compilation and embedding only.
+- Compatible provider tests use fixtures. No live compatible service has been charged or verified.
+
+## Before distributing
+
+1. With a disposable key, verify save, relaunch, forget and endpoint changes. Check denied microphone and lost-network states.
+2. On Mac, test the shortcut with Accessibility granted and denied. Switch fields mid-sentence. Confirm no insertion in a newly focused field. Test cancellation and Bluetooth device changes.
+3. On a signed iPhone, exercise background recording, keyboard insertion, cancellation, expiry, interruptions and Full Access denial. Check insertion cannot repeat. Test protected fields.
+4. Test short and multi-turn speech, silence, word corrections, slow connections, text-provider failure and speech in the intended languages. Live completion uses a quiet interval after stream end because separate turn-completion events are not guaranteed. Check the final words before sending.
+5. Sign and notarize a Mac distribution build or provision iOS for the intended audience. The local builds are for development.
