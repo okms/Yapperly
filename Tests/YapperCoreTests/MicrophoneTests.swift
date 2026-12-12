@@ -1,3 +1,4 @@
+#if canImport(AVFoundation)
 import AVFoundation
 import Testing
 
@@ -18,3 +19,4 @@ import Testing
   #expect(frame.pcm.count == 3200)
   #expect(frame.level > 0.2 && frame.level < 0.3)
 }
+#endif

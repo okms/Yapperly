@@ -1,3 +1,6 @@
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Foundation
 
 private final class DirectOnly: NSObject, URLSessionTaskDelegate {

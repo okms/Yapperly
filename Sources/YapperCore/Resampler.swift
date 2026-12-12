@@ -1,3 +1,4 @@
+#if canImport(AVFoundation)
 @preconcurrency import AVFoundation
 
 public struct Frame: Sendable {
@@ -58,3 +59,4 @@ private final class SingleBuffer: @unchecked Sendable {
     return buffer
   }
 }
+#endif
