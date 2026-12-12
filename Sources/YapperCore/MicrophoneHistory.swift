@@ -42,3 +42,26 @@ public struct MicrophoneHistory: Sendable {
     }
   }
 }
+
+/// Streaming 16 kHz mono PCM16. Retain the onset of quiet words and natural phrase breaks.
+public struct PauseFilter: Sendable {
+  private var pending = Data()
+  private var tail = 0
+
+  public init() {}
+
+  public mutating func consume(_ frame: Data) -> Data {
+    guard !frame.isEmpty else { return Data() }
+    if MicrophoneHistory.rms(frame) > 0.002 {
+      tail = 12_800  // 400 ms after signal
+      let output = pending + frame
+      pending.removeAll(keepingCapacity: true)
+      return output
+    }
+    let keep = min(frame.count, tail)
+    tail -= keep
+    pending.append(frame.dropFirst(keep))
+    if pending.count > 6400 { pending = Data(pending.suffix(6400)) }  // 200 ms before signal
+    return frame.prefix(keep)
+  }
+}

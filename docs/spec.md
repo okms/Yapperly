@@ -43,3 +43,5 @@ Out of scope are conversational voice responses, a Yapperly sync server, automat
 Keep App Intent descriptions device-neutral. The dictation shortcut describes the first and second run. Keyboard-specific guidance belongs in setup.
 
 On Mac, stopping cursor dictation before 150 ms or without any signal above the meter floor cancels the take unless a preview exists. Empty takes do not paste, archive or offer a retry. Distinguish missing final responses from confirmed no-speech results and retain retry audio for timeouts.
+
+Mac cursor dictation filters cloud microphone frames before opening Live or uploading a batch. Frames at or below 0.002 RMS are quiet. Keep 200 ms before and 400 ms after signal, preserving gaps up to 600 ms. Successful local history uses original audio if enabled. Retry uses the filtered audio. Imported files, ordinary studio recordings and on-device recognition bypass this upload filter.

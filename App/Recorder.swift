@@ -187,6 +187,20 @@ final class Recorder {
     var current: (any LiveTransport)?
     var pcm = Data()
     var consumed = 0
+    #if os(macOS)
+      let filterPauses = destination != nil && !config.route.isLocal
+    #else
+      let filterPauses = false
+    #endif
+    var filter = PauseFilter()
+    var filtered = Data()
+    func collect(_ frame: Frame) -> Data {
+      pcm.append(frame.pcm)
+      guard filterPauses else { return frame.pcm }
+      let audio = filter.consume(frame.pcm)
+      filtered.append(audio)
+      return audio
+    }
     var capture: AsyncThrowingStream<Frame, Error>?
     if case .audio(let data) = source { pcm = data }
     do {
@@ -238,7 +252,7 @@ final class Recorder {
       text = ""
       draft = ""
       original = ""
-      if config.route.isLive {
+      func openLive() async throws {
         let socket = try Client.live(config.route, key: key)
         stream = socket
         current = socket
@@ -255,11 +269,15 @@ final class Recorder {
           }
         }
       }
+      if config.route.isLive && !filterPauses { try await openLive() }
       if let capture {
         for try await frame in capture {
           try Task.checkCancellation()
-          pcm.append(frame.pcm)
-          if let current { try await current.write(frame.pcm) }
+          let audio = collect(frame)
+          guard !audio.isEmpty else { continue }
+          if config.route.isLive && current == nil { try await openLive() }
+          try Task.checkCancellation()
+          if let current { try await current.write(audio) }
         }
       } else if let current {
         while consumed < pcm.count {
@@ -271,6 +289,8 @@ final class Recorder {
       }
       try Task.checkCancellation()
       guard flow.phase == .finishing else { throw Problem("Recording stopped unexpectedly.") }
+      let upload = filterPauses ? filtered : pcm
+      if filterPauses && upload.isEmpty { throw Problem("No speech detected.", reason: .noSpeech) }
       let raw: String
       if let current {
         try await current.write(Data(repeating: 0, count: 12800))
@@ -279,11 +299,11 @@ final class Recorder {
       } else {
         let terms = style.vocabulary.split(whereSeparator: \.isNewline).map(String.init)
         var parts = [String]()
-        let ranges = AudioSegments.ranges(in: pcm, seconds: config.route.isLocal ? 45 : 300)
+        let ranges = AudioSegments.ranges(in: upload, seconds: config.route.isLocal ? 45 : 300)
         guard !ranges.isEmpty else { throw Problem("No audio captured.") }
         for range in ranges {
           try Task.checkCancellation()
-          let segment = pcm.subdata(in: range)
+          let segment = upload.subdata(in: range)
           if config.route.isLocal {
             parts.append(try await LocalSpeech.transcribe(segment, language: config.localLanguage, terms: terms))
           } else {
@@ -356,13 +376,14 @@ final class Recorder {
       // Drain queued audio even if the server rejected setup before the first write.
       if let capture {
         mic.stop()
-        do { for try await frame in capture { pcm.append(frame.pcm) } } catch {}
+        do { for try await frame in capture { _ = collect(frame) } } catch {}
       }
       guard flow.id == id else { return }
+      let retryAudio = filterPauses ? filtered : pcm
       #if os(macOS)
         let reason = (error as? Problem)?.reason
         if destination != nil, flow.phase == .finishing, reason == .noSpeech,
-          !hasPreview, (config.route.isLive || AudioSegments.ranges(in: pcm, seconds: config.route.isLocal ? 45 : 300).count == 1)
+          !hasPreview, config.route.isLive || retryAudio.count <= (config.route.isLocal ? 45 : 300) * 32000
         {
           endEmptyShortcut()
           return
@@ -372,8 +393,8 @@ final class Recorder {
           : "Couldn’t finish. Open Yapperly."
       #endif
       cancel()
-      if !pcm.isEmpty {
-        let take = FailedTake(pcm: pcm, options: config)
+      if !retryAudio.isEmpty {
+        let take = FailedTake(pcm: retryAudio, options: config)
         retrySettings = options
         failed = take
         let token = take.id

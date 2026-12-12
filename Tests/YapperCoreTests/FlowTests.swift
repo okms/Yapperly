@@ -157,3 +157,24 @@ import YapperCore
   #expect(flow.beginDelivery(id))
   #expect(flow.complete(id))
 }
+
+@Test func silentUpload() {
+  var gate = PauseFilter()
+  for _ in 0..<400 {
+    #expect(gate.consume(Data(repeating: 0, count: 3200)).isEmpty)
+  }
+}
+
+@Test func preserveBriefPausesAndBoundLongGaps() {
+  let quiet = Data(repeating: 0, count: 3200)
+  let signal = Data(repeating: 10, count: 3200)
+  var gate = PauseFilter()
+  for _ in 0..<10 { #expect(gate.consume(quiet).isEmpty) }
+  #expect(gate.consume(signal) == quiet + quiet + signal)
+  for _ in 0..<3 { #expect(gate.consume(quiet) == quiet) }
+  #expect(gate.consume(signal) == signal)
+  var gap = Data()
+  for _ in 0..<50 { gap.append(gate.consume(quiet)) }
+  gap.append(gate.consume(signal))
+  #expect(gap == Data(repeating: 0, count: 19200) + signal)
+}
