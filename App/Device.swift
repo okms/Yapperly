@@ -32,8 +32,8 @@ enum Vault {
     var q = query(account)
     let data = value.trimmingCharacters(in: .whitespacesAndNewlines)
     #if os(iOS)
-      // Revoke the previous keyboard copy before changing credentials. Save republishes only the active key.
-      if Bridge.keyboardRoute != nil {
+      // Revoke the entire keyboard bundle, including older single-profile formats.
+      if Bridge.hasPublishedKeyboard {
         try Bridge.clearProvider()
       }
     #endif

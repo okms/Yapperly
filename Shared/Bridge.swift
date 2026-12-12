@@ -16,7 +16,7 @@
     }
     // The app publishes labels only. Keep the keyboard override separate so a
     // delayed tap can never overwrite a newer catalog or restore a revoked key.
-    private static var selection: KeyboardMenu? {
+    static var keyboardMenu: KeyboardMenu? {
       guard let preferences, let data = preferences.data(forKey: "keyboardSelection"),
         let menu = try? JSONDecoder().decode(KeyboardMenu.self, from: data) else { return nil }
       guard let override = preferences.data(forKey: "keyboardOverride"),
@@ -24,13 +24,13 @@
         picked.publication == menu.publication, picked.choices == menu.choices else { return menu }
       return picked
     }
-    static var keyboardRoute: Route? { selection?.route }
-    static var keyboardRevision: UUID? { selection?.revision }
-    static var keyboardChoices: [KeyboardChoice] { selection?.choices ?? [] }
+    static var keyboardRoute: Route? { keyboardMenu?.route }
+    static var keyboardRevision: UUID? { keyboardMenu?.revision }
+    static var keyboardChoices: [KeyboardChoice] { keyboardMenu?.choices ?? [] }
     static var hasPublishedKeyboard: Bool { preferences?.data(forKey: "keyboardSelection") != nil }
 
     static func selectKeyboard(_ route: Route, revision: UUID) throws {
-      guard let preferences, var menu = selection else { throw KeyboardNotice.setup }
+      guard let preferences, var menu = keyboardMenu else { throw KeyboardNotice.setup }
       try menu.select(route, revision: revision)
       preferences.set(try JSONEncoder().encode(menu), forKey: "keyboardOverride")
       keyboardNotice = nil
@@ -60,7 +60,7 @@
     }
 
     static func keyboardProvider() throws -> KeyboardProvider {
-      guard let menu = selection else { throw KeyboardNotice.setup }
+      guard let menu = keyboardMenu else { throw KeyboardNotice.setup }
       return try menu.provider(in: profiles(for: menu))
     }
 
@@ -74,7 +74,7 @@
 
     static func publish(_ providers: [KeyboardProvider]) throws {
       guard let preferences else { throw KeyboardNotice.setup }
-      if let menu = selection, menu.choices == providers.map(\.choice),
+      if let menu = keyboardMenu, menu.choices == providers.map(\.choice),
         (try? profiles(for: menu)) == providers { return }
       let menu = try KeyboardMenu(profiles: providers)
       try clearProvider()

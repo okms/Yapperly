@@ -178,6 +178,11 @@ extension Options {
     keyboardAccounts = saved.isEmpty ? nil : saved
   }
 
+  public mutating func revokeKeyboardShortcuts(for account: String) {
+    let saved = keyboardAccounts?.filter { $0.value != account }
+    keyboardAccounts = saved?.isEmpty == false ? saved : nil
+  }
+
   public var optionalKeyboardRoutes: [Route] {
     guard !route.isLocal else { return [] }
     return Route.allCases.filter { !$0.isLocal && $0.provider != route.provider }

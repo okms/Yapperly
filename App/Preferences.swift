@@ -98,6 +98,15 @@ struct Preferences: View {
           }
           ForEach(accounts, id: \.self) { account in keyControls(account) }
         }
+        #if os(iOS)
+          if #available(iOS 26.0, *), !options.route.isLocal {
+            Section {
+              DisclosureGroup("Keyboard shortcuts") {
+                keyboardShortcuts
+              }
+            }
+          }
+        #endif
         Section("Text") {
           Toggle("Clean up after dictation", isOn: $options.polish)
           if options.polish {
@@ -161,12 +170,63 @@ struct Preferences: View {
     }
   }
 
+  #if os(iOS)
+    private var shortcutSettings: [Options] {
+      options.optionalKeyboardRoutes.compactMap { route in
+        var candidate = options
+        candidate.route = route
+        guard (try? route.resolve(candidate.model)) != nil else { return nil }
+        return candidate
+      }
+    }
+
+    @ViewBuilder private var keyboardShortcuts: some View {
+      let saved = shortcutSettings.filter { candidate in
+        guard let account = try? candidate.account else { return false }
+        return stored.contains(account)
+      }
+      Text("Tap the model on the keyboard to switch before recording. Your current provider includes Live and batch where available.")
+        .font(.footnote).foregroundStyle(.secondary)
+      if saved.isEmpty {
+        Text("Save a key for another provider to add more shortcuts.")
+          .font(.footnote).foregroundStyle(.secondary)
+      } else {
+        Text("Each switch shares that provider’s saved key with the keyboard through Keychain. Only the provider selected on the keyboard receives your recording.")
+          .font(.footnote).foregroundStyle(.secondary)
+        ForEach(saved, id: \.route) { candidate in
+          Toggle(isOn: Binding(
+            get: { options.hasKeyboardShortcut(candidate.route) },
+            set: { options.setKeyboardShortcut(candidate.route, enabled: $0) }
+          )) {
+            VStack(alignment: .leading) {
+              Text(candidate.route.label)
+              Text(candidate.model).font(.caption).foregroundStyle(.secondary)
+              if candidate.route == .compatible {
+                Text(candidate.base).font(.caption).foregroundStyle(.secondary)
+              }
+            }
+          }
+        }
+      }
+    }
+  #endif
+
   private func refresh() {
-    stored = Set(accounts.filter { Vault.contains($0) })
+    var candidates = Set(accounts)
+    #if os(iOS)
+      candidates.formUnion(shortcutSettings.compactMap { try? $0.account })
+    #endif
+    stored = candidates.filter { Vault.contains($0) }
   }
   private func remove(_ account: String) {
     do {
       try Vault.save("", for: account)
+      #if os(iOS)
+        options.revokeKeyboardShortcuts(for: account)
+        var saved = recorder.options
+        saved.revokeKeyboardShortcuts(for: account)
+        if saved != recorder.options { try recorder.save(saved) }
+      #endif
       recorder.refreshAccess()
       keys[account] = nil
       refresh()

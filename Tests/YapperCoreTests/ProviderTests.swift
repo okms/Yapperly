@@ -187,3 +187,14 @@ import Testing
   let encoded = try JSONEncoder().encode(menu)
   #expect(!String(decoding: encoded, as: UTF8.self).contains("fixture"))
 }
+
+@Test func keyboardShortcutForgettingKeyRevokesBothModesWithoutAffectingOthers() {
+  var options = Options()
+  options.setKeyboardShortcut(.openAILive, enabled: true)
+  options.setKeyboardShortcut(.openAIBatch, enabled: true)
+  options.setKeyboardShortcut(.deepgramLive, enabled: true)
+  options.revokeKeyboardShortcuts(for: "https://api.openai.com/v1")
+  #expect(!options.hasKeyboardShortcut(.openAILive))
+  #expect(!options.hasKeyboardShortcut(.openAIBatch))
+  #expect(options.hasKeyboardShortcut(.deepgramLive))
+}
