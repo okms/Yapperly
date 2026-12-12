@@ -311,6 +311,8 @@ final class Recorder {
           switch delivery {
           case .insert:
             shortcutResult = "Inserted"
+          case .insertedAndCopied:
+            shortcutResult = "Inserted and copied to clipboard"
           case .clipboard:
             shortcutResult = "Copied to clipboard · ⌘V to paste"
             notice = "Copied to clipboard. Press ⌘V to paste your dictation."

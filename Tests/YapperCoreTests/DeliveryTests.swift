@@ -3,17 +3,17 @@ import Testing
 import YapperCore
 
 @Test func onlyTheOriginalUnprotectedFieldMayReceiveTextOtherwiseCopy() {
-  #expect(
-    Delivery.choose(sameApp: true, sameField: true, secure: false, canInsert: true) == .insert)
-  #expect(
-    Delivery.choose(sameApp: false, sameField: true, secure: false, canInsert: true) == .clipboard)
-  #expect(
-    Delivery.choose(sameApp: true, sameField: false, secure: false, canInsert: true) == .clipboard)
-  #expect(Delivery.choose(sameApp: true, sameField: true, secure: true, canInsert: true) == .clipboard)
-  #expect(
-    Delivery.choose(sameApp: true, sameField: false, secure: false, canInsert: false) == .clipboard)
-  #expect(
-    Delivery.choose(sameApp: false, sameField: false, secure: false, canInsert: false) == .clipboard)
+  let cursor = CursorState(selection: NSRange(location: 0, length: 0), count: 0)
+  func destination(app: Bool = true, field: Bool = true, secure: Bool = false,
+                   original: CursorState? = nil) -> Delivery {
+    Delivery.choose(sameApp: app, sameField: field, secure: secure, original: original, current: cursor)
+  }
+  #expect(destination(original: cursor) == .insert)
+  #expect(destination(app: false, original: cursor) == .clipboard)
+  #expect(destination(field: false, original: cursor) == .clipboard)
+  #expect(destination(secure: true, original: cursor) == .clipboard)
+  #expect(destination() == .clipboard)
+  #expect(destination(app: false, field: false) == .clipboard)
 }
 
 @MainActor
@@ -23,6 +23,7 @@ private final class Editor: CursorDestination {
   var pasteAllowed = true
   var copyAllowed = true
   var newClipboardOwner = false
+  var canRestore = true
   var clipboard = "previous"
   var attempts = [String]()
 
@@ -41,15 +42,26 @@ private final class Editor: CursorDestination {
     clipboard = text
     return true
   }
-  func requestPaste() -> Bool {
+  func requestPaste(_ text: String) -> Bool {
+    guard text == clipboard else { return false }
     attempts.append("paste")
     return pasteAllowed
   }
   func ownsCopy(_ text: String) -> Bool { clipboard == text }
   func restoreClipboard() {
     attempts.append("restore")
+    guard canRestore else { return }
     clipboard = "previous"
   }
+}
+
+@MainActor @Test func confirmedPasteWithoutASnapshotDisclosesTheClipboardChange() async {
+  let target = Editor()
+  target.confirms = true
+  target.canRestore = false
+  let result = await Delivery.insert.perform("words", to: target, allowPaste: true)
+  #expect(result == .insertedAndCopied)
+  #expect(target.clipboard == "words")
 }
 
 @MainActor @Test func fallbackPasteRequiresFailedInsertionAndPermission() async {
@@ -141,4 +153,28 @@ private final class Editor: CursorDestination {
   editor.attempts = []
   #expect(await Delivery.insert.perform("text", to: editor, allowPaste: false) == .clipboard)
   #expect(!editor.attempts.contains("paste"))
+}
+
+@Test func anUnrelatedEditOrCollapsedSelectionIsNotInsertionProof() {
+  let before = CursorState(selection: NSRange(location: 5, length: 0), count: 9)
+  let elsewhere = CursorState(selection: NSRange(location: 0, length: 0), count: 11)
+  #expect(!before.confirms("hi", after: elsewhere, inserted: nil))
+  let selected = CursorState(selection: NSRange(location: 5, length: 2), count: 9)
+  let collapsed = CursorState(selection: NSRange(location: 7, length: 0), count: 9)
+  #expect(!selected.confirms("hi", after: collapsed, inserted: nil))
+  #expect(selected.confirms("hi", after: collapsed, inserted: "hi"))
+  #expect(!selected.confirms("hi", after: collapsed, inserted: "no"))
+  let countOnly = CursorState(selection: nil, count: 11)
+  #expect(before.confirms("hi", after: countOnly, inserted: nil))
+}
+
+@Test func movingTheCaretOrSelectingTextBeforeDeliveryFallsBackToCopy() {
+  let original = CursorState(selection: NSRange(location: 4, length: 0), count: 12)
+  func choice(_ now: CursorState) -> Delivery {
+    Delivery.choose(sameApp: true, sameField: true, secure: false, original: original, current: now)
+  }
+  #expect(choice(original) == .insert)
+  #expect(choice(.init(selection: NSRange(location: 1, length: 0), count: 12)) == .clipboard)
+  #expect(choice(.init(selection: NSRange(location: 4, length: 5), count: 12)) == .clipboard)
+  #expect(choice(.init(selection: original.selection, count: 13)) == .clipboard)
 }

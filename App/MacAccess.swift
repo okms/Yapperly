@@ -191,7 +191,7 @@
     private let pid: pid_t?
     private let field: AXUIElement?
     private let board: NSPasteboard
-    private var before: CursorState?
+    private let before: CursorState?
     private var originalCount = 0
     private var writtenCount: Int?
     private var previous: [NSPasteboardItem]?
@@ -205,8 +205,10 @@
       pid = app?.processIdentifier
       if let pid, let focus = Self.focused(pid), !Self.isSecure(focus) {
         field = focus
+        before = Self.state(of: focus)
       } else {
         field = nil
+        before = nil
       }
     }
 
@@ -247,7 +249,8 @@
           selection = NSRange(location: range.location, length: range.length)
         }
       }
-      let count = attribute(kAXNumberOfCharactersAttribute, of: field) as? Int
+      let count = (attribute(kAXNumberOfCharactersAttribute, of: field) as? Int)
+        .flatMap { $0 >= 0 ? $0 : nil }
       return CursorState(selection: selection, count: count)
     }
 
@@ -270,25 +273,29 @@
       return current
     }
 
-    func deliver(_ text: String) async -> Delivery {
-      originalCount = board.changeCount
+    private var destination: Delivery {
       let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
       let sameApp = pid != nil && front == pid
-      let current = sameApp ? pid.flatMap(Self.focused) : nil
-      let choice = Delivery.choose(
-        sameApp: sameApp,
-        sameField: field.map { original in current.map { CFEqual(original, $0) } ?? false } ?? false,
-        secure: current.map(Self.isSecure) ?? false, canInsert: field != nil)
-      return await choice.perform(text, to: self, allowPaste: MacAccess.pasteFallback)
+      guard sameApp, let pid, let field, let current = Self.focused(pid) else { return .clipboard }
+      let sameField = CFEqual(field, current)
+      let secure = Self.isSecure(current)
+      return Delivery.choose(
+        sameApp: sameApp, sameField: sameField, secure: secure, original: before,
+        current: sameField && !secure ? Self.state(of: current) : nil)
+    }
+
+    func deliver(_ text: String) async -> Delivery {
+      originalCount = board.changeCount
+      return await destination.perform(text, to: self, allowPaste: MacAccess.pasteFallback)
     }
 
     func requestInsertion(_ text: String) -> Bool {
-      guard let field = matchingField else { return false }
-      before = Self.state(of: field)
+      guard let field else { return false }
       var writable: DarwinBoolean = false
       let selected = kAXSelectedTextAttribute as CFString
       let check = AXUIElementIsAttributeSettable(field, selected, &writable)
       if check == .success && !writable.boolValue { return false }
+      guard destination == .insert else { return false }
       let result = AXUIElementSetAttributeValue(field, selected, text as CFString)
       // A timed-out editor may still complete the write. Do not send a second edit.
       return result == .success || result == .cannotComplete
@@ -303,9 +310,11 @@
         }
         guard let field = matchingField else { return false }
         let after = Self.state(of: field)
-        guard before.confirms(text, after: after, inserted: nil) else { continue }
+        guard after != before else { continue }
         // Ask only about the newly inserted range, never the document or surrounding text.
-        guard let start = before.selection?.location else { return true }
+        guard let start = before.selection?.location else {
+          return before.confirms(text, after: after, inserted: nil)
+        }
         var range = CFRange(location: start, length: text.utf16.count)
         var inserted: CFTypeRef?
         if let value = AXValueCreate(.cfRange, &range) {
@@ -319,7 +328,7 @@
 
     func copy(_ text: String, forPaste: Bool) -> Bool {
       guard board.changeCount == originalCount else { return false }
-      if forPaste { previous = snapshot() }
+      if forPaste && canPaste { previous = snapshot() }
       guard board.changeCount == originalCount else { return false }
       let cleared = board.clearContents()
       guard board.changeCount == cleared, board.setString(text, forType: .string) else {
@@ -335,22 +344,29 @@
         && board.changeCount == writtenCount
     }
 
-    func requestPaste() -> Bool {
-      guard let pid, let before, let field = matchingField, Self.state(of: field) == before,
-        let role = Self.attribute(kAXRoleAttribute, of: field) as? String,
-        [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole].contains(role),
+    private var canPaste: Bool {
+      guard let field, let role = Self.attribute(kAXRoleAttribute, of: field) as? String,
+        [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole].contains(role)
+      else { return false }
+      return destination == .insert
+    }
+
+    func requestPaste(_ text: String) -> Bool {
+      guard let pid,
         let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-        let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false),
-        board.changeCount == writtenCount, matchingField != nil
+        let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
       else { return false }
       down.flags = .maskCommand
       up.flags = .maskCommand
+      guard canPaste, ownsCopy(text) else { return false }
       down.postToPid(pid)
       up.postToPid(pid)
       return true
     }
 
     private func snapshot() -> [NSPasteboardItem]? {
+      // Never put up a clipboard-read prompt in front of the destination.
+      if #available(macOS 26.0, *), board.accessBehavior != .alwaysAllow { return nil }
       guard let items = board.pasteboardItems else { return nil }
       var snapshot = [NSPasteboardItem]()
       for item in items {

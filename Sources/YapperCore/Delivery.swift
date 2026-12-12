@@ -6,25 +6,26 @@ import Foundation
   func requestInsertion(_ text: String) -> Bool
   func confirmInsertion(_ text: String) async -> Bool
   func copy(_ text: String, forPaste: Bool) -> Bool
-  func requestPaste() -> Bool
+  func requestPaste(_ text: String) -> Bool
   func ownsCopy(_ text: String) -> Bool
   func restoreClipboard()
 }
 
 public enum Delivery: Sendable {
-  case insert, clipboard, review
+  case insert, insertedAndCopied, clipboard, review
   public static let defaultPasteFallback = true
 
-  public static func choose(sameApp: Bool, sameField: Bool, secure: Bool, canInsert: Bool)
-    -> Delivery
-  {
-    sameApp && sameField && !secure && canInsert ? .insert : .clipboard
+  public static func choose(
+    sameApp: Bool, sameField: Bool, secure: Bool, original: CursorState?, current: CursorState?
+  ) -> Delivery {
+    guard sameApp, sameField, !secure, let original, original == current else { return .clipboard }
+    return .insert
   }
 
   @MainActor public func perform(
     _ text: String, to target: any CursorDestination, allowPaste: Bool
   ) async -> Delivery {
-    guard self != .review, !Task.isCancelled,
+    guard self == .insert || self == .clipboard, !Task.isCancelled,
       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     else { return .review }
 
@@ -38,10 +39,13 @@ public enum Delivery: Sendable {
       }
     }
     guard !Task.isCancelled, target.copy(text, forPaste: tryPaste) else { return .review }
-    if tryPaste, target.ownsCopy(text), target.requestPaste(),
+    if tryPaste, target.ownsCopy(text), target.requestPaste(text),
       await target.confirmInsertion(text)
     {
-      if target.ownsCopy(text) { target.restoreClipboard() }
+      if target.ownsCopy(text) {
+        target.restoreClipboard()
+        if target.ownsCopy(text) { return .insertedAndCopied }
+      }
       return .insert
     }
     return target.ownsCopy(text) ? .clipboard : .review
@@ -62,11 +66,14 @@ public struct CursorState: Equatable, Sendable {
     guard !text.isEmpty, inserted == nil || inserted == text else { return false }
     let added = text.utf16.count
     let replaced = selection?.length ?? 0
+    var lengthChanged = false
     if let count, let newCount = after.count {
       guard newCount - count == added - replaced else { return false }
-      if count != newCount { return true }
+      lengthChanged = count != newCount
     }
-    guard let selection, let caret = after.selection, caret.length == 0 else { return false }
-    return selection != caret && caret.location - selection.location == added
+    guard let selection, let caret = after.selection else { return lengthChanged }
+    // A selection can collapse to its end without replacing anything.
+    if added == replaced && inserted == nil { return false }
+    return caret.length == 0 && caret.location - selection.location == added
   }
 }
