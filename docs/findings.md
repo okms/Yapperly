@@ -11,7 +11,6 @@ Direct Google experiments using generated speech established that both dedicated
 - [Live transcription](https://aistudio.google.com/docs/live-api/live-transcribe) uses prefixed resources, 16 kHz PCM and text output. Interim results are provisional. Smart transcription returns a cumulative replacement.
 - [Recorded audio](https://aistudio.google.com/docs/transcribe) uses Interactions. Support nested response steps and avoid storing the interaction.
 - [OpenAI audio](https://platform.openai.com/docs/guides/speech-to-text) accepts multipart audio. Compatible servers vary in authentication, model names and response formats.
-- [Apple keyboard extensions](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/CustomKeyboard.html) cannot record directly. Keep microphone capture in the containing app.
 
 ## Testing silence
 
@@ -37,8 +36,7 @@ The original Gemini discovery code removed every ID without a transcription subs
 
 ## Source behavior 0.4
 
-- Keyboard insertion is a one-time handoff. Previews are scoped to the same handoff identifier so changing one session cannot remove a newer session's preview. Undo verifies the full inserted text and saved context on both sides of the cursor before deleting.
-- Layout selection follows the host input language unless the keyboard user chooses a language. Norwegian Bokmål (`nb`) and Nynorsk (`nn`) remain distinguishable while using the shared Norwegian key arrangement.
+- Keyboard insertion is a one-time handoff. Previews are scoped to the same handoff identifier so changing one session cannot remove a newer session's preview.
 - Failed batch audio is retained in memory for five minutes and may be retried only with the original route and settings. Explicit cancellation invalidates the recording flow; background execution expiration attempts to preserve captured audio for this retry path.
 - Local Apple Speech requests require on-device recognition. If the OS lacks an available on-device recognizer for the locale, the operation fails clearly instead of changing the privacy boundary.
 - MCP input is read in bounded chunks and rejects oversized lines; malformed stored writing settings fall back to defaults. The MCP tool remains local and applies deterministic writing rules to input provided to the process.
@@ -48,6 +46,13 @@ The original Gemini discovery code removed every ID without a transcription subs
 
 - The MCP server could block on a short request until its caller closed stdin. The regression test leaves the pipe open and waits for a ping reply. The CLI now reads bounded chunks as they arrive and collects apply input through EOF or the first byte over the limit.
 - Direct insertion returned immediately on failure, so the optional Mac paste path was unreachable. The delivery tests exercise the order of attempts and preserve review when a paste aborts. Actual editor behavior still requires an Accessibility session.
-- Norwegian language tags beginning with `no` select Bokmål. Nordic layouts have room for eleven letters on each of the first two rows. Undo uses the document identifier and checks short text boundaries exactly.
 - Nearby messages are capped at 1,000,000 encoded bytes. A recording contains at most 19,200,000 bytes of 16 kHz mono PCM in complete 16-bit samples. The sender and receiver enforce the bounds. A later pairing cannot inherit an unfinished microphone transfer.
 - An expired iOS background task can interrupt only its own finishing take. Apple Speech checks include the separately enabled cleanup provider, which receives a sample sentence during an explicit connection test.
+
+## Voice keyboard, build 6
+
+[Apple’s keyboard guide](https://developer.apple.com/documentation/uikit/configuring-open-access-for-a-custom-keyboard) does not promise microphone access in extensions. [WebKit’s media permission delegate](https://developer.apple.com/documentation/webkit/wkuidelegate/webview(_:requestmediacapturepermissionfor:initiatedbyframe:type:decisionhandler:)) controls individual web origins. Availability in a keyboard must be tested on each supported iOS release.
+
+[Hex capture](https://github.com/anomalyco/hex/blob/dev/ios/HEXKeyboard/KeyboardWebCapture.swift) and [local recognition](https://github.com/anomalyco/hex/blob/dev/ios/HEXKeyboard/KeyboardLocalDictation.swift) demonstrate WebKit capture with local speech on iOS 26. [Hex’s other mode](https://github.com/anomalyco/hex/blob/dev/ios/docs/dictation.md) keeps a microphone session running in the host. [Spokenly](https://spokenly.app/docs/ios/keyboard) documents a voice layout whose keyboard communicates with the containing app for recording and transcription.
+
+Yapperly creates a transient local page only after a tap, restricts microphone access to that page and sends PCM to the native extension. The page cannot load network resources. Apple SpeechAnalyzer processes audio in memory. The host can prepare language assets and shares only the language identifier for this path. There is no idle microphone session. Existing provider recordings use a separate App Group handoff.

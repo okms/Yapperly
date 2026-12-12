@@ -36,11 +36,15 @@ If insertion fails, Yapperly normally copies the transcript. Enable **Paste when
 
 ### iPhone
 
-You can always copy text from the app. The optional keyboard supports typing, punctuation, emoji, language layouts, undo, dictation preview and one time transcript insertion. To use dictation, follow these steps.
+The optional Yapperly keyboard has one large dictation button. Use the globe to return to Apple’s keyboard for typing. Secure fields and some apps block third-party keyboards.
 
-1. Open **Settings → Apps → Yapperly → Keyboards**. Enable Yapperly and **Allow Full Access** so the app can share the transcript with the keyboard. If it’s missing, add it under **General → Keyboard → Keyboards → Add New Keyboard**.
-2. Tap **Start keyboard recording** in Yapperly. Wait for **Listening** before switching apps. The keyboard can’t start the microphone itself.
-3. Use the globe key to choose Yapperly, then finish and insert. Secure fields and some apps block third-party keyboards.
+1. In **Settings → Apps → Yapperly → Keyboards**, enable Yapperly and **Allow Full Access**. If missing, add it under **General → Keyboard → Keyboards → Add New Keyboard**.
+2. On iOS 26 or later, open **Yapperly → Settings → Access**. Choose your keyboard language (for example, `nb-NO`) and tap **Prepare keyboard dictation** to allow the microphone and install Apple speech support if needed.
+3. In a text field, hold the globe, choose Yapperly and tap **Dictate**. Wait for **Listening**, speak, then tap **Finish and insert**. Stay in that field until insertion finishes. Switching keyboards cancels a local take.
+
+Direct keyboard dictation is experimental. It uses Apple speech on the device for up to ten minutes, without the app’s cloud provider, cleanup or history. If microphone capture or the speech model is unavailable, use the app or Shortcuts.
+
+For your configured provider or iOS 18, start a keyboard recording in Yapperly or run **Toggle Yapperly Dictation** in Shortcuts. Select Yapperly with the globe, tap **Finish**, then **Insert**. This separate session lasts up to 90 seconds.
 
 For a nearby microphone or writing settings transfer, open **Dictation tools → Nearby devices** on both devices and select **Find nearby Yapperly devices**. Connect to the name shown on the other device and accept the pairing there. The receiver can review or discard the transfer before saving settings or starting transcription. Disconnecting discards pending transfers.
 

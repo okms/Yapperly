@@ -4,7 +4,7 @@
 
 - Speech, text, optional instructions and language hints go only to the selected endpoints. Live audio starts after setup acknowledgment. Cancel stops additional work, but it cannot retract already transmitted data. Google batch requests set `store` to false. Provider retention policies still apply.
 - API keys use the system Keychain. A compatible endpoint has its own account, keyed by the base URL. No automatic credential migration between URLs. To remove a previous key, enter that base again and choose Forget. Forget acts immediately. Provider models, language, base and instructions use ordinary app preferences. Keep sensitive material out of those fields.
-- The main app holds active recordings in memory. Optional local history stores audio and transcripts according to the chosen retention setting. Failed batch audio stays in memory for five minutes for explicit same-route retry. The iOS keyboard path uses a protected App Group file for control messages and the latest requested output. A result expires after two minutes. Suspended apps cannot guarantee deletion at that instant. Copying or pasting also places data under the control of the OS or destination app.
+- The main app holds active recordings in memory. Optional local history stores audio and transcripts according to the chosen retention setting. Failed batch audio stays in memory for five minutes for explicit same-route retry. Direct keyboard dictation keeps PCM in memory and uses on-device recognition. The app-started iOS keyboard path uses a protected App Group file for control messages and the latest requested output. A result expires after two minutes. Suspended apps cannot guarantee deletion at that instant. Copying or pasting also places data under the control of the OS or destination app.
 - Local Apple Speech requires an available on-device recognizer and does not fall back to network recognition. File import decodes locally; cloud transcription sends the decoded audio to the selected provider. Nearby device transfer is optional, explicitly paired, encrypted by the platform session and requires receiving-side acceptance.
 - The Mac shortcut checks the foreground process and, when accessible, the focused element. Some editors do not expose a writable selected-text attribute. Copy fallback replaces the current clipboard. Check Accessibility permissions again after changing a local signature.
 
@@ -22,6 +22,10 @@
 3. On a signed iPhone, exercise background recording, keyboard insertion, cancellation, expiry, interruptions and Full Access denial. Check insertion cannot repeat. Test protected fields.
 4. Test short and multi-turn speech, silence, word corrections, slow connections, text-provider failure and speech in the intended languages. Live completion uses a quiet interval after stream end because separate turn-completion events are not guaranteed. Check the final words before sending.
 5. Sign and notarize a Mac distribution build or provision iOS for the intended audience. The local builds are for development.
+
+## Direct keyboard checks on a physical iPhone
+
+On iOS 26 or later, enable Full Access and prepare a supported language. In an empty Notes field, select Yapperly and check that the microphone stays off until Dictate. Confirm the indicator appears, a short phrase inserts once after Finish, and Cancel or switching keyboards stops capture without insertion. Repeat offline and past 90 seconds. Check denied access, absent language assets, interruptions and switching documents before recognition returns. Separately check app-started Finish and Insert. A simulator build does not verify microphone behavior in a third-party keyboard.
 
 ## Onboarding checks
 
@@ -41,7 +45,7 @@ Provider tests used mock requests and events. The public Deepgram model endpoint
 
 ## Source checkpoint 0.4 (not yet a published binary)
 
-The current development source contains local speech, media import, history, failed batch retry, Mac meeting capture and insertion improvements, an optional typing keyboard, encrypted nearby phone microphone and writing settings transfer, Live Activities, App Intents and local CLI/MCP. Do not infer these features are present in the currently published 0.3.0 (3) binary.
+The current development source contains local speech, media import, history, failed batch retry, Mac meeting capture and insertion improvements, an optional voice keyboard, encrypted nearby phone microphone and writing settings transfer, Live Activities, App Intents and local CLI/MCP. Do not infer these features are present in the currently published 0.3.0 (3) binary.
 
 The follow-up passed 79 tests in the offline Swift 6.2 Linux container and 80 on macOS, including the Apple audio conversion test. CLI checks exercised open-pipe MCP replies, oversized-line recovery and the 64 KiB input boundary. Provider responses were simulated.
 

@@ -10,7 +10,7 @@
       <key>Title</key>
       <string>Dictation</string>
       <key>FooterText</key>
-      <string>To insert transcripts in other apps, open Keyboards and enable Yapperly and Allow Full Access. Start recording in the Yapperly app.</string>
+      <string>Open Keyboards and enable Yapperly and Allow Full Access. On iOS 26 or later, prepare a language in Yapperly, then tap Dictate on the keyboard. For your selected provider, start in Yapperly or Shortcuts.</string>
     </dict>
   </array>
 </dict>
