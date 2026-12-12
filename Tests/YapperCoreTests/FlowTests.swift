@@ -49,3 +49,20 @@ import YapperCore
     !Handoff(id: UUID(), stamp: now, action: .failed, text: String(repeating: "x", count: 513))
       .valid(at: now))
 }
+
+@Test func expirationOnlyInterruptsItsOwnFinishingSession() throws {
+  var flow = Flow()
+  let old = try flow.begin()
+  #expect(flow.started(old) == true)
+  #expect(flow.stop() == true)
+  #expect(flow.canExpire(old))
+  flow.cancel()
+  let next = try flow.begin()
+  #expect(!flow.canExpire(old))
+  #expect(!flow.canExpire(next))
+  #expect(flow.started(next) == true)
+  #expect(!flow.canExpire(next))
+  #expect(flow.stop() == true)
+  #expect(!flow.canExpire(old))
+  #expect(flow.canExpire(next))
+}

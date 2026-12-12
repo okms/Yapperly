@@ -22,6 +22,7 @@ public struct Flow: Sendable {
     phase = .finishing
     return true
   }
+  public func canExpire(_ token: UUID) -> Bool { phase == .finishing && id == token }
   public mutating func complete(_ token: UUID) -> Bool {
     guard phase == .finishing, id == token else { return false }
     cancel()
