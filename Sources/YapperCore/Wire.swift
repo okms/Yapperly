@@ -1,7 +1,8 @@
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 import Foundation
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
 
 public enum Event: Sendable, Equatable {
   case ready
@@ -82,7 +83,7 @@ public enum Wire {
     let id = try route.resolve(model)
     let audio = wav(pcm)
     switch route {
-    case .live: throw Problem("Live requires a WebSocket.")
+    case .live, .openAILive, .deepgramLive, .xaiLive: throw Problem("Live requires a WebSocket.")
     case .batch:
       let input = ["type": "audio", "mime_type": "audio/wav", "data": audio.base64EncodedString()]
       var body: Object = ["input": [input], "model": id, "store": false]
@@ -90,8 +91,30 @@ public enum Wire {
         body["generation_config"] = ["transcription_config": ["language_codes": [language]]]
       }
       return try post("https://generativelanguage.googleapis.com/v1beta/interactions", body)
-    case .compatible:
-      var request = URLRequest(url: try endpoint(base).appending(path: "audio/transcriptions"))
+    case .deepgramBatch:
+      var items = [
+        URLQueryItem(name: "model", value: id), URLQueryItem(name: "smart_format", value: "true"),
+      ]
+      if !language.isEmpty {
+        items.append(URLQueryItem(name: "language", value: language))
+      } else {
+        items.append(URLQueryItem(name: "detect_language", value: "true"))
+      }
+      var request = URLRequest(
+        url: URL(string: "https://api.deepgram.com/v1/listen")!.appending(queryItems: items))
+      request.httpMethod = "POST"
+      request.httpBody = audio
+      request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+      return request
+    case .openAIBatch, .xaiBatch, .compatible:
+      let url: URL
+      if route == .xaiBatch {
+        url = URL(string: "https://api.x.ai/v1/stt")!
+      } else {
+        url = try endpoint(route == .openAIBatch ? "https://api.openai.com/v1" : base).appending(
+          path: "audio/transcriptions")
+      }
+      var request = URLRequest(url: url)
       request.httpMethod = "POST"
       let boundary = UUID().uuidString
       request.setValue(
@@ -150,16 +173,27 @@ public enum Wire {
     return text
   }
 
+  private static func deepgramTranscript(_ data: Data) throws -> String {
+    guard let obj = try JSONSerialization.jsonObject(with: data) as? Object,
+      let results = obj["results"] as? Object,
+      let channels = results["channels"] as? [Object],
+      let alternatives = channels.first?["alternatives"] as? [Object],
+      let text = alternatives.first?["transcript"] as? String
+    else { throw Problem("Deepgram returned no transcription result.") }
+    return text
+  }
+
   static func validateConnection(_ data: Data, route: Route) throws {
     switch route {
-    case .live:
+    case .live, .openAILive, .deepgramLive, .xaiLive:
       throw Problem("Live transcription uses a WebSocket response.")
     case .batch:
       guard let object = try JSONSerialization.jsonObject(with: data) as? Object,
         object["status"] as? String == "completed",
         object["error"] == nil
       else { throw Problem("Gemini did not complete the transcription request.") }
-    case .compatible:
+    case .deepgramBatch: _ = try deepgramTranscript(data)
+    case .compatible, .openAIBatch, .xaiBatch:
       _ = try compatibleTranscript(data)
     }
   }
@@ -167,9 +201,11 @@ public enum Wire {
   static func recordingTranscript(_ data: Data, route: Route) throws -> String {
     let text: String
     switch route {
-    case .live: throw Problem("Live transcription uses a WebSocket response.")
+    case .live, .openAILive, .deepgramLive, .xaiLive:
+      throw Problem("Live transcription uses a WebSocket response.")
     case .batch: text = try transcript(data)
-    case .compatible: text = try compatibleTranscript(data)
+    case .deepgramBatch: text = try deepgramTranscript(data)
+    case .compatible, .openAIBatch, .xaiBatch: text = try compatibleTranscript(data)
     }
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       throw Problem("No speech was detected. Try speaking a little longer.")

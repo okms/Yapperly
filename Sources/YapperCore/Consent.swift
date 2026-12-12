@@ -29,12 +29,11 @@ public struct Consent: Sendable {
 extension Options {
   public var disclosure: String {
     let host = (try? Wire.endpoint(base).host()) ?? "your server"
+    let destination = route == .compatible ? host : route.provider
     var detail =
-      switch route {
-      case .live: "Audio streams to Google as you speak."
-      case .batch: "Audio goes to Google when you finish."
-      case .compatible: "Audio goes to \(host) when you finish."
-      }
+      route.isLive
+      ? "Audio streams to \(destination) as you speak."
+      : "Audio goes to \(destination) when you finish."
     if polish {
       detail +=
         " \(editor == .google ? "Google" : host) receives your transcript and cleanup instructions."
@@ -52,7 +51,7 @@ public struct ProviderDraft {
   public var route: Route {
     get { options.route }
     set {
-      if (options.route == .compatible) != (newValue == .compatible) { secret = "" }
+      if options.route.provider != newValue.provider { secret = "" }
       options.route = newValue
     }
   }

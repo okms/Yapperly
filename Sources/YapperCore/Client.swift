@@ -1,7 +1,8 @@
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 import Foundation
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
 
 private final class DirectOnly: NSObject, URLSessionTaskDelegate {
   func urlSession(
@@ -19,14 +20,16 @@ public enum Client {
     return URLSession(configuration: config, delegate: DirectOnly(), delegateQueue: nil)
   }()
 
-  static func authorize(_ request: URLRequest, key: String, google: Bool) throws -> URLRequest {
+  static func authorize(_ request: URLRequest, key: String, google: Bool, deepgram: Bool = false)
+    throws -> URLRequest
+  {
     let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !value.isEmpty, !value.contains(where: { $0.isWhitespace }) else {
       throw Problem("Enter an API key in Settings.")
     }
     var copy = request
     copy.setValue(
-      google ? value : "Bearer " + value,
+      google ? value : (deepgram ? "Token " : "Bearer ") + value,
       forHTTPHeaderField: google ? "x-goog-api-key" : "Authorization")
     return copy
   }
@@ -59,7 +62,10 @@ public enum Client {
   ) async throws -> String {
     let request = try Wire.recording(
       options.route, model: options.model, base: options.base, language: options.language, pcm: pcm)
-    let data = try await response(authorize(request, key: key, google: options.route == .batch))
+    let data = try await response(
+      authorize(
+        request, key: key, google: options.route == .batch,
+        deepgram: options.route == .deepgramBatch))
     if check {
       try Wire.validateConnection(data, route: options.route)
       return ""

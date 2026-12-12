@@ -1,14 +1,36 @@
 import Foundation
 
 public enum Route: String, Codable, CaseIterable, Sendable {
-  case live, batch, compatible
+  case live, batch, openAILive, openAIBatch, xaiLive, xaiBatch, deepgramLive, deepgramBatch,
+    compatible
+  public var isLive: Bool { [.live, .openAILive, .xaiLive, .deepgramLive].contains(self) }
+  public var provider: String {
+    switch self {
+    case .live, .batch: "Google"
+    case .openAILive, .openAIBatch: "OpenAI"
+    case .xaiLive, .xaiBatch: "xAI"
+    case .deepgramLive, .deepgramBatch: "Deepgram"
+    case .compatible: "Custom"
+    }
+  }
+  public var defaultModel: String {
+    switch self {
+    case .live: "gemini-transcribe-live-1"
+    case .batch: "gemini-transcribe-1"
+    case .openAILive: "gpt-live-transcribe"
+    case .openAIBatch: "gpt-transcribe"
+    case .xaiLive, .xaiBatch: "grok-voice-transcribe-2.0"
+    case .deepgramLive, .deepgramBatch: "nova-3"
+    case .compatible: "whisper-1"
+    }
+  }
   public func resolve(_ name: String) throws -> String {
     var id = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    if self != .compatible && id.hasPrefix("models/") { id.removeFirst(7) }
+    if (self == .live || self == .batch) && id.hasPrefix("models/") { id.removeFirst(7) }
     guard !id.isEmpty, !id.contains(where: { $0.isWhitespace }) else {
       throw Problem("Enter a model identifier without spaces.")
     }
-    if self == .compatible { return id }
+    if self != .live && self != .batch { return id }
     guard !id.contains("/") else { throw Problem("Use a bare Gemini ID or one models/ prefix.") }
     switch id.lowercased() {
     case "gemini-4-live":

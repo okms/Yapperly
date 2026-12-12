@@ -1,0 +1,61 @@
+import Foundation
+import Testing
+
+@testable import YapperCore
+
+@Test func modeSwitchAndKeyScope() throws {
+  var draft = ProviderDraft()
+  draft.secret = "google"
+  draft.route = .openAILive
+  #expect(draft.secret.isEmpty)
+  draft.secret = "openai"
+  draft.model = "custom-live"
+  draft.route = .openAIBatch
+  #expect(draft.secret == "openai")
+  #expect(draft.model == "gpt-transcribe")
+  draft.route = .xaiLive
+  #expect(draft.secret.isEmpty)
+  draft.route = .openAILive
+  #expect(draft.model == "custom-live")
+  #expect(draft.options.disclosure.contains("OpenAI"))
+  #expect(
+    try JSONDecoder().decode(Options.self, from: JSONEncoder().encode(draft.options))
+      == draft.options)
+}
+
+@Test func pinnedSpeechEndpoints() async throws {
+  for (route, target) in [
+    (Route.openAIBatch, "https://api.openai.com/v1/audio/transcriptions"),
+    (.xaiBatch, "https://api.x.ai/v1/stt"), (.deepgramBatch, "https://api.deepgram.com/v1/listen"),
+  ] {
+    var o = Options()
+    o.route = route
+    o.base = "https://custom.invalid/v1"
+    o.language = "en-US"
+    let audio = Data([0, 0])
+    let transcript = try await Client.batch(o, key: "mock", pcm: audio) { request in
+      #expect(request.url?.absoluteString.split(separator: "?").first.map(String.init) == target)
+      let token = route == .deepgramBatch ? "Token mock" : "Bearer mock"
+      #expect(request.value(forHTTPHeaderField: "Authorization") == token)
+      if route == .deepgramBatch {
+        #expect(request.httpBody == Wire.wav(audio))
+        #expect(request.url?.absoluteString.contains("model=nova-3") == true)
+        return Data(
+          #"{"results":{"channels":[{"alternatives":[{"transcript":"hello"},{"transcript":"wrong"}]}]}}"#
+            .utf8)
+      }
+      #expect(
+        String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains(route.defaultModel))
+      return Data(#"{"text":"hello"}"#.utf8)
+    }
+    #expect(transcript == "hello")
+  }
+}
+
+@Test func legacyOptions() throws {
+  let encoded = try JSONEncoder().encode(Options())
+  #expect(!String(decoding: encoded, as: UTF8.self).contains("customModels"))
+  let decoded = try JSONDecoder().decode(Options.self, from: encoded)
+  #expect(decoded.route == .live)
+  #expect(try decoded.account == "google")
+}
