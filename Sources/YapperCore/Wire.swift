@@ -119,9 +119,17 @@ public enum Wire {
 
   public static func transcript(_ data: Data) throws -> String {
     let obj = try JSONSerialization.jsonObject(with: data) as? Object
+    if let status = obj?["status"] as? String, status != "completed" {
+      throw Problem("The provider did not complete the transcription.")
+    }
     func extract(_ node: Any?) -> [String] {
       if let list = node as? [Any] { return list.flatMap(extract) }
       guard let dict = node as? Object else { return [] }
+      if let type = dict["type"] as? String,
+        ["user_input", "thought", "model_thought"].contains(type)
+      {
+        return []
+      }
       if let text = dict["text"] as? String ?? dict["transcript"] as? String { return [text] }
       return extract(dict["content"] ?? dict["parts"] ?? dict["outputs"] ?? dict["steps"])
     }

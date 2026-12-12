@@ -90,6 +90,7 @@ public actor StreamSession {
   }
 
   public func finish() async throws -> String {
+    guard ready else { throw Problem("Live connection unavailable.") }
     if let failure { throw failure }
     try await channel.send(Wire.json(["realtimeInput": ["audioStreamEnd": true]]))
     let end = ContinuousClock.now

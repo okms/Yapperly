@@ -30,9 +30,7 @@ final class Recorder {
   #endif
 
   func save(_ value: Options) throws {
-    _ = try value.route.resolve(value.model)
-    _ = try value.account
-    if value.polish { _ = try value.cleanupRequest("") }
+    try value.validate()
     UserDefaults.standard.set(try JSONEncoder().encode(value), forKey: "options")
     options = value
   }

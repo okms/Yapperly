@@ -41,3 +41,12 @@ actor MockSocket: Channel {
   try await stream.open(Options())
   await #expect(throws: Problem.self) { try await stream.finish() }
 }
+
+@Test func noTrafficAfterClose() async throws {
+  let mock = MockSocket([.ready])
+  let stream = StreamSession(channel: mock, timeout: .milliseconds(5))
+  try await stream.open(Options())
+  await stream.close()
+  await #expect(throws: Problem.self) { try await stream.finish() }
+  #expect(await mock.sent.count == 1)
+}

@@ -37,3 +37,23 @@ import YapperCore
     #expect(throws: Problem.self) { try Wire.endpoint(url) }
   }
 }
+
+@Test func batchUsesOnlyModelOutput() throws {
+  let reply = Data(
+    #"{"steps":[{"type":"user_input","content":[{"text":"do not echo"}]},{"type":"model_output","content":[{"text":"only this"}]}]}"#
+      .utf8)
+  #expect(try Wire.transcript(reply) == "only this")
+  #expect(throws: Problem.self) {
+    try Wire.transcript(Data(#"{"status":"failed","steps":[{"text":"ignore"}]}"#.utf8))
+  }
+}
+
+@Test func refuseSecretsInsideBase() {
+  for base in [
+    "https://api.example.com/v1?key=oops", "https://example.org/#abc", "https://x:y@other.test/",
+  ] {
+    var options = Options()
+    options.base = base
+    #expect(throws: Problem.self) { try options.validate() }
+  }
+}

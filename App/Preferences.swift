@@ -144,8 +144,8 @@ struct Preferences: View {
   }
   private func save() {
     do {
-      _ = try options.route.resolve(options.model)
-      if options.polish { _ = try options.cleanupRequest("") }
+      if !usesOther { options.base = recorder.options.base }
+      try options.validate()
       if usesOther && !other.isEmpty {
         guard try options.compatibleAccount == loadedBase else {
           throw Problem("Re-enter the key for this endpoint.")
@@ -166,6 +166,8 @@ struct Preferences: View {
     message = ""
     defer { checking = false }
     do {
+      _ = try options.route.resolve(options.model)
+      if options.polish { _ = try options.cleanupRequest("") }
       let secret = try key(options.account)
       if options.route == .live {
         _ = try options.route.resolve(options.model)

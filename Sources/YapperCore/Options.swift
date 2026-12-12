@@ -83,3 +83,10 @@ public struct Options: Codable, Sendable, Equatable {
     return result
   }
 }
+extension Options {
+  public func validate() throws {
+    _ = try route.resolve(model)
+    _ = try compatibleAccount
+    if polish { _ = try cleanupRequest("") }
+  }
+}
