@@ -16,7 +16,7 @@ Check the workflow before announcing a release. If a runner fails, inspect the d
 
 Restrict the GitHub Actions environment `testflight` to **tags** matching `testflight-*`. Limit release tag creation to trusted maintainers. Anyone able to push a matching tag can change the workflow on that tag. Use a required reviewer if write access is shared.
 
-Configure these environment secrets in GitHub before pushing a release tag.
+If App Store Connect shows **Request Access** under Users and Access → Integrations → App Store Connect API, the Account Holder must first [request API access](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/). Once enabled, configure these environment secrets in GitHub before pushing a release tag.
 
 - `APPLE_TEAM_ID` for the app, keyboard and Live Activity
 - `ASC_KEY_ID` and `ASC_ISSUER_ID` for a dedicated App Store Connect team API key
@@ -28,7 +28,7 @@ The team needs access to automatic provisioning for all three identifiers and cl
 
 1. Increment `CURRENT_PROJECT_VERSION` in `project.yml` for each upload. Regenerate with XcodeGen, commit both files and push to main.
 2. In GitHub Actions, **TestFlight → Run workflow** runs verification only. It checks the project version, Swift tests, Apple builds, embedded extensions and onboarding on a disposable simulator.
-3. From a clean checkout of the intended main commit, run the following once. For example, version 0.4.0 build 13 yields `testflight-0.4.0-13`.
+3. From a clean checkout of the intended main commit, run the following once. For example, version 0.4.0 build 14 yields `testflight-0.4.0-14`.
 
 ```sh
 tag=$(Scripts/testflight-tag.sh) && git tag -a "$tag" -m "$tag" && git push origin "refs/tags/$tag"
