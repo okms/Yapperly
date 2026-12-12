@@ -145,17 +145,17 @@ import YapperCore
   var flow = Flow()
   for _ in 0..<20 {
     let id = try flow.begin()
-    #expect(flow.started(id))
-    #expect(flow.stop())
+    #expect(flow.started(id) == true)
+    #expect(flow.stop() == true)
     flow.cancel()
     #expect(flow.phase == .idle)
-    #expect(!flow.complete(id))
+    #expect(flow.complete(id) == false)
   }
   let id = try flow.begin()
-  #expect(flow.started(id))
-  #expect(flow.stop())
-  #expect(flow.beginDelivery(id))
-  #expect(flow.complete(id))
+  #expect(flow.started(id) == true)
+  #expect(flow.stop() == true)
+  #expect(flow.beginDelivery(id) == true)
+  #expect(flow.complete(id) == true)
 }
 
 @Test func silentUpload() {
