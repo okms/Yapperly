@@ -77,3 +77,15 @@ public struct CursorState: Equatable, Sendable {
     return caret.length == 0 && caret.location - selection.location == added
   }
 }
+
+public enum ClipboardSnapshot {
+  /// A promised format may never materialize. Keep all readable formats in their original order.
+  /// An empty board can be restored by clearing it. An unreadable board cannot.
+  public static func readable<Format>(_ items: [[(Format, Data?)]]) -> [[(Format, Data)]]? {
+    let snapshot = items.compactMap { item -> [(Format, Data)]? in
+      let available = item.compactMap { type, data in data.map { (type, $0) } }
+      return available.isEmpty ? nil : available
+    }
+    return snapshot.isEmpty && !items.isEmpty ? nil : snapshot
+  }
+}

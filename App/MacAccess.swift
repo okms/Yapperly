@@ -368,22 +368,18 @@
       // Never put up a clipboard-read prompt in front of the destination.
       if #available(macOS 26.0, *), board.accessBehavior != .alwaysAllow { return nil }
       guard let items = board.pasteboardItems else { return nil }
-      var snapshot = [NSPasteboardItem]()
-      for item in items {
+      let formats = items.map { item in item.types.map { ($0, item.data(forType: $0)) } }
+      return ClipboardSnapshot.readable(formats)?.map { item in
         let saved = NSPasteboardItem()
-        for type in item.types {
-          guard let data = item.data(forType: type), saved.setData(data, forType: type)
-          else { return nil }
-        }
-        snapshot.append(saved)
+        for (type, data) in item { saved.setData(data, forType: type) }
+        return saved
       }
-      return snapshot
     }
 
     func restoreClipboard() {
-      guard let previous else { return }
-      board.clearContents()
-      if !previous.isEmpty { board.writeObjects(previous) }
+      guard let previous, writtenCount == nil || writtenCount == board.changeCount else { return }
+      let cleared = board.clearContents()
+      if !previous.isEmpty, board.changeCount == cleared { board.writeObjects(previous) }
     }
   }
 

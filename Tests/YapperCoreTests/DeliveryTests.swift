@@ -178,3 +178,17 @@ private final class Editor: CursorDestination {
   #expect(choice(.init(selection: NSRange(location: 4, length: 5), count: 12)) == .clipboard)
   #expect(choice(.init(selection: original.selection, count: 13)) == .clipboard)
 }
+
+@Test func unreadableClipboardFormatsDoNotDiscardOtherItemsOrPlainText() throws {
+  let first = Data("first".utf8)
+  let second = Data("second".utf8)
+  let archived = try #require(ClipboardSnapshot.readable([
+    [("plain", first), ("promised", nil)], [("missing", nil)], [("plain", second)]
+  ]))
+  #expect(archived.count == 2)
+  #expect(archived.map { $0.map { $0.0 } } == [["plain"], ["plain"]])
+  #expect(archived.map { $0.map { $0.1 } } == [[first], [second]])
+  #expect(ClipboardSnapshot.readable([[("missing", nil)]]) == nil)
+  let empty: [[(String, Data?)]] = []
+  #expect(ClipboardSnapshot.readable(empty)?.isEmpty == true)
+}
