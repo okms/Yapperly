@@ -64,3 +64,13 @@ private final class CLITestBundle: NSObject {}
   }
 }
 #endif
+
+#if os(macOS) || os(Linux)
+@Test func phoneDeclaresSystemOnlyEncryption() throws {
+  let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+  let data = try Data(contentsOf: root.appendingPathComponent("Config/Phone.plist"))
+  let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+  #expect(info?["ITSAppUsesNonExemptEncryption"] as? Bool == false)
+}
+#endif

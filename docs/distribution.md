@@ -41,3 +41,5 @@ For a manual upload, archive YapperlyPhone for a generic iOS device with automat
 ### After upload
 
 Check processing and export compliance in TestFlight. Verify the internal group's automatic distribution or add the build manually. Add it to the existing external group and submit for TestFlight review if prompted. Confirm **Testing** for that group before retiring a previous working build. The upload job does not change group assignments, issue public invitations or submit an App Store release.
+
+The phone app declares `ITSAppUsesNonExemptEncryption=false` for the current use of operating-system encryption. Before adding cryptography or a dependency that implements it, reassess the [Apple export requirements](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations) and update the declaration and checks as needed.

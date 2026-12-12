@@ -25,6 +25,7 @@ for folder in .build/Phone/Build/Products/Debug-iphonesimulator .build/ReleasePh
   test -s "$keyboard/YapperlyKeyboard"
   test -s "$app/PlugIns/YapperlyActivity.appex/YapperlyActivity"
   test "$(plutil -extract NSSupportsLiveActivities raw "$app/Info.plist")" = true
+  test "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$app/Info.plist")" = false
   plutil -extract NSSpeechRecognitionUsageDescription raw "$app/Info.plist" >/dev/null
   plutil -extract NSBonjourServices.0 raw "$app/Info.plist" >/dev/null
   plutil -lint "$app/Settings.bundle/Root.plist" >/dev/null
