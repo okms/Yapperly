@@ -4,111 +4,391 @@ import YapperCore
 @MainActor final class KeyboardController: UIInputViewController {
   private let action = UIButton(type: .system)
   private let cancel = UIButton(type: .system)
-  private let caption = UILabel()
+  private let status = UILabel()
+  private let preview = UILabel()
+  private let shift = UIButton(type: .system)
+  private let symbol = UIButton(type: .system)
+  private let space = UIButton(type: .system)
   private var poll: Task<Void, Never>?
   private var current: Handoff?
+  private var shifted = true
+  private var symbols = false
+  private var emojiMode = false
+  private var lastInsert = ""
+  private var lastUndoCount = 0
+  private var restoreOnUndo = ""
+  private var letterButtons: [UIButton] = []
 
   override func viewDidLoad() {
     super.viewDidLoad()
+    view.backgroundColor = .secondarySystemBackground
+    configureControls()
+    buildKeyboard()
+  }
+
+  private func configureControls() {
     let globe = UIButton(type: .system)
     globe.setImage(UIImage(systemName: "globe"), for: .normal)
+    globe.accessibilityLabel = "Switch keyboard"
     globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
-    let erase = UIButton(type: .system)
-    erase.setImage(UIImage(systemName: "delete.left"), for: .normal)
-    erase.addAction(
-      UIAction { [weak self] _ in self?.textDocumentProxy.deleteBackward() }, for: .touchUpInside)
-    cancel.setImage(UIImage(systemName: "xmark.circle"), for: .normal)
-    cancel.accessibilityLabel = "Cancel Yapperly recording"
+    let emoji = UIButton(type: .system)
+    emoji.setTitle("☺︎", for: .normal)
+    emoji.accessibilityLabel = "Emoji keyboard"
+    emoji.addAction(
+      UIAction { [weak self] _ in
+        guard let self else { return }
+        self.emojiMode.toggle()
+        self.symbols = false
+        self.refreshKeys()
+      }, for: .touchUpInside)
+    emoji.widthAnchor.constraint(equalToConstant: 34).isActive = true
+    cancel.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
+    cancel.accessibilityLabel = "Cancel dictation"
     cancel.addAction(UIAction { [weak self] _ in self?.cancelRecording() }, for: .touchUpInside)
-    caption.font = .preferredFont(forTextStyle: .subheadline)
-    caption.numberOfLines = 2
-    caption.textAlignment = .center
+    status.font = .preferredFont(forTextStyle: .caption1)
+    status.textAlignment = .center
+    status.numberOfLines = 1
+    status.adjustsFontForContentSizeCategory = true
+    preview.font = .preferredFont(forTextStyle: .caption1)
+    preview.textAlignment = .center
+    preview.numberOfLines = 2
+    preview.textColor = .secondaryLabel
+    preview.adjustsFontForContentSizeCategory = true
     action.configuration = .filled()
     action.configuration?.cornerStyle = .capsule
     action.configuration?.baseBackgroundColor = .systemIndigo
     action.addTarget(self, action: #selector(tap), for: .touchUpInside)
-    let row = UIStackView(arrangedSubviews: [globe, cancel, action, erase])
-    row.spacing = 18
-    let stack = UIStackView(arrangedSubviews: [caption, row])
+    let head = UIStackView(arrangedSubviews: [globe, emoji, status, cancel, action])
+    head.axis = .horizontal
+    head.alignment = .center
+    head.spacing = 8
+    head.translatesAutoresizingMaskIntoConstraints = false
+    let stack = UIStackView(arrangedSubviews: [head, preview])
     stack.axis = .vertical
-    stack.spacing = 16
+    stack.spacing = 3
     stack.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(stack)
-    let height = view.heightAnchor.constraint(equalToConstant: 168)
-    height.priority = .defaultHigh
-    let cancelWidth = cancel.widthAnchor.constraint(equalToConstant: 44)
-    cancelWidth.priority = UILayoutPriority(999)
     NSLayoutConstraint.activate([
-      height, stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-      stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
-      stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
-      globe.widthAnchor.constraint(equalToConstant: 44),
-      erase.widthAnchor.constraint(equalToConstant: 44),
-      cancelWidth,
-      action.heightAnchor.constraint(equalToConstant: 50),
+      stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 4),
+      stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+      stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+      globe.widthAnchor.constraint(equalToConstant: 34),
+      cancel.widthAnchor.constraint(equalToConstant: 34),
+      action.heightAnchor.constraint(equalToConstant: 34),
     ])
+    controlsStack = stack
   }
+  private var controlsStack: UIStackView!
+
+  private func buildKeyboard() {
+    let alphabet = alphabetRows()
+    let row1 = makeLetters(Array(alphabet.0))
+    let row2 = makeLetters(Array(alphabet.1))
+    let row3 = UIStackView()
+    row3.axis = .horizontal
+    row3.spacing = 4
+    shift.setTitle("⇧", for: .normal)
+    shift.accessibilityLabel = "Shift"
+    shift.addAction(
+      UIAction { [weak self] _ in
+        self?.shifted.toggle()
+        self?.refreshKeys()
+      }, for: .touchUpInside)
+    styleKey(shift, prominent: true)
+    row3.addArrangedSubview(shift)
+    row3.addArrangedSubview(makeLetters(Array(alphabet.2)))
+    let remove = UIButton(type: .system)
+    remove.setTitle("⌫", for: .normal)
+    remove.accessibilityLabel = "Delete backward"
+    remove.addAction(
+      UIAction { [weak self] _ in
+        self?.textDocumentProxy.deleteBackward()
+        self?.lastInsert = ""
+        self?.lastUndoCount = 0
+        self?.restoreOnUndo = ""
+      }, for: .touchUpInside)
+    styleKey(remove, prominent: true)
+    row3.addArrangedSubview(remove)
+    row3.arrangedSubviews[1].setContentHuggingPriority(.defaultLow, for: .horizontal)
+    shift.widthAnchor.constraint(equalTo: row3.widthAnchor, multiplier: 0.11).isActive = true
+    remove.widthAnchor.constraint(equalTo: shift.widthAnchor).isActive = true
+
+    let row4 = UIStackView()
+    row4.axis = .horizontal
+    row4.spacing = 4
+    symbol.setTitle("123", for: .normal)
+    symbol.accessibilityLabel = "Switch to numbers and symbols"
+    symbol.addAction(
+      UIAction { [weak self] _ in
+        self?.symbols.toggle()
+        self?.refreshKeys()
+      }, for: .touchUpInside)
+    styleKey(symbol, prominent: true)
+    let undo = UIButton(type: .system)
+    undo.setTitle("Undo", for: .normal)
+    undo.accessibilityLabel = "Undo last keyboard input"
+    undo.addAction(UIAction { [weak self] _ in self?.undoLastInput() }, for: .touchUpInside)
+    styleKey(undo, prominent: true)
+    space.setTitle("space", for: .normal)
+    space.accessibilityLabel = "Space"
+    space.addAction(UIAction { [weak self] _ in self?.insert(" ") }, for: .touchUpInside)
+    styleKey(space)
+    let comma = UIButton(type: .system)
+    comma.setTitle(",", for: .normal)
+    comma.addAction(UIAction { [weak self] _ in self?.insertPunctuation(",") }, for: .touchUpInside)
+    styleKey(comma)
+    let period = UIButton(type: .system)
+    period.setTitle(".", for: .normal)
+    period.addAction(
+      UIAction { [weak self] _ in self?.insertPunctuation(".") }, for: .touchUpInside)
+    styleKey(period)
+    let enter = UIButton(type: .system)
+    enter.setTitle("↵", for: .normal)
+    enter.accessibilityLabel = "Return"
+    enter.addAction(UIAction { [weak self] _ in self?.insert("\n") }, for: .touchUpInside)
+    styleKey(enter, prominent: true)
+    [symbol, undo, comma, space, period, enter].forEach(row4.addArrangedSubview)
+    symbol.widthAnchor.constraint(equalTo: row4.widthAnchor, multiplier: 0.14).isActive = true
+    undo.widthAnchor.constraint(equalTo: row4.widthAnchor, multiplier: 0.13).isActive = true
+    comma.widthAnchor.constraint(equalTo: row4.widthAnchor, multiplier: 0.08).isActive = true
+    period.widthAnchor.constraint(equalTo: comma.widthAnchor).isActive = true
+    enter.widthAnchor.constraint(equalTo: symbol.widthAnchor).isActive = true
+    space.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+    for row in [row1, row2, row3, row4] {
+      row.translatesAutoresizingMaskIntoConstraints = false
+      row.heightAnchor.constraint(equalToConstant: 39).isActive = true
+    }
+    let keys = UIStackView(arrangedSubviews: [row1, row2, row3, row4])
+    keys.axis = .vertical
+    keys.spacing = 5
+    keys.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(keys)
+    NSLayoutConstraint.activate([
+      keys.topAnchor.constraint(equalTo: controlsStack.bottomAnchor, constant: 5),
+      keys.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
+      keys.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
+      keys.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -5),
+    ])
+    let preferredHeight = view.heightAnchor.constraint(
+      equalToConstant: traitCollection.horizontalSizeClass == .regular ? 286 : 246)
+    preferredHeight.priority = .defaultHigh
+    preferredHeight.isActive = true
+    refreshKeys()
+  }
+
+  private func alphabetRows() -> (String, String, String) {
+    let language =
+      (textDocumentProxy.documentInputMode?.primaryLanguage ?? textInputMode?.primaryLanguage
+      ?? "en").lowercased()
+    if language.hasPrefix("fr") { return ("azertyuiop", "qsdfghjklm", "wxcvbn") }
+    if language.hasPrefix("de") { return ("qwertzuiop", "asdfghjkl", "yxcvbnm") }
+    if language.hasPrefix("es") { return ("qwertyuiop", "asdfghjklñ", "zxcvbnm") }
+    if language.hasPrefix("it") { return ("qwertyuiop", "asdfghjkl", "zxcvbnm") }
+    if language.hasPrefix("no") { return ("qwertyuiop", "asdfghjklæ", "øzxcvbnmå") }
+    if language.hasPrefix("da") { return ("qwertyuiop", "asdfghjklæ", "øzxcvbnm") }
+    if language.hasPrefix("sv") { return ("qwertyuiop", "asdfghjklö", "äzxcvbnmå") }
+    return ("qwertyuiop", "asdfghjkl", "zxcvbnm")
+  }
+
+  private func makeLetters(_ letters: [Character]) -> UIStackView {
+    let stack = UIStackView()
+    stack.axis = .horizontal
+    stack.spacing = 3
+    for letter in letters {
+      let key = UIButton(type: .system)
+      key.accessibilityLabel = String(letter)
+      key.addAction(
+        UIAction { [weak self, weak key] _ in
+          guard let self else { return }
+          let title = key?.currentTitle ?? String(letter)
+          self.insert(title)
+          if self.shifted {
+            self.shifted = false
+            self.refreshKeys()
+          }
+        }, for: .touchUpInside)
+      styleKey(key)
+      stack.addArrangedSubview(key)
+      key.widthAnchor.constraint(greaterThanOrEqualToConstant: 18).isActive = true
+      letterButtons.append(key)
+    }
+    return stack
+  }
+  private func styleKey(_ button: UIButton, prominent: Bool = false) {
+    button.titleLabel?.font = .systemFont(ofSize: prominent ? 15 : 17, weight: .regular)
+    button.backgroundColor = prominent ? .tertiarySystemFill : .systemBackground
+    button.layer.cornerRadius = 5
+    button.layer.shadowColor = UIColor.black.cgColor
+    button.layer.shadowOpacity = 0.12
+    button.layer.shadowRadius = 0.5
+    button.layer.shadowOffset = CGSize(width: 0, height: 1)
+    button.setTitleColor(.label, for: .normal)
+  }
+  private func refreshKeys() {
+    let alphabet = alphabetRows()
+    let letters = (Array(alphabet.0) + Array(alphabet.1) + Array(alphabet.2)).map(String.init)
+    let map =
+      emojiMode
+      ? [
+        "😀", "😂", "🙂", "😉", "😍", "🥰", "😎", "🤔", "😴", "😢", "😭", "😡", "👍", "👎", "👏", "🙏", "❤️", "🔥",
+        "🎉", "💯", "✨", "🙌", "🤝", "✅", "❌", "👋",
+      ]
+      : symbols ? Array("1234567890@#$&-+()/\\\"':;!?".map(String.init)) : letters
+    for (index, key) in letterButtons.enumerated() where index < map.count {
+      let value = map[index]
+      key.setTitle(shifted && !symbols ? value.uppercased() : value, for: .normal)
+      key.accessibilityLabel =
+        emojiMode ? "Emoji \(value)" : symbols ? value : (shifted ? value.uppercased() : value)
+    }
+    symbol.setTitle(symbols ? "ABC" : "123", for: .normal)
+    shift.alpha = symbols ? 0.45 : 1
+  }
+  private func insert(_ text: String) {
+    if text == " ",
+      let previous = textDocumentProxy.documentContextBeforeInput?.reversed().first(where: {
+        !$0.isWhitespace
+      }), ".!?…".contains(previous)
+    {
+      shifted = true
+      refreshKeys()
+    }
+    textDocumentProxy.insertText(text)
+    lastInsert += text
+    lastUndoCount += text.count
+    restoreOnUndo = ""
+  }
+  private func insertPunctuation(_ mark: String) {
+    let change = KeyboardText.punctuation(
+      mark, before: textDocumentProxy.documentContextBeforeInput)
+    restoreOnUndo = String(
+      textDocumentProxy.documentContextBeforeInput?.suffix(change.remove) ?? "")
+    for _ in 0..<change.remove { textDocumentProxy.deleteBackward() }
+    textDocumentProxy.insertText(change.insert)
+    lastInsert = change.insert
+    lastUndoCount = change.insert.count
+    shifted = [".", "?", "!"].contains(mark)
+    refreshKeys()
+  }
+  private func insertDictation(_ text: String) {
+    let value = KeyboardText.dictation(text, before: textDocumentProxy.documentContextBeforeInput)
+    textDocumentProxy.insertText(value)
+    lastInsert = value
+    lastUndoCount = value.count
+    restoreOnUndo = ""
+  }
+  private func undoLastInput() {
+    guard lastUndoCount > 0 else { return }
+    let suffix = String(lastInsert.suffix(12))
+    guard let before = textDocumentProxy.documentContextBeforeInput, before.hasSuffix(suffix) else {
+      status.text = "Undo unavailable because the cursor moved."
+      lastInsert = ""
+      lastUndoCount = 0
+      restoreOnUndo = ""
+      return
+    }
+    for _ in 0..<lastUndoCount { textDocumentProxy.deleteBackward() }
+    if !restoreOnUndo.isEmpty { textDocumentProxy.insertText(restoreOnUndo) }
+    lastInsert = ""
+    lastUndoCount = 0
+    restoreOnUndo = ""
+  }
+
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
     poll?.cancel()
     poll = Task { [weak self] in
       while !Task.isCancelled {
         self?.refresh()
-        try? await Task.sleep(for: .milliseconds(300))
+        try? await Task.sleep(for: .milliseconds(250))
       }
     }
   }
   override func viewWillDisappear(_ animated: Bool) {
     poll?.cancel()
     current = nil
-    caption.text = nil
+    preview.text = nil
     super.viewWillDisappear(animated)
+  }
+  override func textDidChange(_ textInput: UITextInput?) {
+    super.textDidChange(textInput)
+    refreshKeys()
   }
   private func refresh() {
     current = hasFullAccess ? Bridge.read() : nil
     action.isEnabled = false
+    cancel.isHidden = true
+    preview.isHidden = true
     switch current?.action {
     case .recording:
-      caption.text = "Yapperly is listening"
-      action.setTitle("Finish dictation", for: .normal)
+      let draft = current.flatMap { Bridge.readPreview($0.id) }
+      status.text = draft?.isEmpty == false ? "Listening · live words" : "Listening · speak now"
+      preview.text = draft
+      preview.isHidden = draft?.isEmpty != false
+      action.setTitle("Finish", for: .normal)
       action.isEnabled = true
       cancel.isHidden = false
-    case .stop, .waiting:
-      caption.text = "Yapperly"
-      action.setTitle("Transcribing…", for: .normal)
-      cancel.isHidden = true
+    case .stop:
+      status.text = "Stopping…"
+      action.setTitle("Please wait", for: .normal)
+    case .waiting:
+      status.text = "Transcribing…"
+      action.setTitle("Please wait", for: .normal)
     case .deliver:
-      caption.text = current?.text
-      action.setTitle("Insert transcript", for: .normal)
+      status.text = "Ready to insert"
+      preview.text = current?.text
+      preview.isHidden = false
+      action.setTitle("Insert", for: .normal)
       action.isEnabled = true
-      cancel.isHidden = true
+    case .failed:
+      status.text = current?.text ?? "Dictation failed. Open Yapperly to try again."
+      action.setTitle("Open Yapperly", for: .normal)
+      action.isEnabled = true
     default:
-      caption.text =
+      status.text =
         hasFullAccess
-        ? "Start Keyboard recording in Yapperly, then return here."
-        : "Allow Full Access to share a transcript with Yapperly."
-      action.setTitle("Yapperly", for: .normal)
-      cancel.isHidden = true
+        ? "Open Yapperly → Keyboard guide → Start keyboard recording."
+        : "Enable Allow Full Access in Settings, then open Yapperly to start dictation."
+      action.setTitle("Open Yapperly", for: .normal)
+      action.isEnabled = hasFullAccess
     }
   }
   @objc private func tap() {
-    guard let current, let fresh = Bridge.read(), fresh.id == current.id,
-      fresh.action == current.action
-    else {
+    guard let current else {
+      if !hasFullAccess { return }
+      openYapperly()
+      return
+    }
+    guard let fresh = Bridge.read(), fresh.id == current.id, fresh.action == current.action else {
       refresh()
       return
     }
     switch current.action {
-    case .recording: try? Bridge.send(Handoff(id: current.id, action: .stop))
+    case .recording:
+      do { try Bridge.send(Handoff(id: current.id, action: .stop)) } catch {
+        status.text = "Couldn’t finish. Tap again or cancel."
+      }
     case .deliver:
       guard let delivery = Bridge.claimDelivery(current.id) else {
         refresh()
         return
       }
-      textDocumentProxy.insertText(delivery.text)
+      insertDictation(delivery.text)
+      refresh()
+    case .failed:
+      Bridge.clear()
+      openYapperly()
     default: break
     }
-    refresh()
+  }
+  private func openYapperly() {
+    guard let url = URL(string: "yapperly://keyboard") else { return }
+    extensionContext?.open(url) { [weak self] opened in
+      Task { @MainActor in
+        guard !opened else { return }
+        self?.status.text = "Open Yapperly → Keyboard guide → Start keyboard recording."
+      }
+    }
   }
   private func cancelRecording() {
     guard let current, current.action == .recording,
@@ -117,7 +397,9 @@ import YapperCore
       refresh()
       return
     }
-    try? Bridge.send(Handoff(id: current.id, action: .cancel))
+    do { try Bridge.send(Handoff(id: current.id, action: .cancel)) } catch {
+      status.text = "Couldn’t cancel. Try again."
+    }
     refresh()
   }
 }

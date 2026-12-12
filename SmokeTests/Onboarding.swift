@@ -93,4 +93,49 @@ final class Onboarding: XCTestCase {
       throw XCTSkip("Use a fresh, disposable simulator.")
     #endif
   }
+
+  func testHistoryAndWritingTools() throws {
+    #if targetEnvironment(simulator)
+      let app = XCUIApplication()
+      continueAfterFailure = false
+      app.launch()
+      let later = app.buttons["Later"]
+      if later.waitForExistence(timeout: 3) { later.tap() }
+      let tools = app.buttons["Dictation tools"]
+      XCTAssertTrue(tools.waitForExistence(timeout: 8))
+      tools.tap()
+      app.buttons["Writing presets and dictionary"].tap()
+      XCTAssertTrue(app.navigationBars["Writing"].waitForExistence(timeout: 5))
+      XCTAssertTrue(app.staticTexts["Word replacements"].exists)
+      XCTAssertTrue(app.staticTexts["On-device dictionary"].exists)
+      let preset = app.buttons["New preset"]
+      let addPreset = app.buttons["Add preset"]
+      XCTAssertTrue(addPreset.exists)
+      addPreset.tap()
+      XCTAssertTrue(preset.waitForExistence(timeout: 3))
+      preset.tap()
+      let name = app.textFields.matching(identifier: "Name").firstMatch
+      XCTAssertTrue(name.waitForExistence(timeout: 3))
+      name.tap()
+      name.press(forDuration: 1.1)
+      if app.menuItems["Select All"].exists { app.menuItems["Select All"].tap() }
+      name.typeText("UI test preset")
+      app.buttons["Save"].tap()
+
+      tools.tap()
+      app.buttons["History"].tap()
+      XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 5))
+      XCTAssertTrue(
+        app.staticTexts[
+          "Keep the last 30 results. Turning this off stops future saves. Delete existing entries below."
+        ].exists)
+      let done = app.buttons["Done"]
+      XCTAssertTrue(done.exists)
+      done.tap()
+      XCTAssertTrue(tools.waitForExistence(timeout: 3))
+      app.terminate()
+    #else
+      throw XCTSkip("Use an iOS simulator.")
+    #endif
+  }
 }

@@ -38,3 +38,14 @@ import YapperCore
   #expect(!job.valid(at: now.addingTimeInterval(121)))
   #expect(!job.valid(at: now.addingTimeInterval(-60)))
 }
+
+@Test func keyboardHandoffFailureIsShortAndUserFacing() {
+  let now = Date()
+  #expect(
+    Handoff(id: UUID(), stamp: now, action: .failed, text: "The provider timed out.").valid(at: now)
+  )
+  #expect(!Handoff(id: UUID(), stamp: now, action: .failed, text: " ").valid(at: now))
+  #expect(
+    !Handoff(id: UUID(), stamp: now, action: .failed, text: String(repeating: "x", count: 513))
+      .valid(at: now))
+}

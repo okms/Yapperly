@@ -10,6 +10,14 @@
       return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
         .appending(path: "handoff.json")
     }
+    private static var previewFile: URL? {
+      file?.deletingLastPathComponent().appending(path: "preview.json")
+    }
+    private struct Preview: Codable {
+      let id: UUID
+      let stamp: Date
+      let text: String
+    }
     private static func claimFile(_ id: UUID) -> URL? {
       file?.deletingLastPathComponent().appending(path: "claim-\(id.uuidString).json")
     }
@@ -32,6 +40,51 @@
       values.isExcludedFromBackup = true
       try? url.setResourceValues(values)
     }
+    static func preview(_ id: UUID, text: String) {
+      guard let previewFile, text.utf8.count <= 4096 else { return }
+      let value = Preview(id: id, stamp: Date(), text: text)
+      guard let data = try? JSONEncoder().encode(value) else { return }
+      try? data.write(to: previewFile, options: [.atomic, .completeFileProtection])
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      var location = previewFile
+      try? location.setResourceValues(values)
+    }
+    static func invalidatePreview(_ id: UUID) {
+      guard let previewFile, let data = try? Data(contentsOf: previewFile),
+        let value = try? JSONDecoder().decode(Preview.self, from: data), value.id == id
+      else { return }
+      try? FileManager.default.removeItem(at: previewFile)
+    }
+    static func readPreview(_ id: UUID) -> String? {
+      guard let previewFile, let data = try? Data(contentsOf: previewFile),
+        let value = try? JSONDecoder().decode(Preview.self, from: data),
+        value.id == id, (0..<30).contains(Date().timeIntervalSince(value.stamp))
+      else { return nil }
+      return value.text
+    }
+    static func invalidateDelivery(_ id: UUID) {
+      guard let file else { return }
+      let claim = file.deletingLastPathComponent().appending(
+        path: "invalidate-\(id.uuidString).json")
+      do { try FileManager.default.moveItem(at: file, to: claim) } catch { return }
+      defer { try? FileManager.default.removeItem(at: claim) }
+      guard let data = try? Data(contentsOf: claim),
+        let current = try? JSONDecoder().decode(Handoff.self, from: data), current.id == id
+      else {
+        if !FileManager.default.fileExists(atPath: file.path) {
+          try? FileManager.default.moveItem(at: claim, to: file)
+        }
+        return
+      }
+      if let previewFile { try? FileManager.default.removeItem(at: previewFile) }
+      guard current.action == .deliver else {
+        if !FileManager.default.fileExists(atPath: file.path) {
+          try? FileManager.default.moveItem(at: claim, to: file)
+        }
+        return
+      }
+    }
     // Moving the shared file is a single-winner operation across the app and extension processes.
     // Delete the claim before insertion so a retry cannot insert the same transcript twice.
     static func claimDelivery(_ id: UUID) -> Handoff? {
@@ -49,6 +102,7 @@
     static func clear() {
       guard let file else { return }
       try? FileManager.default.removeItem(at: file)
+      if let previewFile { try? FileManager.default.removeItem(at: previewFile) }
       let directory = file.deletingLastPathComponent()
       for claim
         in (try? FileManager.default.contentsOfDirectory(
