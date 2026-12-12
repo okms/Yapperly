@@ -1,0 +1,134 @@
+import Foundation
+
+public enum Event: Sendable, Equatable {
+  case ready
+  case draft(String)
+  case final(String)
+  case other
+}
+
+public enum Wire {
+  typealias Object = [String: Any]
+  static func json(_ object: Object) throws -> String {
+    String(
+      decoding: try JSONSerialization.data(
+        withJSONObject: object, options: .withoutEscapingSlashes), as: UTF8.self)
+  }
+
+  public static func setup(_ model: String, language: String) throws -> String {
+    let id = try Route.live.resolve(model)
+    let settings: Object = ["mode": "SMART", "languageCodes": language.isEmpty ? [] : [language]]
+    return try json([
+      "setup": [
+        "model": "models/" + id, "generationConfig": ["responseModalities": ["TEXT"]],
+        "inputAudioTranscription": settings,
+      ] as Object
+    ])
+  }
+
+  public static func event(_ data: Data) throws -> Event {
+    let obj = try JSONSerialization.jsonObject(with: data) as? Object
+    if obj?["error"] != nil {
+      throw Problem("Gemini rejected the Live request. Check the key, model and language.")
+    }
+    if obj?["setupComplete"] != nil { return .ready }
+    if let content = obj?["serverContent"] as? Object {
+      if let final = content["inputTranscription"] as? Object {
+        return .final(final["text"] as? String ?? "")
+      }
+      if let interim = content["interimInputTranscription"] as? Object,
+        let text = interim["text"] as? String
+      {
+        return .draft(text)
+      }
+    }
+    return .other
+  }
+
+  public static func wav(_ pcm: Data) -> Data {
+    var file = Data("RIFF".utf8)
+    func word(_ n: Int, _ size: Int = 4) {
+      withUnsafeBytes(of: UInt32(n).littleEndian) { file.append(contentsOf: $0.prefix(size)) }
+    }
+    word(pcm.count + 36)
+    file += Data("WAVEfmt ".utf8)
+    word(16)
+    word(1, 2)
+    word(1, 2)
+    word(16000)
+    word(32000)
+    word(2, 2)
+    word(16, 2)
+    file += Data("data".utf8)
+    word(pcm.count)
+    return file + pcm
+  }
+
+  public static func endpoint(_ base: String) throws -> URL {
+    guard let parts = URLComponents(string: base), parts.scheme == "https",
+      parts.host?.isEmpty == false,
+      parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+      let url = parts.url
+    else { throw Problem("Use an HTTPS API base without credentials, query or fragment.") }
+    return url
+  }
+
+  public static func recording(
+    _ route: Route, model: String, base: String, language: String, pcm: Data
+  ) throws -> URLRequest {
+    let id = try route.resolve(model)
+    let audio = wav(pcm)
+    switch route {
+    case .live: throw Problem("Live requires a WebSocket.")
+    case .batch:
+      let input = ["type": "audio", "mime_type": "audio/wav", "data": audio.base64EncodedString()]
+      var body: Object = ["input": [input], "model": id, "store": false]
+      if !language.isEmpty {
+        body["generation_config"] = ["transcription_config": ["language_codes": [language]]]
+      }
+      return try post("https://generativelanguage.googleapis.com/v1beta/interactions", body)
+    case .compatible:
+      var request = URLRequest(url: try endpoint(base).appending(path: "audio/transcriptions"))
+      request.httpMethod = "POST"
+      let boundary = UUID().uuidString
+      request.setValue(
+        "multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
+      var body = Data()
+      func field(_ name: String, _ value: String) {
+        body += Data(
+          "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n"
+            .utf8)
+      }
+      field("model", id)
+      if !language.isEmpty { field("language", String(language.prefix(while: { $0 != "-" }))) }
+      body += Data(
+        "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+          .utf8)
+      request.httpBody = body + audio + Data("\r\n--\(boundary)--\r\n".utf8)
+      return request
+    }
+  }
+
+  static func post(_ url: String, _ body: Object) throws -> URLRequest {
+    var request = URLRequest(url: try endpoint(url))
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    return request
+  }
+
+  public static func transcript(_ data: Data) throws -> String {
+    let obj = try JSONSerialization.jsonObject(with: data) as? Object
+    func extract(_ node: Any?) -> [String] {
+      if let list = node as? [Any] { return list.flatMap(extract) }
+      guard let dict = node as? Object else { return [] }
+      if let text = dict["text"] as? String ?? dict["transcript"] as? String { return [text] }
+      return extract(dict["content"] ?? dict["parts"] ?? dict["outputs"] ?? dict["steps"])
+    }
+    let text = extract(obj).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else {
+      throw Problem("No transcript returned. Try speaking a little longer.")
+    }
+    return text
+  }
+}
