@@ -79,7 +79,6 @@ struct ExtrasGuide: View {
 
       #if os(iOS)
         keyboardRow
-        if #available(iOS 26.0, *) { KeyboardSetup() }
       #else
         accessibilityRow
       #endif
@@ -225,7 +224,7 @@ struct ExtrasGuide: View {
 
 #if os(iOS)
 @available(iOS 26.0, *)
-private struct KeyboardSetup: View {
+struct KeyboardSetup: View {
   @State private var language = Bridge.keyboardLocale.identifier
   @State private var preparing = false
   @State private var message = ""

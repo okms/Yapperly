@@ -123,6 +123,9 @@ struct Preferences: View {
           }
         }
         Section("Access") { ExtrasGuide(showSpeech: options.route.isLocal) }
+        #if os(iOS)
+          if #available(iOS 26.0, *) { Section { KeyboardSetup() } }
+        #endif
       }
       .formStyle(.grouped)
       .autocorrectionDisabled()

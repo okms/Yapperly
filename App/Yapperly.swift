@@ -245,6 +245,7 @@ struct Studio: View {
                 .font(.footnote).foregroundStyle(.secondary)
               }
             }
+            if #available(iOS 26.0, *) { Section { KeyboardSetup() } }
           #endif
         }.formStyle(.grouped).navigationTitle("Dictate in other apps")
           .toolbar {
