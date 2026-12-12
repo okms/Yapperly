@@ -41,6 +41,18 @@ public struct KeyboardTake: Sendable {
     phase = .listening
   }
 
+  public private(set) var previewText = ""
+
+  /// Each provider update replaces the previous hypothesis. Only finish can deliver text.
+  public mutating func preview(_ transcript: Transcript, id: UUID) {
+    guard self.id == id, streaming, phase == .listening || phase == .transcribing else { return }
+    let committed = transcript.text.suffix(256)
+    let draft = transcript.draft.suffix(256)
+    let space = !committed.isEmpty && !draft.isEmpty && committed.last?.isWhitespace == false
+      && draft.first?.isWhitespace == false && draft.first?.isPunctuation == false
+    previewText = String((String(committed) + (space ? " " : "") + draft).suffix(256))
+  }
+
   public mutating func finish(id: UUID) throws -> Data {
     guard self.id == id, phase == .listening else { throw Problem("No audio received.") }
     phase = .transcribing
@@ -122,13 +134,14 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
     options = speech
   }
 
-  public func stream(_ frames: AsyncThrowingStream<Data, Error>, using socket: any LiveTransport)
+  public func stream(_ frames: AsyncThrowingStream<Data, Error>, using socket: any LiveTransport,
+    update: @escaping @Sendable (Transcript) -> Void)
     async throws -> String
   {
     try await withTaskCancellationHandler {
       do {
         try Task.checkCancellation()
-        try await socket.open(options) { _ in }
+        try await socket.open(options, update: update)
         for try await frame in frames {
           try Task.checkCancellation()
           try await socket.write(frame)

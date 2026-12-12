@@ -133,17 +133,37 @@ import JavaScriptCore
     sink.yield(Data([1, 2]))
     sink.finish()
   }
-  let text = try await profile.stream(frames, using: socket)
+  let (updates, sink) = AsyncStream<String>.makeStream()
+  let text = try await profile.stream(frames, using: socket) { result in
+    sink.yield(result.text + "|" + result.draft)
+  }
+  sink.finish()
+  var received = [String]()
+  for await update in updates { received.append(update) }
+  #expect(received == ["|Hei", "Hei|the", "Hei|there"])
   #expect(text == "Hei there")
   #expect(await socket.events == ["open", "2", "12800", "finish", "close"])
 }
 
 private actor KeyboardSocket: LiveTransport {
   var events = [String]()
+  var notify: (@Sendable (Transcript) -> Void)?
   func open(_ options: Options, update: @escaping @Sendable (Transcript) -> Void) {
     events.append("open")
+    notify = update
   }
-  func write(_ pcm: Data) { events.append(String(pcm.count)) }
+  func write(_ pcm: Data) {
+    events.append(String(pcm.count))
+    guard pcm.count == 2 else { return }
+    var transcript = Transcript()
+    transcript.accept(.draft("Hei"))
+    notify?(transcript)
+    transcript.accept(.final("Hei"))
+    transcript.accept(.draft("the"))
+    notify?(transcript)
+    transcript.accept(.draft("there"))
+    notify?(transcript)
+  }
   func finish() -> String { events.append("finish"); return "Hei there" }
   func close() { events.append("close") }
 }
@@ -171,4 +191,41 @@ private actor KeyboardSocket: LiveTransport {
   #expect(take.seconds == 1)
   let retained = try take.finish(id: id)
   #expect(retained.isEmpty)
+}
+
+@Test func keyboardPreviewFollowsRevisionsAndStaysOutOfTheDocument() throws {
+  var take = KeyboardTake()
+  let document = UUID()
+  let id = try take.start(document: document, fullAccess: true, hostBusy: false, streaming: true)
+  try take.append(Data([1, 2]), id: id)
+  var transcript = Transcript()
+  transcript.accept(.final("Hei"))
+  transcript.accept(.draft(" the"))
+  take.preview(transcript, id: id)
+  #expect(take.previewText == "Hei the")
+  transcript.accept(.draft("there"))
+  take.preview(transcript, id: id)
+  #expect(take.previewText == "Hei there")
+  _ = try take.finish(id: id)
+  #expect(take.previewText == "Hei there")
+  transcript.accept(.final("Hei there!"))
+  take.preview(transcript, id: id)
+  #expect(take.previewText == "Hei there!")
+  let final = take.complete("Hei there!", id: id, document: document)
+  #expect(final == "Hei there!")
+  #expect(take.previewText.isEmpty)
+  let next = try take.start(document: document, fullAccess: true, hostBusy: false, streaming: true)
+  try take.append(Data([1, 2]), id: next)
+  take.preview(transcript, id: id)
+  #expect(take.previewText.isEmpty)
+  transcript.accept(.draft(String(repeating: "a", count: 500) + " nå"))
+  take.preview(transcript, id: next)
+  #expect(take.previewText.count <= 256)
+  #expect(take.previewText.hasSuffix(" nå"))
+  take.cancel()
+  #expect(take.previewText.isEmpty)
+  let batch = try take.start(document: document, fullAccess: true, hostBusy: false)
+  try take.append(Data([1, 2]), id: batch)
+  take.preview(transcript, id: batch)
+  #expect(take.previewText.isEmpty)
 }

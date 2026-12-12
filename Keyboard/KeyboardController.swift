@@ -5,6 +5,8 @@ import YapperCore
   private let action = UIButton(type: .system)
   private let cancel = UIButton(type: .system)
   private let status = UILabel()
+  private let preview = UITextView()
+  private let body = UIStackView()
   private var poll: Task<Void, Never>?
   private var work: Task<Void, Never>?
   private var stopCapture: (() -> Void)?
@@ -35,21 +37,52 @@ import YapperCore
     for button in [globe, cancel] { button.widthAnchor.constraint(equalToConstant: 44).isActive = true }
     action.addTarget(self, action: #selector(tap), for: .touchUpInside)
     action.accessibilityIdentifier = "voiceAction"
-    let stack = UIStackView(arrangedSubviews: [header, action])
+    preview.isEditable = false
+    preview.isSelectable = false
+    preview.isUserInteractionEnabled = false
+    preview.backgroundColor = .clear
+    preview.textColor = .label
+    preview.font = .preferredFont(forTextStyle: .body)
+    preview.adjustsFontForContentSizeCategory = true
+    preview.textContainerInset = .zero
+    preview.accessibilityIdentifier = "livePreview"
+    preview.accessibilityLabel = "Live transcription"
+    preview.isHidden = true
+    body.axis = .vertical
+    body.spacing = 6
+    body.addArrangedSubview(preview)
+    body.addArrangedSubview(action)
+    let stack = UIStackView(arrangedSubviews: [header, body])
     stack.axis = .vertical
     stack.spacing = 6
     stack.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(stack)
-    let height = view.heightAnchor.constraint(equalToConstant: 164)
+    let height = view.heightAnchor.constraint(equalToConstant: 206)
     height.priority = .defaultHigh
     NSLayoutConstraint.activate([
       height, stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
       stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12),
       stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
       stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
-      header.heightAnchor.constraint(equalToConstant: 46)
+      header.heightAnchor.constraint(equalToConstant: 46),
+      action.heightAnchor.constraint(greaterThanOrEqualToConstant: 56)
     ])
+    let previewHeight = preview.heightAnchor.constraint(equalToConstant: 64)
+    previewHeight.priority = .defaultHigh
+    previewHeight.isActive = true
     refresh()
+  }
+
+  private func displayPreview(_ text: String) {
+    preview.isHidden = text.isEmpty
+    guard preview.text != text else { return }
+    preview.text = text
+    preview.accessibilityValue = text
+    guard !text.isEmpty else { return }
+    view.layoutIfNeeded()
+    preview.layoutIfNeeded()
+    let offset = max(0, preview.contentSize.height - preview.bounds.height)
+    preview.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
   }
 
   override func viewWillAppear(_ animated: Bool) {
@@ -69,6 +102,7 @@ import YapperCore
     if take.id != nil { reset(hasFullAccess ? Bridge.keyboardNotice : nil) }
     current = nil
     status.text = nil
+    displayPreview("")
     super.viewWillDisappear(animated)
   }
 
@@ -98,6 +132,7 @@ import YapperCore
       || take.document != textDocumentProxy.documentIdentifier || current != nil) {
       reset(.destination)
     }
+    displayPreview(take.previewText)
     guard access else {
       show("Dictate", "mic.fill", "Turn on Allow Full Access for Yapperly in Settings.", enabled: false)
       return
@@ -184,6 +219,7 @@ import YapperCore
 
   private func reset(_ reason: KeyboardNotice? = nil) {
     take.cancel()
+    displayPreview("")
     deadline?.cancel()
     work?.cancel()
     work = nil
@@ -251,7 +287,21 @@ import YapperCore
             do {
               try Task.checkCancellation()
               let socket = try Client.live(provider.options.route, key: provider.key)
-              let result = try await provider.stream(frames, using: socket)
+              let (updates, sink) = AsyncStream<Transcript>.makeStream(bufferingPolicy: .bufferingNewest(1))
+              let listener = Task { [weak self] in
+                for await transcript in updates {
+                  guard let self, !Task.isCancelled, self.take.id == id else { return }
+                  self.take.preview(transcript, id: id)
+                  self.refresh()
+                }
+              }
+              defer {
+                sink.finish()
+                listener.cancel()
+              }
+              let result = try await provider.stream(frames, using: socket) { update in
+                sink.yield(update)
+              }
               self?.deliver(result, id: id)
             } catch {
               if self?.take.id == id { self?.reset(.providerFailed) }
