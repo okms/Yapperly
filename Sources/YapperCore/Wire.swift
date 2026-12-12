@@ -99,8 +99,12 @@ public enum Wire {
   }
 
   static func deepgramLanguages(model: String, languages: [String]) -> [URLQueryItem] {
-    if languages.count == 1 { return [URLQueryItem(name: "language", value: languages[0])] }
-    guard model == "nova-3" else { return [] }
+    if languages.count == 1 {
+      let code = languages[0]
+      let norwegian = ["nb", "nn", "no"].contains(String(code.lowercased().prefix(while: { $0 != "-" })))
+      return [URLQueryItem(name: "language", value: norwegian ? "no" : code)]
+    }
+    guard model == "nova-3" || model == "nova-3-general" else { return [] }
     return [URLQueryItem(name: "language", value: "multi")]
       + languageHints(languages).map { URLQueryItem(name: "language_hint", value: $0) }
   }

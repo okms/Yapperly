@@ -40,7 +40,7 @@ import Testing
   #expect(values["channels"] == "1")
   #expect(values["interim_results"] == "true")
   #expect(values["endpointing"] == "400")
-  #expect(values["language"] == "nb-NO")
+  #expect(values["language"] == "no")
   #expect(!url.absoluteString.contains("test-key"))
   #expect(request.value(forHTTPHeaderField: "Authorization") == "Token test-key")
 }
@@ -88,4 +88,12 @@ import Testing
       provider: .xai, key: "mock", model: "grok-voice-transcribe-2.0", languages: codes)
     #expect(grok.url?.absoluteString.contains("language=") == false)
   }
+}
+
+@Test func novaGeneralAliasPreservesBilingualHints() throws {
+  let request = try OtherLive.request(provider: .deepgram, key: "mock", model: "nova-3-general",
+    languages: ["nb-NO", "en-US"])
+  let url = try #require(request.url)
+  let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+  #expect(items.filter { $0.name == "language_hint" }.compactMap(\.value) == ["no", "en"])
 }
