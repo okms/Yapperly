@@ -12,7 +12,7 @@ settings:
     SWIFT_VERSION: "6.0"
     GENERATE_INFOPLIST_FILE: YES
     MARKETING_VERSION: 0.4.0
-    CURRENT_PROJECT_VERSION: 8
+    CURRENT_PROJECT_VERSION: 9
     CODE_SIGN_STYLE: Automatic
     YAPPER_PREFIX: org.yapperly
     SHARED_GROUP: group.$(YAPPER_PREFIX).Yapperly
@@ -104,7 +104,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         SharedGroup: $(SHARED_GROUP)
-        NSMicrophoneUsageDescription: Tap Dictate to record your voice for on-device transcription.
+        NSMicrophoneUsageDescription: Tap Dictate to record your voice for transcription by your selected provider.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardController

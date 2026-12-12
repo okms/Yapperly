@@ -10,7 +10,7 @@
       <key>Title</key>
       <string>Dictation</string>
       <key>FooterText</key>
-      <string>Open Keyboards and enable Yapperly and Allow Full Access. On iOS 26 or later, prepare a language in Yapperly, then tap Dictate on the keyboard. For your selected provider, start in Yapperly or Shortcuts.</string>
+      <string>Open Keyboards and enable Yapperly and Allow Full Access. On iOS 26 or later, save your provider in Yapperly and allow microphone access. Tap Dictate to send audio to the selected provider.</string>
     </dict>
   </array>
 </dict>

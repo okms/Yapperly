@@ -39,7 +39,7 @@
 		<string>$(PRODUCT_MODULE_NAME).KeyboardController</string>
 	</dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Tap Dictate to record your voice for on-device transcription.</string>
+	<string>Tap Dictate to record your voice for transcription by your selected provider.</string>
 	<key>SharedGroup</key>
 	<string>$(SHARED_GROUP)</string>
 </dict>
