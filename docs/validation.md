@@ -52,3 +52,9 @@ The follow-up passed 79 tests in the offline Swift 6.2 Linux container and 80 on
 On the GitHub Actions macOS runner with Xcode 26.6, [Scripts/verify.sh](https://github.com/okms/Yapperly/actions/runs/49007175334/job/150737414131) passed the Mac Release build and ad hoc signature check, iOS Simulator Debug and iOS Release builds, and extension and plist checks. [XcodeGen 2.49.1](https://github.com/okms/Yapperly/actions/runs/49007096111) reproduced the committed project. The [disposable simulator checks](https://github.com/okms/Yapperly/actions/runs/49007175334/job/150737413816) passed first use, skip, saved setup, denied microphone, history and writing tools.
 
 Physical microphone and meeting capture, cross-app insertion and paste, nearby device pairing, Live Activities and App Intents still need hardware checks. These builds do not establish provider access or distribution signing.
+
+## Voice keyboard build 6
+
+The offline suite passed 76 tests on Linux and 77 on macOS. XcodeGen 2.49.1 regenerated the project. All three Apple builds, signature and extension checks, and both unchanged onboarding UI tests passed. The new language setup sits below the existing provider actions so setup stays reachable after returning from Settings.
+
+A disposable iOS 26.5 simulator host drove the keyboard capture page with a synthetic 1 kHz stream. Swift received signed 16 kHz PCM. Navigation outside the local page was rejected, and stopping removed the web view and stopped the track and callbacks. A separate host check found that WebKit exposed getUserMedia only with the microphone usage description present. The built extension includes this key. These checks do not establish live microphone availability or recognition in a physical keyboard extension.
