@@ -147,11 +147,30 @@ public enum Wire {
     return text
   }
 
-  public static func recordingTranscript(_ data: Data, route: Route) throws -> String {
+  static func validateConnection(_ data: Data, route: Route) throws {
+    switch route {
+    case .live:
+      throw Problem("Live transcription uses a WebSocket response.")
+    case .batch:
+      guard let object = try JSONSerialization.jsonObject(with: data) as? Object,
+        object["status"] as? String == "completed",
+        object["error"] == nil
+      else { throw Problem("Gemini did not complete the transcription request.") }
+    case .compatible:
+      _ = try compatibleTranscript(data)
+    }
+  }
+
+  static func recordingTranscript(_ data: Data, route: Route) throws -> String {
+    let text: String
     switch route {
     case .live: throw Problem("Live transcription uses a WebSocket response.")
-    case .batch: try transcript(data)
-    case .compatible: try compatibleTranscript(data)
+    case .batch: text = try transcript(data)
+    case .compatible: text = try compatibleTranscript(data)
     }
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw Problem("No speech was detected. Try speaking a little longer.")
+    }
+    return text
   }
 }

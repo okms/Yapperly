@@ -28,7 +28,7 @@ public enum Client {
     return copy
   }
 
-  private static func send(_ request: URLRequest) async throws -> Data {
+  static func send(_ request: URLRequest) async throws -> Data {
     let (data, response) = try await session.data(for: request)
     guard let http = response as? HTTPURLResponse else {
       throw Problem("Invalid provider response.")
@@ -57,8 +57,11 @@ public enum Client {
     let request = try Wire.recording(
       options.route, model: options.model, base: options.base, language: options.language, pcm: pcm)
     let data = try await response(authorize(request, key: key, google: options.route == .batch))
-    let text = try Wire.recordingTranscript(data, route: options.route)
-    return check ? "" : text
+    if check {
+      try Wire.validateConnection(data, route: options.route)
+      return ""
+    }
+    return try Wire.recordingTranscript(data, route: options.route)
   }
 
   public static func polish(_ text: String, options: Options, key: String) async throws -> String {

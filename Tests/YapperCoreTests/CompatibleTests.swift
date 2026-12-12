@@ -148,3 +148,41 @@ private func parts(_ request: URLRequest) throws -> [String: Data] {
     ).isEmpty)
   #expect(try Wire.transcript(Data(#"{"text":""}"#.utf8)).isEmpty)
 }
+
+@Test func silenceIsSuccessfulAtCheckButNotAnAcceptedTranscript() async throws {
+  var options = Options()
+  options.route = .batch
+  let noSpeech = Data(
+    #"{"status":"completed","steps":[{"type":"model_output","content":[]},{"type":"finish","content":[]}] }"#
+      .utf8)
+  #expect(
+    try await Client.batch(
+      options, key: "test-key", pcm: Data([0, 0]), check: true, send: { _ in noSpeech }
+    ).isEmpty)
+  await #expect(throws: Problem.self) {
+    try await Client.batch(options, key: "test-key", pcm: Data([0, 0]), send: { _ in noSpeech })
+  }
+  options.route = .compatible
+  options.base = "https://api.example/v1"
+  let emptyText = Data(#"{"text":"  "}"#.utf8)
+  #expect(
+    try await Client.batch(
+      options, key: "test-key", pcm: Data([0, 0]), check: true, send: { _ in emptyText }
+    ).isEmpty)
+  await #expect(throws: Problem.self) {
+    try await Client.batch(options, key: "test-key", pcm: Data([0, 0]), send: { _ in emptyText })
+  }
+}
+
+@Test func completedGeminiSilenceMayOmitSteps() async throws {
+  var options = Options()
+  options.route = .batch
+  let silent = Data(#"{"status":"completed"}"#.utf8)
+  #expect(
+    try await Client.batch(
+      options, key: "test-key", pcm: Data([0, 0]), check: true, send: { _ in silent }
+    ).isEmpty)
+  await #expect(throws: Problem.self) {
+    try await Client.batch(options, key: "test-key", pcm: Data([0, 0]), send: { _ in silent })
+  }
+}
