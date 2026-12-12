@@ -53,6 +53,7 @@ import YapperCore
     "https://api.example.com/v1?key=oops", "https://example.org/#abc", "https://x:y@other.test/",
   ] {
     var options = Options()
+    options.route = .compatible
     options.base = base
     #expect(throws: Problem.self) { try options.validate() }
   }

@@ -31,7 +31,7 @@ final class Recorder {
   #endif
 
   func save(_ value: Options) throws {
-    try value.validate()
+    let value = try value.forStorage()
     UserDefaults.standard.set(try JSONEncoder().encode(value), forKey: "options")
     options = value
   }

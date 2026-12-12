@@ -84,9 +84,16 @@ public struct Options: Codable, Sendable, Equatable {
   }
 }
 extension Options {
+  public func forStorage() throws -> Options {
+    try validate()
+    var safe = self
+    if (try? compatibleAccount) == nil { safe.base = Options().base }
+    return safe
+  }
+
   public func validate() throws {
     _ = try route.resolve(model)
-    _ = try compatibleAccount
+    if route == .compatible { _ = try compatibleAccount }
     if polish { _ = try cleanupRequest("") }
   }
 }

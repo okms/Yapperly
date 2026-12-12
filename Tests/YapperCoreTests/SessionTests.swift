@@ -37,3 +37,13 @@ import Testing
   #expect(auth.value(forHTTPHeaderField: "x-goog-api-key") == "fixture")
   #expect(auth.value(forHTTPHeaderField: "Authorization") == nil)
 }
+
+@Test func inactiveProviderCantBlockGoogleOrPersistASecret() throws {
+  var draft = Options()
+  draft.base = "https://api.example/v1?key=dummy"
+  let safe = try draft.forStorage()
+  #expect(safe.base == Options().base)
+  draft.polish = true
+  draft.editor = .compatible
+  #expect(throws: Problem.self) { try draft.forStorage() }
+}
