@@ -58,12 +58,13 @@ enum ModelDiscovery {
         guard let resource = model["name"] as? String else { return nil }
         let id = resource.hasPrefix("models/") ? String(resource.dropFirst(7)) : resource
         let value = id.lowercased()
-        guard value.contains("transcrib") else { return nil }
-        guard live ? value.contains("live") : !value.contains("live") else { return nil }
-        if let methods = model["supportedGenerationMethods"] as? [String], methods.isEmpty {
-          return nil
+        let methods = (model["supportedGenerationMethods"] as? [String] ?? []).map {
+          $0.lowercased()
         }
-        return id
+        if live && methods.contains("bidigeneratecontent") { return id }
+        if !live && methods.contains(where: { $0.contains("interaction") }) { return id }
+        // Google may omit Interactions even for its dedicated transcription models.
+        return value.contains("transcrib") && value.contains("live") == live ? id : nil
       })
   }
 
@@ -137,43 +138,113 @@ enum ModelDiscovery {
   private enum Auth { case google, bearer, none }
 }
 
-extension Client {
-  /// Lists speech models for the selected route. The xAI voice API publishes one fixed
-  /// transcription model outside its general model catalog. Deepgram's public model catalog
-  /// needs no key and reports streaming and batch support. Model fields remain editable if a
-  /// provider omits a speech model from its catalog.
-  public static func models(_ options: Options, key: String) async throws -> [String] {
-    switch options.route {
-    case .xaiLive, .xaiBatch:
-      let data = try await send(ModelDiscovery.request(options, key: key))
-      let discovered = try ModelDiscovery.xAI(data)
-      // The general catalog can omit voice models; use xAI's documented STT ID then.
-      return discovered.isEmpty ? ["grok-voice-transcribe-2.0"] : discovered
-    case .live, .batch:
-      let live = options.route == .live
-      var result: [String] = []
-      var token: String?
-      for _ in 0..<20 {
-        let url = ModelDiscovery.googleURL(pageToken: token)
-        let request = try authorize(URLRequest(url: url), key: key, google: true)
-        let data = try await send(request)
-        result += try ModelDiscovery.google(data, live: live)
-        guard let next = try ModelDiscovery.googleNextPage(data), !next.isEmpty else { break }
-        token = next
+public enum CatalogView: String, CaseIterable, Sendable {
+  case recommended = "Recommended"
+  case compatible = "Compatible"
+  case all = "All models"
+}
+
+public struct SpeechCatalog: Sendable {
+  public let route: Route
+  public let all: [String]
+  public let compatible: [String]
+
+  public init(route: Route) { self.init(route: route, all: [], compatible: []) }
+  fileprivate init(route: Route, all: [String], compatible: [String]) {
+    self.route = route
+    self.all = ModelDiscovery.sortedUnique(all)
+    self.compatible = ModelDiscovery.sortedUnique(compatible)
+  }
+
+  public func matches(_ view: CatalogView, query: String) -> [String] {
+    let ids: [String] =
+      switch view {
+      case .recommended:
+        route == .live ? [route.defaultModel, "gemini-3.5-transcribe-live"] : [route.defaultModel]
+      case .compatible: compatible
+      case .all: all
       }
-      return ModelDiscovery.sortedUnique(result)
-    case .openAILive, .openAIBatch:
-      let data = try await send(ModelDiscovery.request(options, key: key))
-      return try ModelDiscovery.openAI(data, live: options.route == .openAILive)
-    case .deepgramLive:
-      let data = try await send(ModelDiscovery.request(options, key: key))
-      return try ModelDiscovery.deepgram(data, live: true)
-    case .deepgramBatch:
-      let data = try await send(ModelDiscovery.request(options, key: key))
-      return try ModelDiscovery.deepgram(data, live: false)
-    case .compatible:
-      let data = try await send(ModelDiscovery.request(options, key: key))
-      return try ModelDiscovery.compatible(data)
+    return query.isEmpty ? ids : ids.filter { $0.localizedCaseInsensitiveContains(query) }
+  }
+
+  public func warning(_ id: String) -> String? {
+    do { _ = try route.resolve(id) } catch { return error.localizedDescription }
+    if matches(.recommended, query: "").contains(id) { return nil }
+    if !compatible.contains(id) {
+      return "No matching transcription capability listed for this mode."
     }
+    if route == .live && !id.lowercased().contains("transcrib") {
+      return "Supports Live sessions. Dedicated transcription may require a different model."
+    }
+    if route == .deepgramLive && id.lowercased().hasPrefix("flux") {
+      return "Flux requires Deepgram Listen v2. Yapperly uses Listen v1."
+    }
+    return nil
+  }
+}
+
+extension ModelDiscovery {
+  static func catalog(_ data: Data, route: Route) throws -> SpeechCatalog {
+    let all: [String]
+    let candidates: [String]
+    switch route {
+    case .live, .batch:
+      candidates = try google(data, live: route.isLive)
+      let entries = try jsonObject(data)["models"] as? [Wire.Object] ?? []
+      all = entries.compactMap { entry in
+        guard let name = entry["name"] as? String else { return nil }
+        return name.hasPrefix("models/") ? String(name.dropFirst(7)) : name
+      }
+    case .deepgramLive, .deepgramBatch:
+      candidates = try deepgram(data, live: route.isLive)
+      let object = try jsonObject(data)
+      all = ["stt", "tts"].flatMap { kind in
+        (object[kind] as? [Wire.Object] ?? []).compactMap {
+          $0["canonical_name"] as? String ?? $0["name"] as? String
+        }
+      }
+    case .xaiLive, .xaiBatch:
+      all = try compatible(data)
+      candidates = try xAI(data)
+    case .openAILive, .openAIBatch, .compatible:
+      all = try compatible(data)
+      candidates = try openAI(data, live: route.isLive)
+    }
+    return SpeechCatalog(route: route, all: all, compatible: candidates)
+  }
+}
+
+extension Client {
+  public static func catalog(_ options: Options, key: String) async throws -> SpeechCatalog {
+    try await catalog(options, key: key, fetch: { try await send($0) })
+  }
+
+  static func catalog(
+    _ options: Options, key: String, fetch: @Sendable (URLRequest) async throws -> Data
+  ) async throws -> SpeechCatalog {
+    let route = options.route
+    var request = try ModelDiscovery.request(options, key: key)
+    var ids: [String] = []
+    var candidates: [String] = []
+    var tokens = Set<String>()
+    while true {
+      try Task.checkCancellation()
+      let data = try await fetch(request)
+      let page = try ModelDiscovery.catalog(data, route: route)
+      ids += page.all
+      candidates += page.compatible
+      guard route == .live || route == .batch, let next = try ModelDiscovery.googleNextPage(data),
+        !next.isEmpty
+      else { break }
+      guard tokens.insert(next).inserted, tokens.count < 100 else {
+        throw Problem("Couldn’t retrieve the complete catalog. Try again.")
+      }
+      request.url = ModelDiscovery.googleURL(pageToken: next)
+    }
+    return SpeechCatalog(route: route, all: ids, compatible: candidates)
+  }
+
+  public static func models(_ options: Options, key: String) async throws -> [String] {
+    try await catalog(options, key: key).compatible
   }
 }

@@ -96,3 +96,54 @@ import Testing
     try ModelDiscovery.request(options, key: "custom").url?.absoluteString
       == "https://custom.example/api/v1/models")
 }
+
+@Test func geminiCatalogIncludesCapabilityMatchesAndUnfilteredIDs() throws {
+  let data = Data(
+    #"""
+    {"models":[
+      {"name":"models/gemini-4-live","supportedGenerationMethods":["bidiGenerateContent"]},
+      {"name":"models/future-audio","supportedGenerationMethods":["bidiGenerateContent"]},
+      {"name":"models/gemini-transcribe-1","supportedGenerationMethods":["generateContent"]},
+      {"name":"models/embedding","supportedGenerationMethods":[]},
+      {"name":"models/future-audio"}
+    ]}
+    """#.utf8)
+  let live = try ModelDiscovery.catalog(data, route: .live)
+  #expect(live.all == ["embedding", "future-audio", "gemini-4-live", "gemini-transcribe-1"])
+  #expect(live.compatible == ["future-audio", "gemini-4-live"])
+  #expect(live.warning("gemini-4-live")?.contains("Conversational") == true)
+  #expect(live.warning("embedding") != nil)
+  #expect(live.matches(.all, query: "FUTURE") == ["future-audio"])
+  let batch = try ModelDiscovery.catalog(data, route: .batch)
+  #expect(batch.compatible == ["gemini-transcribe-1"])
+  #expect(batch.all == live.all)
+}
+
+@Test func providerCatalogViewsDoNotInventOrHideIDs() throws {
+  let data = Data(#"{"data":[{"id":"chat"},{"id":"gpt-transcribe"}]}"#.utf8)
+  for route in [Route.openAIBatch, .xaiLive, .compatible] {
+    let list = try ModelDiscovery.catalog(data, route: route)
+    #expect(list.all == ["chat", "gpt-transcribe"])
+    #expect(!list.compatible.contains("chat"))
+    #expect(list.matches(.recommended, query: "").contains(route.defaultModel))
+  }
+  let dg = try ModelDiscovery.catalog(
+    Data(
+      #"{"stt":[{"name":"speech","streaming":true},{"name":"batch","batch":true}],"tts":[{"name":"voice"}]}"#
+        .utf8), route: .deepgramLive)
+  #expect(dg.all == ["batch", "speech", "voice"])
+  #expect(dg.compatible == ["speech"])
+  #expect(dg.warning("voice") != nil)
+}
+
+@Test func pagesKeepAuthAndSearchEveryID() async throws {
+  let catalog = try await Client.catalog(Options(), key: "fixture") { request in
+    #expect(request.value(forHTTPHeaderField: "x-goog-api-key") == "fixture")
+    if request.url?.query?.contains("pageToken=") == true {
+      return Data(#"{"models":[{"name":"models/video"},{"name":"models/embed"}]}"#.utf8)
+    }
+    return Data(#"{"models":[{"name":"models/embed"}],"nextPageToken":"more"}"#.utf8)
+  }
+  #expect(catalog.all == ["embed", "video"])
+  #expect(catalog.compatible.isEmpty)
+}
