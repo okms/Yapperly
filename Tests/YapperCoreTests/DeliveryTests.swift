@@ -184,13 +184,26 @@ private final class Editor: CursorDestination {
 @Test func unreadableClipboardFormatsDoNotDiscardOtherItemsOrPlainText() throws {
   let first = Data("first".utf8)
   let second = Data("second".utf8)
-  let archived = try #require(ClipboardSnapshot.readable([
-    [("plain", first), ("promised", nil)], [("missing", nil)], [("plain", second)]
-  ]))
+  let archived = try #require(ClipboardSnapshot.readable(allowRead: true) {
+    [[("plain", first), ("promised", nil)], [("missing", nil)], [("plain", second)]]
+  })
   #expect(archived.count == 2)
   #expect(archived.map { $0.map { $0.0 } } == [["plain"], ["plain"]])
   #expect(archived.map { $0.map { $0.1 } } == [[first], [second]])
-  #expect(ClipboardSnapshot.readable([[("missing", nil)]]) == nil)
+  #expect(ClipboardSnapshot.readable(allowRead: true) { [[("missing", nil)]] } == nil)
   let empty: [[(String, Data?)]] = []
-  #expect(ClipboardSnapshot.readable(empty)?.isEmpty == true)
+  #expect(ClipboardSnapshot.readable(allowRead: true) { empty }?.isEmpty == true)
+}
+
+@Test func clipboardRestorationNeverRequestsDataWhenReadingCouldPrompt() {
+  var reads = 0
+  let stored = [[("plain", Optional(Data("previous".utf8)))]]
+  for allowed in [false, true] {
+    let saved = ClipboardSnapshot.readable(allowRead: allowed) {
+      reads += 1
+      return stored
+    }
+    #expect((saved != nil) == allowed)
+    #expect(reads == (allowed ? 1 : 0))
+  }
 }
