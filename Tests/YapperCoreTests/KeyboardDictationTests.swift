@@ -106,3 +106,60 @@ import JavaScriptCore
   KeyboardNotice.save(nil, to: file)
   #expect(!FileManager.default.fileExists(atPath: file.path))
 }
+
+@Test func keyboardCloudProfileUsesOnlySelectedSpeechSettingsAndNeedsNoAppleModel() throws {
+  var settings = Options()
+  settings.instruction = "private cleanup instruction"
+  settings.polish = true
+  settings.base = "https://unused.invalid/v1"
+  let profile = try KeyboardProvider(settings, key: "test-key")
+  #expect(profile.options.route == .live)
+  #expect(profile.options.model == settings.model)
+  #expect(!profile.options.polish)
+  #expect(profile.options.instruction != settings.instruction)
+  #expect(profile.options.base != settings.base)
+  #expect(!profile.requiresSpeechAssets)
+  #expect(throws: KeyboardNotice.self) { try KeyboardProvider(settings, key: "") }
+  settings.route = .apple
+  let local = try KeyboardProvider(settings, key: "unused")
+  #expect(local.requiresSpeechAssets)
+  #expect(local.key.isEmpty)
+}
+
+@Test func keyboardSendsLiveAudioAndClosesTransport() async throws {
+  let profile = try KeyboardProvider(Options(), key: "test-key")
+  let socket = KeyboardSocket()
+  let frames = AsyncThrowingStream<Data, Error> { sink in
+    sink.yield(Data([1, 2]))
+    sink.finish()
+  }
+  let text = try await profile.stream(frames, using: socket)
+  #expect(text == "Hei there")
+  #expect(await socket.events == ["open", "2", "12800", "finish", "close"])
+}
+
+private actor KeyboardSocket: LiveTransport {
+  var events = [String]()
+  func open(_ options: Options, update: @escaping @Sendable (Transcript) -> Void) {
+    events.append("open")
+  }
+  func write(_ pcm: Data) { events.append(String(pcm.count)) }
+  func finish() -> String { events.append("finish"); return "Hei there" }
+  func close() { events.append("close") }
+}
+
+@Test func keyboardBatchPreservesCustomEndpointAndMixedSpeech() async throws {
+  var settings = Options()
+  settings.route = .compatible
+  settings.base = "https://example.invalid/v1"
+  settings.model = "test-model"
+  let profile = try KeyboardProvider(settings, key: "test-key")
+  let text = try await profile.batch(Data([1, 2])) { options, key, pcm in
+    #expect(options.base == "https://example.invalid/v1")
+    #expect(options.model == "test-model")
+    #expect(key == "test-key")
+    #expect(pcm == Data([1, 2]))
+    return "Jeg switcher back and forth"
+  }
+  #expect(text == "Jeg switcher back and forth")
+}

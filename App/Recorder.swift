@@ -18,6 +18,7 @@ final class Recorder {
   private var copyOnFinish = false
   #if os(iOS)
     var activity: String?
+    private var publishedSettings: Options?
   #endif
 
   func saveStyle(_ value: StudioStyle) throws {
@@ -50,6 +51,22 @@ final class Recorder {
     let microphone = AccessGuide.microphone
     #if os(iOS)
       Bridge.microphoneAllowed = microphone == .allowed
+      if #available(iOS 26.0, *) {
+        do {
+          if !hasKey {
+            if Bridge.keyboardRoute != nil { try Bridge.clearProvider() }
+            publishedSettings = nil
+          } else if publishedSettings != options || Bridge.keyboardRoute != options.route {
+            let key = options.route.isLocal ? "" : try Vault.read(options.account)
+            try Bridge.publish(KeyboardProvider(options, key: key))
+            publishedSettings = options
+          }
+        } catch {
+          publishedSettings = nil
+          try? Bridge.clearProvider()
+          notice = "Keyboard setup unavailable. Unlock your phone and reopen Yapperly."
+        }
+      }
     #endif
     consent = Consent(hasKey: hasKey, microphone: microphone)
   }
@@ -166,7 +183,7 @@ final class Recorder {
       _ = try config.route.resolve(config.model)
       let key = config.route.isLocal ? "" : try Vault.read(config.account)
       guard config.route.isLocal || !key.isEmpty else { throw Problem("Add your API key in Settings to start.") }
-      if config.route.isLocal { try await LocalSpeech.preflight(language: config.language) }
+      if config.route.isLocal { try await LocalSpeech.preflight(language: config.localLanguage) }
       try Task.checkCancellation()
       switch source {
       case .microphone:
@@ -251,7 +268,7 @@ final class Recorder {
           try Task.checkCancellation()
           let segment = pcm.subdata(in: range)
           if config.route.isLocal {
-            parts.append(try await LocalSpeech.transcribe(segment, language: config.language, terms: terms))
+            parts.append(try await LocalSpeech.transcribe(segment, language: config.localLanguage, terms: terms))
           } else {
             parts.append(try await Client.batch(config, key: key, pcm: segment))
           }

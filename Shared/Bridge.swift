@@ -1,5 +1,6 @@
 #if os(iOS)
   import Foundation
+  import Security
   import YapperCore
 
   enum Bridge {
@@ -13,9 +14,62 @@
       get { preferences?.object(forKey: "microphoneAllowed") as? Bool }
       set { preferences?.set(newValue, forKey: "microphoneAllowed") }
     }
-    static var keyboardLocale: Locale {
-      get { preferences?.string(forKey: "keyboardLocale").map { Locale(identifier: $0) } ?? .current }
-      set { preferences?.set(newValue.identifier, forKey: "keyboardLocale") }
+    // Only this opaque revision and a public route label go in preferences. The
+    // credential and its exact destination are one device-only Keychain item.
+    private struct Selection: Codable {
+      let revision: UUID
+      let route: Route
+    }
+    private static var selection: Selection? {
+      guard let data = preferences?.data(forKey: "keyboardSelection") else { return nil }
+      return try? JSONDecoder().decode(Selection.self, from: data)
+    }
+    static var keyboardRoute: Route? { selection?.route }
+    static var keyboardRevision: UUID? { selection?.revision }
+
+    private static func providerQuery() throws -> [String: Any] {
+      guard let group = Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String else {
+        throw KeyboardNotice.setup
+      }
+      return [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrAccessGroup as String: group,
+        kSecAttrService as String: group + ".keyboard.speech"
+      ]
+    }
+
+    static func keyboardProvider() throws -> KeyboardProvider {
+      guard let selection else { throw KeyboardNotice.setup }
+      var query = try providerQuery()
+      query[kSecAttrAccount as String] = selection.revision.uuidString
+      query[kSecReturnData as String] = true
+      var value: CFTypeRef?
+      guard SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess,
+        let data = value as? Data,
+        let provider = try? JSONDecoder().decode(KeyboardProvider.self, from: data),
+        provider.options.route == selection.route else { throw KeyboardNotice.setup }
+      return provider
+    }
+
+    static func clearProvider() throws {
+      preferences?.removeObject(forKey: "keyboardSelection")
+      let query = try providerQuery()
+      let result = SecItemDelete(query as CFDictionary)
+      guard result == errSecSuccess || result == errSecItemNotFound else { throw KeyboardNotice.setup }
+    }
+
+    static func publish(_ provider: KeyboardProvider) throws {
+      guard let preferences else { throw KeyboardNotice.setup }
+      if (try? keyboardProvider()) == provider { return }
+      try clearProvider()
+      let selection = Selection(revision: UUID(), route: provider.options.route)
+      var query = try providerQuery()
+      query[kSecAttrAccount as String] = selection.revision.uuidString
+      query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      query[kSecValueData as String] = try JSONEncoder().encode(provider)
+      guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw KeyboardNotice.setup }
+      preferences.set(try JSONEncoder().encode(selection), forKey: "keyboardSelection")
+      keyboardNotice = nil
     }
 
     static var file: URL? {

@@ -11,7 +11,9 @@ import YapperCore
   private var take = KeyboardTake()
   private var current: Handoff?
   private var message: String?
-  private var locale = Locale.current
+  private var provider: KeyboardProvider?
+  private var revision: UUID?
+  private var liveInput: AsyncThrowingStream<Data, Error>.Continuation?
   private var deadline: Task<Void, Never>?
 
   override func viewDidLoad() {
@@ -92,23 +94,25 @@ import YapperCore
   private func refresh() {
     let access = hasFullAccess
     current = access ? Bridge.read() : nil
-    if take.id != nil && (!access || take.document != textDocumentProxy.documentIdentifier || current != nil) {
+    if take.id != nil && (!access || revision != Bridge.keyboardRevision
+      || take.document != textDocumentProxy.documentIdentifier || current != nil) {
       reset(.destination)
     }
     guard access else {
       show("Dictate", "mic.fill", "Turn on Allow Full Access for Yapperly in Settings.", enabled: false)
       return
     }
+    let route = Bridge.keyboardRoute
     switch take.phase {
     case .starting:
       show("Starting…", "mic", "Wait for the microphone", enabled: false, cancellable: true)
       return
     case .listening:
       show("Finish and insert", "stop.fill",
-        String(format: "Listening · %d:%02d", take.seconds / 60, take.seconds % 60), cancellable: true)
+        String(format: "Listening · %@ · %d:%02d", provider?.options.route.provider ?? "", take.seconds / 60, take.seconds % 60), cancellable: true)
       return
     case .transcribing:
-      show("Transcribing…", "waveform", "On this device", enabled: false, cancellable: true)
+      show("Transcribing…", "waveform", provider?.options.route.provider ?? "Transcribing", enabled: false, cancellable: true)
       return
     case .idle: break
     }
@@ -124,9 +128,11 @@ import YapperCore
         show("Dismiss", "xmark", job.text)
       }
     } else if #available(iOS 26.0, *) {
-      let language = Locale.current.localizedString(forIdentifier: Bridge.keyboardLocale.identifier)
+      let detail = route.map { route in
+        route.isLocal ? "On-device" : route.provider + (route.isLive ? " · Streams as you speak" : " · Sends when you finish")
+      }
       show(message == nil ? "Dictate" : "Try again", "mic.fill",
-        message ?? "On-device · " + (language ?? Bridge.keyboardLocale.identifier))
+        message ?? detail ?? "Open Yapperly to set up your provider.")
       if message != nil {
         cancel.alpha = 1
         cancel.isEnabled = true
@@ -181,6 +187,9 @@ import YapperCore
     deadline?.cancel()
     work?.cancel()
     work = nil
+    liveInput?.finish(throwing: CancellationError())
+    liveInput = nil
+    provider = nil
     stopCapture?()
     stopCapture = nil
     if hasFullAccess { Bridge.keyboardNotice = reason }
@@ -190,34 +199,26 @@ import YapperCore
   @available(iOS 26.0, *)
   private func start() {
     message = nil
-    locale = Bridge.keyboardLocale
     do {
+      let revision = Bridge.keyboardRevision
+      let selected = try Bridge.keyboardProvider()
+      guard let revision, revision == Bridge.keyboardRevision else { throw KeyboardNotice.setup }
+      self.revision = revision
       let id = try take.start(document: textDocumentProxy.documentIdentifier,
         fullAccess: hasFullAccess, hostBusy: Bridge.read() != nil)
-      Bridge.keyboardNotice = .checkingLanguage
-      work = Task { [weak self, locale] in
+      provider = selected
+      work = Task { [weak self] in
         do {
-          try await KeyboardSpeech.check(locale: locale)
+          if selected.requiresSpeechAssets {
+            Bridge.keyboardNotice = .checkingLanguage
+            try await KeyboardSpeech.check(locale: Self.locale(selected))
+          }
           guard let self, take.id == id, hasFullAccess else { return }
           Bridge.keyboardNotice = .openingMicrophone
           let capture = VoiceCapture()
           stopCapture = { capture.stop() }
           capture.start(in: view, onFrame: { [weak self] frame in
-            guard let self, self.take.id == id else { return }
-            do {
-              let first = self.take.phase == .starting
-              try self.take.append(frame, id: id)
-              if first {
-                Bridge.keyboardNotice = .listening
-                self.refresh()
-                guard self.take.id == id else { return }
-                self.deadline = Task { [weak self] in
-                  do { try await Task.sleep(for: .seconds(600)) } catch { return }
-                  self?.finish(id)
-                }
-              }
-              if self.take.atLimit { self.finish(id) }
-            } catch { self.reset(.audio) }
+            self?.receive(frame, id: id)
           }, onFailure: { [weak self] reason in
             if self?.take.id == id { self?.reset(reason) }
           })
@@ -225,34 +226,94 @@ import YapperCore
           if self?.take.id == id { self?.reset(error as? KeyboardNotice ?? .recognition) }
         }
       }
-    } catch { reset(.destination) }
+    } catch { reset(error as? KeyboardNotice ?? .destination) }
+  }
+
+  private static func locale(_ provider: KeyboardProvider) -> Locale {
+    provider.options.languageChoices.first.map { Locale(identifier: $0) } ?? .current
+  }
+
+  @available(iOS 26.0, *)
+  private func receive(_ frame: Data, id: UUID) {
+    guard take.id == id, let provider, take.phase != .transcribing else { return }
+    do {
+      let first = take.phase == .starting
+      try take.append(frame, id: id)
+      if first {
+        refresh()
+        guard take.id == id else { return }
+        Bridge.keyboardNotice = .listening
+        if provider.options.route.isLive {
+          let (frames, sink) = AsyncThrowingStream<Data, Error>.makeStream(
+            bufferingPolicy: .bufferingOldest(256))
+          liveInput = sink
+          work = Task { [weak self] in
+            do {
+              try Task.checkCancellation()
+              let socket = try Client.live(provider.options.route, key: provider.key)
+              let result = try await provider.stream(frames, using: socket)
+              self?.deliver(result, id: id)
+            } catch {
+              if self?.take.id == id { self?.reset(.providerFailed) }
+            }
+          }
+        }
+        deadline = Task { [weak self] in
+          do { try await Task.sleep(for: .seconds(600)) } catch { return }
+          self?.finish(id)
+        }
+      }
+      if let liveInput, case .dropped = liveInput.yield(frame) {
+        reset(.providerFailed)
+        return
+      }
+      if take.atLimit { finish(id) }
+    } catch { reset(.audio) }
   }
 
   @available(iOS 26.0, *)
   private func finish(_ id: UUID) {
-    guard take.id == id, take.phase == .listening else { return }
+    guard take.id == id, take.phase == .listening, let provider else { return }
     deadline?.cancel()
     stopCapture?()
     stopCapture = nil
     do {
       let pcm = try take.finish(id: id)
-      Bridge.keyboardNotice = .transcribing
       refresh()
       guard take.id == id else { return }
-      work = Task { [weak self, locale] in
+      Bridge.keyboardNotice = .transcribing
+      if let liveInput {
+        liveInput.finish()
+        self.liveInput = nil
+        return
+      }
+      work = Task { [weak self] in
         do {
-          let text = try await KeyboardSpeech.transcribe(pcm, locale: locale)
-          guard let self, take.id == id else { return }
-          refresh()
-          guard let result = take.complete(text, id: id, document: textDocumentProxy.documentIdentifier)
-          else { return }
-          Bridge.keyboardNotice = nil
-          insert(result)
-          refresh()
+          let text: String
+          if provider.requiresSpeechAssets {
+            text = try await KeyboardSpeech.transcribe(pcm, locale: Self.locale(provider))
+          } else {
+            text = try await provider.batch(pcm)
+          }
+          self?.deliver(text, id: id)
         } catch {
-          if self?.take.id == id { self?.reset(error as? KeyboardNotice ?? .recognition) }
+          let fallback: KeyboardNotice = provider.requiresSpeechAssets ? .recognition : .providerFailed
+          if self?.take.id == id { self?.reset(error as? KeyboardNotice ?? fallback) }
         }
       }
     } catch { reset(.audio) }
+  }
+
+  private func deliver(_ text: String, id: UUID) {
+    guard take.id == id else { return }
+    refresh()
+    guard take.id == id else { return }
+    guard let result = take.complete(text, id: id, document: textDocumentProxy.documentIdentifier)
+    else { reset(.noSpeech); return }
+    provider = nil
+    work = nil
+    Bridge.keyboardNotice = nil
+    insert(result)
+    refresh()
   }
 }

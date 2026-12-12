@@ -31,6 +31,12 @@ enum Vault {
   static func save(_ value: String, for account: String) throws {
     var q = query(account)
     let data = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    #if os(iOS)
+      // Revoke the previous keyboard copy before changing credentials. Save republishes only the active key.
+      if Bridge.keyboardRoute != nil {
+        try Bridge.clearProvider()
+      }
+    #endif
     if data.isEmpty {
       let status = SecItemDelete(q as CFDictionary)
       guard status == errSecSuccess || status == errSecItemNotFound else {

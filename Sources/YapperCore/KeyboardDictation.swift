@@ -57,12 +57,15 @@ public struct KeyboardTake: Sendable {
 
 /// Only a fixed code may cross the app boundary, even for errors from system frameworks.
 public enum KeyboardNotice: String, LocalizedError, Sendable {
+  case setup, providerFailed
   case checkingLanguage, openingMicrophone, listening, transcribing
   case unsupportedLanguage, missingLanguage, permission, unsupported, ended, format, busy
   case interrupted, timeout, audio, destination, noSpeech, recognition
 
   public var errorDescription: String? {
     switch self {
+    case .setup: "Open Yapperly and save your provider key."
+    case .providerFailed: "Cloud dictation failed. Check connection, model and key."
     case .checkingLanguage: "Last step — checking the speech language."
     case .openingMicrophone: "Last step — starting the microphone."
     case .listening: "Last step — receiving microphone audio."
@@ -94,5 +97,62 @@ public enum KeyboardNotice: String, LocalizedError, Sendable {
     } else {
       try? FileManager.default.removeItem(at: file)
     }
+  }
+}
+
+/// Stored as a single device-only Keychain item. Never encode into shared preferences.
+public struct KeyboardProvider: Codable, Sendable, Equatable {
+  public let options: Options
+  public let key: String
+  public var requiresSpeechAssets: Bool { options.route.isLocal }
+
+  public init(_ settings: Options, key: String) throws {
+    var speech = Options()
+    speech.route = settings.route
+    speech.model = settings.model
+    speech.languageChoices = settings.languageChoices
+    if speech.route == .compatible { speech.base = try settings.compatibleAccount }
+    try speech.validate()
+    self.key = speech.route.isLocal ? "" : key.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard speech.route.isLocal || !self.key.isEmpty else { throw KeyboardNotice.setup }
+    options = speech
+  }
+
+  public func stream(_ frames: AsyncThrowingStream<Data, Error>, using socket: any LiveTransport)
+    async throws -> String
+  {
+    try await withTaskCancellationHandler {
+      do {
+        try Task.checkCancellation()
+        try await socket.open(options) { _ in }
+        for try await frame in frames {
+          try Task.checkCancellation()
+          try await socket.write(frame)
+        }
+        try Task.checkCancellation()
+        try await socket.write(Data(repeating: 0, count: 12_800))
+        let text = try await socket.finish()
+        await socket.close()
+        return text
+      } catch {
+        await socket.close()
+        throw error
+      }
+    } onCancel: {
+      Task { await socket.close() }
+    }
+  }
+
+  public func batch(_ pcm: Data, send: @Sendable (Options, String, Data) async throws -> String = {
+    try await Client.batch($0, key: $1, pcm: $2)
+  }) async throws -> String {
+    guard !requiresSpeechAssets, !options.route.isLive, !pcm.isEmpty, pcm.count.isMultiple(of: 2)
+    else { throw KeyboardNotice.audio }
+    var parts = [String]()
+    for range in AudioSegments.ranges(in: pcm, seconds: 60) {
+      try Task.checkCancellation()
+      parts.append(try await send(options, key, pcm.subdata(in: range)))
+    }
+    return parts.joined(separator: " ")
   }
 }
