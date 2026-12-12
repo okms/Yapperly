@@ -83,9 +83,12 @@ struct YapperlyApp: App {
 extension Route {
   var label: String {
     switch self {
-    case .live: "Gemini Live"
-    case .batch: "Gemini batch"
-    case .compatible: "OpenAI compatible"
+    case .live: return "Gemini Live"
+    case .batch: return "Gemini batch"
+    case .compatible: return "Custom · batch"
+    case .openAILive, .openAIBatch, .xaiLive, .xaiBatch, .deepgramLive, .deepgramBatch:
+      let name = provider == "xAI" ? "Grok" : provider
+      return name + (isLive ? " Live" : " batch")
     }
   }
 }

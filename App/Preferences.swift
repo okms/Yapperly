@@ -5,20 +5,31 @@ struct Preferences: View {
   let recorder: Recorder
   @State var options: Options
   @Environment(\.dismiss) private var dismiss
-  @State private var google = ""
-  @State private var other = ""
-  @State private var loadedBase = ""
+  @State private var keys: [String: String] = [:]
+  @State private var stored: Set<String> = []
   @State private var message = ""
   @State private var checking = false
   @State private var failed = false
-  @State private var hasGoogle = false
-  @State private var hasOther = false
 
-  private var usesGoogle: Bool {
-    options.route != .compatible || (options.polish && options.editor == .google)
-  }
   private var usesOther: Bool {
     options.route == .compatible || (options.polish && options.editor == .compatible)
+  }
+  private var accounts: [String] {
+    var list: [String] = []
+    if let speech = try? options.account { list.append(speech) }
+    if options.polish, let editor = try? options.editorAccount, !list.contains(editor) {
+      list.append(editor)
+    }
+    return list
+  }
+  private func name(_ account: String) -> String {
+    switch account {
+    case "google": "Google"
+    case "deepgram": "Deepgram"
+    case "xai": "xAI"
+    case "https://api.openai.com/v1": "OpenAI"
+    default: account
+    }
   }
   var body: some View {
     NavigationStack {
@@ -28,17 +39,10 @@ struct Preferences: View {
             ForEach(Route.allCases, id: \.self) { route in Text(route.label).tag(route) }
           }
           TextField("Speech model", text: $options.model)
-          Button("Use recommended model") {
-            var defaults = Options()
-            defaults.route = options.route
-            options.model = defaults.model
-          }
+          ModelBrowser(options: options, model: $options.model) { try key(options.account) }
           TextField(
             "Language (blank for auto)", text: $options.language, prompt: Text("e.g. nb-NO"))
-          Text(
-            options.route == .live
-              ? "Audio streams to Google as you speak." : "Audio is uploaded when you finish."
-          ).font(.footnote).foregroundStyle(.secondary)
+          Text(options.disclosure).font(.footnote).foregroundStyle(.secondary)
         }
         Section("Text") {
           Toggle("Clean up after dictation", isOn: $options.polish)
@@ -55,21 +59,20 @@ struct Preferences: View {
           }
         }
         Section("Keys on this device") {
-          if usesGoogle {
-            SecureField(hasGoogle ? "Replace saved Google key" : "Google API key", text: $google)
-            if hasGoogle { Button("Forget Google key", role: .destructive) { remove("google") } }
-          }
           if usesOther {
             TextField("API base (include /v1)", text: $options.base)
-              .onChange(of: options.base) {
-                other = ""
-                refresh()
-              }
-            SecureField(hasOther ? "Replace saved endpoint key" : "Endpoint API key", text: $other)
-            if hasOther { Button("Forget endpoint key", role: .destructive) { remove(loadedBase) } }
             Text(
-              "Audio or text and this endpoint’s key will go to \(options.base). Use a trusted HTTPS server."
+              "Use only a trusted HTTPS endpoint. Custom requests send your endpoint key to this address."
             ).font(.footnote).foregroundStyle(.secondary)
+          }
+          ForEach(accounts, id: \.self) { account in
+            let provider = name(account)
+            SecureField(
+              stored.contains(account) ? "Replace saved \(provider) key" : "\(provider) API key",
+              text: $keys[account, default: ""])
+            if stored.contains(account) {
+              Button("Forget \(provider) key", role: .destructive) { remove(account) }
+            }
           }
         }
         Section {
@@ -98,22 +101,23 @@ struct Preferences: View {
     }
     .onAppear { refresh() }
     .onChange(of: options) { message = "" }
-    .onChange(of: google) { message = "" }
-    .onChange(of: other) { message = "" }
+    .onChange(of: keys) { message = "" }
+    .onChange(of: accounts) {
+      keys = keys.filter { accounts.contains($0.key) }
+      refresh()
+    }
     #if os(macOS)
       .frame(width: 510, height: 610)
     #endif
   }
   private func refresh() {
-    loadedBase = (try? options.compatibleAccount) ?? ""
-    hasGoogle = Vault.contains("google")
-    hasOther = !loadedBase.isEmpty && Vault.contains(loadedBase)
+    stored = Set(accounts.filter { Vault.contains($0) })
   }
   private func remove(_ account: String) {
     do {
       try Vault.save("", for: account)
       recorder.refreshAccess()
-      if account == "google" { google = "" } else { other = "" }
+      keys[account] = nil
       refresh()
     } catch {
       failed = true
@@ -121,20 +125,21 @@ struct Preferences: View {
     }
   }
   private func key(_ account: String) throws -> String {
-    let field = account == "google" ? google : (loadedBase == account ? other : "")
+    let field = keys[account] ?? ""
     return try field.isEmpty ? Vault.read(account) : field
   }
   private func save() {
     do {
       if !usesOther { options.base = recorder.options.base }
       try options.validate()
-      if usesOther && !other.isEmpty {
-        guard try options.compatibleAccount == loadedBase else {
-          throw Problem("Re-enter the key for this endpoint.")
+      for account in accounts {
+        if let value = keys[account], !value.isEmpty {
+          guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw Problem("Enter a valid key.")
+          }
+          try Vault.save(value, for: account)
         }
-        try Vault.save(other, for: loadedBase)
       }
-      if usesGoogle && !google.isEmpty { try Vault.save(google, for: "google") }
       try recorder.save(options)
       recorder.notice = ""
       dismiss()
@@ -151,10 +156,9 @@ struct Preferences: View {
       _ = try options.route.resolve(options.model)
       if options.polish { _ = try options.cleanupRequest("") }
       let secret = try key(options.account)
-      if options.route == .live {
-        _ = try options.route.resolve(options.model)
-        let connection = try StreamSession(key: secret)
-        do { try await connection.open(options) } catch {
+      if options.route.isLive {
+        let connection = try Client.live(options.route, key: secret)
+        do { try await connection.open(options) { _ in } } catch {
           await connection.close()
           throw error
         }
@@ -173,5 +177,93 @@ struct Preferences: View {
       failed = true
       message = error.localizedDescription
     }
+  }
+}
+
+struct ModelBrowser: View {
+  let options: Options
+  @Binding var model: String
+  let key: () throws -> String
+  @State private var presented = false
+
+  var body: some View {
+    Button("Browse models", systemImage: "list.bullet.magnifyingglass") { presented = true }
+      .accessibilityIdentifier("browseModels")
+      .sheet(isPresented: $presented) {
+        Catalog(options: options, model: $model, key: key)
+      }
+  }
+}
+
+private struct Catalog: View {
+  let options: Options
+  @Binding var model: String
+  let key: () throws -> String
+  @Environment(\.dismiss) private var dismiss
+  @State private var results: [String]?
+  @State private var query = ""
+  @State private var loading = false
+  @State private var problem: String?
+  @State private var refresh = 0
+
+  var body: some View {
+    NavigationStack {
+      List {
+        Section("Recommended") { row(options.route.defaultModel) }
+        Section {
+          Button(loading ? "Looking up models…" : "Discover models", systemImage: "arrow.clockwise")
+          { refresh += 1 }
+          .disabled(loading)
+          if loading { ProgressView() }
+          if let problem { Text(problem).foregroundStyle(.red) }
+          Text(
+            "Queries the provider’s catalog without sending audio. Lists may be incomplete. You can always type an ID in the speech model field."
+          )
+          .font(.footnote).foregroundStyle(.secondary)
+        }
+        if let results {
+          Section("Provider catalog") {
+            let matches = results.filter {
+              query.isEmpty || $0.localizedCaseInsensitiveContains(query)
+            }
+            if matches.isEmpty { Text("No matching models.").foregroundStyle(.secondary) }
+            ForEach(matches, id: \.self) { row($0) }
+          }
+        }
+      }
+      .searchable(text: $query, prompt: "Filter catalog")
+      .navigationTitle(options.route.label)
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+      .task(id: refresh) {
+        guard refresh > 0 else { return }
+        loading = true
+        problem = nil
+        results = nil
+        defer { loading = false }
+        do {
+          let secret = options.route.provider == "Deepgram" ? "" : try key()
+          results = try await Client.models(options, key: secret)
+        } catch {
+          problem =
+            error is Problem
+            ? error.localizedDescription : "Couldn’t load models. Check your connection."
+        }
+      }
+    }
+    #if os(macOS)
+      .frame(width: 450, height: 460)
+    #endif
+  }
+  private func row(_ id: String) -> some View {
+    Button {
+      model = id
+      dismiss()
+    } label: {
+      HStack {
+        Text(id).font(.body.monospaced())
+        Spacer()
+        if id == model { Image(systemName: "checkmark") }
+      }.contentShape(Rectangle())
+    }.buttonStyle(.plain)
   }
 }

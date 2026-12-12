@@ -15,7 +15,7 @@ struct Welcome: View {
     _draft = State(initialValue: ProviderDraft(recorder.options))
   }
 
-  private var usesGoogle: Bool { draft.route != .compatible }
+  private var usesGoogle: Bool { draft.route == .live || draft.route == .batch }
   @State private var stored = false
   private func checkKeychain() {
     stored = (try? draft.options.account).map { Vault.contains($0) } ?? false
@@ -44,7 +44,7 @@ struct Welcome: View {
                   ForEach(Route.allCases, id: \.self) { route in Text(route.label).tag(route) }
                 }.labelsHidden().fixedSize(horizontal: false, vertical: true).tint(ink)
               }
-              if !usesGoogle {
+              if draft.route == .compatible {
                 TextField("HTTPS base URL including /v1", text: $draft.base).textFieldStyle(
                   .roundedBorder
                 )
@@ -53,6 +53,9 @@ struct Welcome: View {
               DisclosureGroup(isExpanded: $expanded) {
                 TextField("Speech model", text: $draft.model).textFieldStyle(.roundedBorder)
                   .padding(.top, 6)
+                ModelBrowser(options: draft.options, model: $draft.model) {
+                  try draft.secret.isEmpty ? Vault.read(draft.options.account) : draft.credential()
+                }
               } label: {
                 Text(draft.model.isEmpty ? "Choose a speech model" : draft.model)
                   .font(.callout.monospaced()).foregroundStyle(ink).lineLimit(2)
@@ -62,7 +65,7 @@ struct Welcome: View {
                 Image(systemName: "key.fill").foregroundStyle(ink).accessibilityHidden(true)
                 SecureField(
                   stored
-                    ? "Saved in Keychain" : (usesGoogle ? "Google API key" : "Provider API key"),
+                    ? "Saved in Keychain" : "\(draft.route.provider) API key",
                   text: $draft.secret
                 )
                 .textFieldStyle(.plain).focused($editing).onSubmit { save() }

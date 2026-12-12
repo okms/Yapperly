@@ -42,7 +42,7 @@ final class Recorder {
   var busy: Bool { flow.phase != .idle }
   private let mic = Microphone()
   private var work: Task<Void, Never>?
-  private var stream: StreamSession?
+  private var stream: (any LiveTransport)?
   private var clock: Task<Void, Never>?
   private(set) var keyboard = false
   #if os(iOS)
@@ -87,7 +87,7 @@ final class Recorder {
   }
 
   private func record(_ id: UUID, _ config: Options) async {
-    var current: StreamSession?
+    var current: (any LiveTransport)?
     do {
       _ = try config.route.resolve(config.model)
       let key = try Vault.read(config.account)
@@ -100,8 +100,8 @@ final class Recorder {
         cancel()
         return
       }
-      if config.route == .live {
-        let socket = try StreamSession(key: key)
+      if config.route.isLive {
+        let socket = try Client.live(config.route, key: key)
         stream = socket
         current = socket
         try await socket.open(config) { [weak self] result in
