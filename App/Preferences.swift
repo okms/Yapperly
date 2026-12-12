@@ -93,15 +93,7 @@ struct Preferences: View {
               "Use only a trusted HTTPS endpoint. Custom requests send your endpoint key to this address."
             ).font(.footnote).foregroundStyle(.secondary)
           }
-          ForEach(accounts, id: \.self) { account in
-            let provider = name(account)
-            SecureField(
-              stored.contains(account) ? "Replace saved \(provider) key" : "\(provider) API key",
-              text: $keys[account, default: ""])
-            if stored.contains(account) {
-              Button("Forget \(provider) key", role: .destructive) { remove(account) }
-            }
-          }
+          ForEach(accounts, id: \.self) { account in keyControls(account) }
         }
         Section {
           Button("Test connection", systemImage: "network") { Task { await check() } }
@@ -138,6 +130,16 @@ struct Preferences: View {
       .frame(width: 510, height: 610)
     #endif
   }
+  @ViewBuilder private func keyControls(_ account: String) -> some View {
+    let provider = name(account)
+    let saved = stored.contains(account)
+    let label: String = saved ? "Replace saved \(provider) key" : "\(provider) API key"
+    SecureField(label, text: Binding(get: { keys[account] ?? "" }, set: { keys[account] = $0 }))
+    if saved {
+      Button("Forget \(provider) key", role: .destructive) { remove(account) }
+    }
+  }
+
   private func refresh() {
     stored = Set(accounts.filter { Vault.contains($0) })
   }
