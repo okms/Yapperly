@@ -37,13 +37,16 @@ import Testing
       "gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1",
     ])
   let mixed = Data(
-    #"{"data":[{"id":"gpt-live-transcribe"},{"id":"gpt-transcribe"},{"id":"gpt-realtime-whisper"},{"id":"gpt-4o-transcribe"}]}"#
+    #"{"data":[{"id":"gpt-live-transcribe"},{"id":"gpt-transcribe"},{"id":"gpt-realtime-whisper"},{"id":"gpt-4o-transcribe"},{"id":"gpt-6-mini-transcribe"}]}"#
       .utf8)
   #expect(
     try ModelDiscovery.openAI(mixed, live: true) == [
       "gpt-4o-transcribe", "gpt-live-transcribe", "gpt-realtime-whisper",
     ])
-  #expect(try ModelDiscovery.openAI(mixed, live: false) == ["gpt-4o-transcribe", "gpt-transcribe"])
+  #expect(
+    try ModelDiscovery.openAI(mixed, live: false) == [
+      "gpt-4o-transcribe", "gpt-6-mini-transcribe", "gpt-transcribe",
+    ])
 }
 
 @Test func xAIDiscoveryReturnsOnlyTranscriptionModels() throws {
