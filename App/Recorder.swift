@@ -344,7 +344,7 @@ final class Recorder {
     #if os(iOS)
       if let activity { Task { await ListeningActivityController.transcribing(activity) } }
       background = UIApplication.shared.beginBackgroundTask { [weak self] in
-        Task { @MainActor in self?.cancel() }
+        Task { @MainActor in self?.expireWork() }
       }
       if keyboard, let id = flow.id {
         Bridge.invalidatePreview(id)
@@ -371,6 +371,16 @@ final class Recorder {
       if destination != nil { CapturePanel.finish() }
       destination = nil
     #endif
+  }
+
+  /// Preserve queued audio when iOS ends the background execution window.
+  /// Explicit user cancellation still clears the flow ID and is discarded.
+  private func expireWork() {
+    guard busy else { return }
+    mic.stop()
+    work?.cancel()
+    if let stream { Task { await stream.close() } }
+    stream = nil
   }
 
   private func deliver(_ id: UUID) {

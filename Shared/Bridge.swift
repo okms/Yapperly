@@ -77,7 +77,7 @@
         }
         return
       }
-      if let previewFile { try? FileManager.default.removeItem(at: previewFile) }
+      invalidatePreview(id)
       guard current.action == .deliver else {
         if !FileManager.default.fileExists(atPath: file.path) {
           try? FileManager.default.moveItem(at: claim, to: file)

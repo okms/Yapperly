@@ -5,16 +5,41 @@ func settings() throws -> StudioStyle {
   guard let data = UserDefaults(suiteName: "org.yapperly.Yapperly")?.data(forKey: "studioStyle") else {
     return StudioStyle()
   }
-  return try JSONDecoder().decode(StudioStyle.self, from: data).validated()
+  return (try? JSONDecoder().decode(StudioStyle.self, from: data).validated()) ?? StudioStyle()
+}
+
+func serveMCP() throws {
+  var pending = Data()
+  var discardingOversizedLine = false
+  while true {
+    let chunk = FileHandle.standardInput.readData(ofLength: 4096)
+    if chunk.isEmpty { break }
+    for byte in chunk {
+      if byte == 10 {
+        if discardingOversizedLine {
+          FileHandle.standardError.write(Data("Ignored MCP input line over 64 KiB.\n".utf8))
+        } else if let line = String(data: pending, encoding: .utf8),
+                  let response = WritingAgent(style: try settings()).reply(line) {
+          FileHandle.standardOutput.write(Data((response + "\n").utf8))
+        }
+        pending.removeAll(keepingCapacity: true)
+        discardingOversizedLine = false
+      } else if !discardingOversizedLine {
+        if pending.count == 65536 { discardingOversizedLine = true; pending.removeAll() }
+        else { pending.append(byte) }
+      }
+    }
+  }
+  if !pending.isEmpty, !discardingOversizedLine,
+     let line = String(data: pending, encoding: .utf8),
+     let response = WritingAgent(style: try settings()).reply(line) {
+    FileHandle.standardOutput.write(Data(response.utf8))
+  }
 }
 
 switch Array(CommandLine.arguments.dropFirst()) {
 case ["mcp"]:
-  while let line = readLine() {
-    if let response = WritingAgent(style: try settings()).reply(line) {
-      FileHandle.standardOutput.write(Data((response + "\n").utf8))
-    }
-  }
+  try serveMCP()
 case ["apply"]:
   let input = FileHandle.standardInput.readData(ofLength: 65537)
   guard input.count <= 65536, let text = String(data: input, encoding: .utf8) else {
