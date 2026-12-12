@@ -59,3 +59,24 @@ import Testing
   #expect(decoded.route == .live)
   #expect(try decoded.account == "google")
 }
+
+@Test func languageChoicesPersistAndMigrateWithoutForcingOneLanguage() throws {
+  var draft = ProviderDraft()
+  #expect(draft.languageChoices == ["nb-NO", "en-US"])
+  #expect(draft.options.language.isEmpty)
+  #expect(draft.options.localLanguage == "nb-NO")
+  draft.languageChoices = []
+  let auto = try JSONDecoder().decode(Options.self, from: JSONEncoder().encode(draft.options))
+  #expect(auto.languageChoices.isEmpty)
+  #expect(auto.localLanguage.isEmpty)
+  draft.languageChoices = ["fr-FR", "fr-FR", "en-GB", "es-ES"]
+  #expect(draft.options.languageChoices == ["fr-FR", "en-GB"])
+  #expect(draft.options.language.isEmpty)
+  draft.languageChoices = ["de-DE"]
+  #expect(draft.options.language == "de-DE")
+  let old = try JSONEncoder().encode(Options())
+  var legacy = try #require(JSONSerialization.jsonObject(with: old) as? [String: Any])
+  legacy["language"] = "da-DK"
+  let migrated = try JSONDecoder().decode(Options.self, from: JSONSerialization.data(withJSONObject: legacy))
+  #expect(migrated.languageChoices == ["da-DK"])
+}

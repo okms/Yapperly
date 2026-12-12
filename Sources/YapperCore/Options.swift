@@ -29,7 +29,28 @@ public struct Options: Codable, Sendable, Equatable {
   public var batchID = "gemini-transcribe-1"
   public var compatibleID = "whisper-1"
   public var base = "https://api.openai.com/v1"
-  public var language = ""
+  // Legacy settings store a single locale or an empty string. Distinguish explicit Auto
+  // from the old unset value so an upgrade picks up bilingual defaults only once.
+  private var preferredLanguages: [String]?
+  public var language = "" {
+    didSet { preferredLanguages = language.isEmpty ? [] : nil }
+  }
+  public var languageChoices: [String] {
+    get {
+      if !language.isEmpty { return [language] }
+      return preferredLanguages ?? ["nb-NO", "en-US"]
+    }
+    set {
+      var choices: [String] = []
+      for code in newValue where !code.isEmpty && !choices.contains(code) {
+        choices.append(code)
+        if choices.count == 2 { break }
+      }
+      language = choices.count == 1 ? choices[0] : ""
+      if choices.count != 1 { preferredLanguages = choices }
+    }
+  }
+  public var localLanguage: String { languageChoices.first ?? "" }
   public var polish = false
   public var editor: Editor = .google
   public var googleText = "gemini-flash-latest"

@@ -53,6 +53,10 @@ public struct ProviderDraft {
   public var secret = ""
   public init(_ options: Options = Options()) { self.options = options }
 
+  public var languageChoices: [String] {
+    get { options.languageChoices }
+    set { options.languageChoices = newValue }
+  }
   public var route: Route {
     get { options.route }
     set {
