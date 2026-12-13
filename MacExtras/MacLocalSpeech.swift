@@ -49,7 +49,8 @@ enum MacLocalSpeech {
 
     let request = SFSpeechAudioBufferRecognitionRequest()
     request.requiresOnDeviceRecognition = true
-    if !terms.isEmpty { request.contextualStrings = Array(terms.prefix(100)) }
+    // Always include the built-in app vocabulary, even for file and nearby transcription.
+    request.contextualStrings = CursorContext.speechKeyterms(for: nil, extra: terms, limit: 100)
     request.append(buffer)
     request.endAudio()
     let duration = Double(frames) / 16_000
