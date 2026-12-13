@@ -1,0 +1,165 @@
+import Foundation
+
+/// Where the Mac dictation panel sits. Raw values double as stored values and Settings labels.
+public enum MacPanelStyle: String, Codable, CaseIterable, Sendable {
+  case bottomPanel = "Bottom panel"
+  case bottomCapsule = "Bottom capsule"
+  case notch = "Notch"
+  case topCenter = "Top center"
+
+  public static let storageKey = "macPanelStyle"
+  public static let defaultStyle: Self = .bottomPanel
+
+  public init(storedRawValue: String?) {
+    self = Self(rawValue: storedRawValue ?? "") ?? .defaultStyle
+  }
+
+  public var anchorsAtTop: Bool { self == .notch || self == .topCenter }
+  public var isCompact: Bool { self == .bottomCapsule }
+
+  public var summary: String {
+    switch self {
+    case .bottomPanel: "Floating glass panel near the bottom of the active display."
+    case .bottomCapsule: "Compact glass pill with an inline waveform near the bottom."
+    case .notch: "Expands from the MacBook notch, or top center on external displays."
+    case .topCenter: "Floating glass panel centered below the menu bar."
+    }
+  }
+}
+
+/// A Foundation-only rectangle in AppKit screen coordinates (origin at the bottom left).
+public struct MacRect: Sendable, Equatable {
+  public var x: Double
+  public var y: Double
+  public var width: Double
+  public var height: Double
+
+  public init(x: Double, y: Double, width: Double, height: Double) {
+    self.x = x
+    self.y = y
+    self.width = width
+    self.height = height
+  }
+
+  public var minX: Double { x }
+  public var midX: Double { x + width / 2 }
+  public var maxX: Double { x + width }
+  public var minY: Double { y }
+  public var midY: Double { y + height / 2 }
+  public var maxY: Double { y + height }
+}
+
+/// The parts of an `NSScreen` the layout needs, so the geometry stays testable without AppKit.
+public struct MacScreenMetrics: Sendable, Equatable {
+  public let screenFrame: MacRect
+  public let visibleFrame: MacRect
+  public let safeTopInset: Double
+  public let notchWidth: Double
+
+  public var hasHardwareNotch: Bool { safeTopInset > 0 && notchWidth > 0 }
+
+  public init(
+    screenFrame: MacRect, visibleFrame: MacRect, safeTopInset: Double = 0, notchWidth: Double = 0
+  ) {
+    self.screenFrame = screenFrame
+    self.visibleFrame = visibleFrame
+    self.safeTopInset = Self.sanitized(safeTopInset)
+    self.notchWidth = Self.sanitized(notchWidth)
+  }
+
+  /// Width of the camera housing: the gap between the auxiliary top areas on either side of it.
+  public static func notchWidth(
+    screenWidth: Double, auxLeftWidth: Double, auxRightWidth: Double, safeTopInset: Double
+  ) -> Double {
+    let inputs = [screenWidth, auxLeftWidth, auxRightWidth, safeTopInset]
+    guard inputs.allSatisfy(\.isFinite), safeTopInset > 0, auxLeftWidth > 0, auxRightWidth > 0 else {
+      return 0
+    }
+    return max(0, screenWidth - auxLeftWidth - auxRightWidth)
+  }
+
+  private static func sanitized(_ value: Double) -> Double {
+    value.isFinite && value > 0 ? value : 0
+  }
+}
+
+public enum MacPanelGeometry: Sendable {
+  private static let defaultHeight = 56.0
+  private static let edgeMargin = 12.0
+
+  /// Narrowest usable wing beside the notch; below this the panel falls back to top center.
+  public static let minimumNotchWingWidth: Double = 72
+  public static let defaultNotchHorizontalInset: Double = 14
+
+  public static func usesHardwareNotch(style: MacPanelStyle, metrics: MacScreenMetrics) -> Bool {
+    guard style == .notch, metrics.hasHardwareNotch else { return false }
+    let maxAllowedWidth = metrics.screenFrame.width - 48
+    let minRequiredWidth =
+      metrics.notchWidth + 2 * (minimumNotchWingWidth + defaultNotchHorizontalInset)
+    return maxAllowedWidth >= minRequiredWidth
+  }
+
+  public static func panelWidth(for style: MacPanelStyle, metrics: MacScreenMetrics) -> Double {
+    if usesHardwareNotch(style: style, metrics: metrics) {
+      let desired = max(metrics.notchWidth + 244, 412)
+      return min(max(240, metrics.screenFrame.width - 48), desired)
+    }
+    if style == .bottomCapsule {
+      return min(324, max(240, metrics.visibleFrame.width - 32))
+    }
+    return min(388, max(260, metrics.visibleFrame.width - 32))
+  }
+
+  /// Room on each side of the hardware notch, so neither wing reaches the camera housing.
+  public static func wingWidth(
+    totalWidth: Double, notchWidth: Double, horizontalInset: Double = defaultNotchHorizontalInset
+  ) -> Double {
+    max(0, (totalWidth - notchWidth) / 2 - horizontalInset)
+  }
+
+  public static func initialFrame(
+    style: MacPanelStyle, metrics: MacScreenMetrics, height: Double
+  ) -> MacRect {
+    let safeHeight = height.isFinite && height > 0 ? height : defaultHeight
+    let width = panelWidth(for: style, metrics: metrics)
+    let visible = metrics.visibleFrame
+    let x: Double
+    var y: Double
+    if usesHardwareNotch(style: style, metrics: metrics) {
+      x = metrics.screenFrame.midX - width / 2
+      y = metrics.screenFrame.maxY - safeHeight
+    } else if style.anchorsAtTop {
+      x = visible.midX - width / 2
+      y = visible.maxY - safeHeight - 10
+    } else {
+      x = visible.midX - width / 2
+      y = visible.minY + (style == .bottomCapsule ? 20 : 24)
+    }
+    if style.anchorsAtTop {
+      if visible.height >= safeHeight + edgeMargin {
+        y = max(y, visible.minY + edgeMargin)
+      }
+    } else {
+      y = max(visible.minY, min(y, visible.maxY - safeHeight))
+    }
+    return MacRect(x: x, y: y, width: width, height: safeHeight)
+  }
+
+  public static func resizedFrame(
+    current: MacRect, newHeight: Double, style: MacPanelStyle, metrics: MacScreenMetrics
+  ) -> MacRect {
+    guard newHeight.isFinite, newHeight > 0 else { return current }
+    let visible = metrics.visibleFrame
+    let y: Double
+    if style.anchorsAtTop {
+      let top =
+        usesHardwareNotch(style: style, metrics: metrics) ? metrics.screenFrame.maxY : current.maxY
+      y = max(visible.minY + edgeMargin, top - newHeight)
+    } else if current.y + newHeight > visible.maxY - edgeMargin {
+      y = max(visible.minY, visible.maxY - edgeMargin - newHeight)
+    } else {
+      y = current.y
+    }
+    return MacRect(x: current.x, y: y, width: current.width, height: newHeight)
+  }
+}
