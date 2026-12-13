@@ -81,8 +81,8 @@ public struct CursorState: Equatable, Sendable {
     var lengthChanged = false
     if let count, let newCount = after.count {
       if newCount - count != added - replaced {
-        // Some empty editors count one placeholder that disappears on first input.
-        return count == 1 && selection == NSRange(location: 0, length: 0)
+        // Some empty editors count placeholder text that disappears on first input.
+        return selection == NSRange(location: 0, length: 0)
           && newCount == added && after.selection == NSRange(location: added, length: 0)
           && inserted == text
       }

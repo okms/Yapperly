@@ -297,3 +297,18 @@ private final class PasteAwareEditor: CursorDestination {
   #expect(!Delivery.prefersPaste(electron: false, ancestorRoles: []))
   #expect(Delivery.prefersPaste(electron: true, ancestorRoles: []))
 }
+
+@Test func aLongerPlaceholderDisappearingNeedsTheSameExactEvidence() {
+  // The blank Teams compose box counts its 15-unit placeholder.
+  let blank = CursorState(selection: NSRange(location: 0, length: 0), count: 15)
+  let filled = CursorState(selection: NSRange(location: 4, length: 0), count: 4)
+  #expect(blank.confirms("test", after: filled, inserted: "test"))
+  #expect(!blank.confirms("test", after: filled, inserted: nil))
+  #expect(!blank.confirms("test", after: filled, inserted: "else"))
+  let leftover = CursorState(selection: filled.selection, count: 9)
+  #expect(!blank.confirms("test", after: leftover, inserted: "test"))
+  let unmoved = CursorState(selection: blank.selection, count: 4)
+  #expect(!blank.confirms("test", after: unmoved, inserted: "test"))
+  let midway = CursorState(selection: NSRange(location: 3, length: 0), count: 15)
+  #expect(!midway.confirms("test", after: filled, inserted: "test"))
+}
