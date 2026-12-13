@@ -7,6 +7,13 @@ public enum Route: String, Codable, CaseIterable, Sendable {
   /// OpenAI Realtime uses manual commit without VAD, so trailing zero-audio padding wastes tokens.
   public var needsTrailingSilence: Bool { isLive && self != .openAILive }
   public var isLocal: Bool { self == .apple }
+  /// Only OpenAI speech endpoints and OpenAI-compatible `/audio/transcriptions` document a free-text `prompt` parameter.
+  public var supportsSpeechPromptHint: Bool {
+    switch self {
+    case .openAIBatch, .openAILive, .compatible: true
+    default: false
+    }
+  }
   public var provider: String {
     switch self {
     case .live, .batch: "Google"

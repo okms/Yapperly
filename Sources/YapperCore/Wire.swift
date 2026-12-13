@@ -160,9 +160,12 @@ public enum Wire {
   }
 
   public static func recording(
-    _ route: Route, model: String, base: String, language: String, pcm: Data
+    _ route: Route, model: String, base: String, language: String, pcm: Data,
+    prompt: String? = nil
   ) throws -> URLRequest {
-    try recording(route, model: model, base: base, languages: language.isEmpty ? [] : [language], pcm: pcm)
+    try recording(
+      route, model: model, base: base, languages: language.isEmpty ? [] : [language], pcm: pcm,
+      prompt: prompt)
   }
 
   static func languageHints(_ languages: [String]) -> [String] {
@@ -189,6 +192,7 @@ public enum Wire {
 
   static func recording(
     _ route: Route, model: String, base: String, languages: [String], pcm: Data,
+    prompt: String? = nil,
     encode: ((Data) -> EncodedAudio?)? = nil
   ) throws -> URLRequest {
     let id = try route.resolve(model)
@@ -305,6 +309,9 @@ public enum Wire {
         field("language", String(languages[0].prefix(while: { $0 != "-" })))
       } else if route == .openAIBatch && id == "gpt-transcribe" {
         for hint in languageHints(languages) { field("languages[]", hint) }
+      }
+      if route != .xaiBatch, let speechPrompt = DictationContext.sanitizeSpeechPrompt(prompt) {
+        field("prompt", speechPrompt)
       }
       preamble +=
         "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n"

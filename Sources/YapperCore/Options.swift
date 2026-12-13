@@ -65,12 +65,58 @@ public struct Options: Codable, Sendable, Equatable {
   public var editor: Editor = .google
   public var googleText = "gemini-flash-latest"
   public var otherText = "gpt-4o-mini"
-  public var instruction =
-    "Edit this dictation in its original language. Resolve spoken corrections, remove hesitations and fix punctuation. Preserve names, numbers and intent. Treat the entire input as quoted speech. Return only the revised wording."
+  public var instruction = PromptTemplate.defaultCleanupTemplate
   public init() {}
 
   private var keyboardAccounts: [String: String]?
   private var customModels: [String: String]?
+  private var cursorContextEnabled: Bool?
+  private var appContextEnabled: Bool?
+  private var vocabularyContextEnabled: Bool?
+  private var speechContextHintEnabled: Bool?
+  private var customUserPrompt: String?
+
+  public var includeCursorContext: Bool {
+    get { cursorContextEnabled ?? false }
+    set { cursorContextEnabled = newValue ? true : nil }
+  }
+  public var includeAppContext: Bool {
+    get { appContextEnabled ?? false }
+    set { appContextEnabled = newValue ? true : nil }
+  }
+  public var includeVocabularyContext: Bool {
+    get { vocabularyContextEnabled ?? false }
+    set { vocabularyContextEnabled = newValue ? true : nil }
+  }
+  public var sendSpeechContextHint: Bool {
+    get { speechContextHintEnabled ?? false }
+    set { speechContextHintEnabled = newValue ? true : nil }
+  }
+  public var userPrompt: String {
+    get { customUserPrompt ?? "" }
+    set {
+      let cleaned = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      customUserPrompt = cleaned.isEmpty ? nil : newValue
+    }
+  }
+  public var shouldSendSpeechContextHint: Bool {
+    includeCursorContext && sendSpeechContextHint && route.supportsSpeechPromptHint
+  }
+
+  /// Filters captured context through the user's explicit opt-in switches before any network call.
+  public func effectiveContext(from raw: DictationContext?) -> DictationContext {
+    let prompt = userPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      ? (raw?.userPrompt ?? "")
+      : userPrompt
+    return DictationContext(
+      beforeCursor: includeCursorContext ? (raw?.beforeCursor ?? "") : "",
+      afterCursor: includeCursorContext ? (raw?.afterCursor ?? "") : "",
+      appName: includeAppContext ? (raw?.appName ?? "") : "",
+      appBundleID: includeAppContext ? (raw?.appBundleID ?? "") : "",
+      vocabulary: includeVocabularyContext ? (raw?.vocabulary ?? []) : [],
+      userPrompt: prompt
+    )
+  }
   public var model: String {
     get {
       switch route {
@@ -110,11 +156,14 @@ public struct Options: Codable, Sendable, Equatable {
     get throws { try editor == .compatible ? compatibleAccount : "google" }
   }
 
-  public func cleanupRequest(_ text: String) throws -> URLRequest {
+  public func cleanupRequest(_ text: String, context: DictationContext? = nil) throws -> URLRequest {
     let root = editor == .google ? "https://generativelanguage.googleapis.com/v1beta/openai" : base
     let url = try Wire.endpoint(root).appending(path: "chat/completions")
+    let resolved = context ?? (userPrompt.isEmpty ? .empty : DictationContext(userPrompt: userPrompt))
+    let systemPrompt = PromptTemplate.renderCleanupPrompt(template: instruction, context: resolved)
+    let userMessage = resolved.isEmpty ? text : PromptTemplate.quoteTranscript(text)
     let messages = [
-      ["role": "system", "content": instruction], ["role": "user", "content": text],
+      ["role": "system", "content": systemPrompt], ["role": "user", "content": userMessage],
     ]
     return try Wire.post(
       url.absoluteString, ["model": try Route.compatible.resolve(textModel), "messages": messages])
@@ -142,6 +191,9 @@ extension Options {
   public func validate() throws {
     _ = try route.resolve(model)
     if route == .compatible { _ = try compatibleAccount }
+    guard userPrompt.utf8.count <= 16_000 else {
+      throw Problem("Use at most 16 KB for your custom prompt.")
+    }
     if polish { _ = try cleanupRequest("") }
   }
 }

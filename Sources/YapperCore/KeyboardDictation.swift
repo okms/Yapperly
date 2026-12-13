@@ -127,20 +127,25 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
     speech.model = settings.model
     speech.languageChoices = settings.languageChoices
     if speech.route == .compatible { speech.base = try settings.compatibleAccount }
+    if settings.shouldSendSpeechContextHint {
+      speech.includeCursorContext = true
+      speech.sendSpeechContextHint = true
+    }
     try speech.validate()
     self.key = speech.route.isLocal ? "" : key.trimmingCharacters(in: .whitespacesAndNewlines)
     guard speech.route.isLocal || !self.key.isEmpty else { throw KeyboardNotice.setup }
     options = speech
   }
 
-  public func stream(_ frames: AsyncThrowingStream<Data, Error>, using socket: any LiveTransport,
-    update: @escaping @Sendable (Transcript) -> Void)
-    async throws -> String
-  {
+  public func stream(
+    _ frames: AsyncThrowingStream<Data, Error>, using socket: any LiveTransport,
+    context: DictationContext? = nil,
+    update: @escaping @Sendable (Transcript) -> Void
+  ) async throws -> String {
     try await withTaskCancellationHandler {
       do {
         try Task.checkCancellation()
-        try await socket.open(options, update: update)
+        try await socket.open(options, context: context, update: update)
         var filter = PauseFilter()
         for try await frame in frames {
           try Task.checkCancellation()
@@ -174,6 +179,19 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
       try await Client.batch($0, key: $1, pcm: $2)
     }
   ) async throws -> String {
+    try await batch(pcm, trimSilence: trimSilence, context: nil) { options, key, data, _ in
+      try await send(options, key, data)
+    }
+  }
+
+  public func batch(
+    _ pcm: Data,
+    trimSilence: Bool = true,
+    context: DictationContext?,
+    send: @escaping @Sendable (Options, String, Data, DictationContext?) async throws -> String = {
+      try await Client.batch($0, key: $1, pcm: $2, context: $3)
+    }
+  ) async throws -> String {
     guard !requiresSpeechAssets, !options.route.isLive, !pcm.isEmpty, pcm.count.isMultiple(of: 2)
     else { throw KeyboardNotice.audio }
     let payload = trimSilence ? PauseFilter.trim(pcm) : pcm
@@ -181,7 +199,7 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
     let ranges = AudioSegments.ranges(in: payload, seconds: 300)
     if ranges.count == 1 {
       try Task.checkCancellation()
-      return try await send(options, key, payload[ranges[0]])
+      return try await send(options, key, payload[ranges[0]], context)
     }
     let maxConcurrent = 3
     let options = self.options
@@ -192,10 +210,11 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
       for _ in 0..<min(maxConcurrent, ranges.count) {
         let index = nextIndex
         let slice = payload[ranges[index]]
+        let segmentContext = index == 0 ? context : nil
         nextIndex += 1
         group.addTask {
           try Task.checkCancellation()
-          return (index, try await send(options, key, slice))
+          return (index, try await send(options, key, slice, segmentContext))
         }
       }
       while let (index, text) = try await group.next() {
@@ -203,10 +222,11 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
         if nextIndex < ranges.count {
           let index = nextIndex
           let slice = payload[ranges[index]]
+          let segmentContext = index == 0 ? context : nil
           nextIndex += 1
           group.addTask {
             try Task.checkCancellation()
-            return (index, try await send(options, key, slice))
+            return (index, try await send(options, key, slice, segmentContext))
           }
         }
       }

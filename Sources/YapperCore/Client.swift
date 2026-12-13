@@ -49,20 +49,24 @@ public enum Client {
     }
   }
 
-  public static func batch(_ options: Options, key: String, pcm: Data, check: Bool = false)
-    async throws -> String
-  {
-    try await batch(options, key: key, pcm: pcm, check: check) { request in
+  public static func batch(
+    _ options: Options, key: String, pcm: Data, check: Bool = false,
+    context: DictationContext? = nil
+  ) async throws -> String {
+    try await batch(options, key: key, pcm: pcm, check: check, context: context) { request in
       try await send(request)
     }
   }
 
   static func batch(
     _ options: Options, key: String, pcm: Data, check: Bool = false,
+    context: DictationContext? = nil,
     send response: @Sendable (URLRequest) async throws -> Data
   ) async throws -> String {
+    let prompt = (!check && options.shouldSendSpeechContextHint) ? context?.speechHint() : nil
     let request = try Wire.recording(
-      options.route, model: options.model, base: options.base, languages: options.languageChoices, pcm: pcm)
+      options.route, model: options.model, base: options.base, languages: options.languageChoices,
+      pcm: pcm, prompt: prompt)
     let data = try await response(
       authorize(
         request, key: key, google: options.route == .batch,
@@ -74,8 +78,12 @@ public enum Client {
     return try Wire.recordingTranscript(data, route: options.route)
   }
 
-  public static func polish(_ text: String, options: Options, key: String) async throws -> String {
-    let request = try authorize(options.cleanupRequest(text), key: key, google: false)
+  public static func polish(
+    _ text: String, options: Options, key: String, context: DictationContext? = nil
+  ) async throws -> String {
+    let effective = context.map { options.effectiveContext(from: $0) }
+    let request = try authorize(
+      options.cleanupRequest(text, context: effective), key: key, google: false)
     return try Options.cleaned(await send(request))
   }
 }

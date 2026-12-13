@@ -50,6 +50,13 @@ actor OpenAILive: LiveTransport {
   func open(_ options: Options, update: @escaping @Sendable (Transcript) -> Void = { _ in })
     async throws
   {
+    try await open(options, context: nil, update: update)
+  }
+
+  func open(
+    _ options: Options, context: DictationContext?,
+    update: @escaping @Sendable (Transcript) -> Void = { _ in }
+  ) async throws {
     guard options.route == .openAILive else { throw Problem("Select OpenAI Live transcription.") }
     guard phase == .new else { throw Problem("Create a new Live session.") }
     phase = .connecting
@@ -64,6 +71,9 @@ actor OpenAILive: LiveTransport {
         transcription["languages"] = hints
       } else if hints.count == 1 {
         transcription["language"] = hints[0]
+      }
+      if options.shouldSendSpeechContextHint, let prompt = context?.speechHint() {
+        transcription["prompt"] = prompt
       }
       let session: Wire.Object = [
         "type": "transcription",

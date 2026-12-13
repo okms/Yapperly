@@ -39,9 +39,21 @@ extension Options {
         ? "Audio streams to \(destination) as you speak."
         : "Audio goes to \(destination) when you finish."
     }
+    if !route.isLocal && shouldSendSpeechContextHint {
+      detail += " A brief snippet before the cursor is also sent to \(destination) for continuity."
+    }
     if polish {
-      detail +=
-        " \(editor == .google ? "Google" : host) receives your transcript and cleanup instructions."
+      let editorName = editor == .google ? "Google" : host
+      var extras: [String] = []
+      if includeCursorContext { extras.append("bounded cursor text") }
+      if includeAppContext { extras.append("the active app name") }
+      if includeVocabularyContext { extras.append("dictionary terms") }
+      if extras.isEmpty {
+        detail += " \(editorName) receives your transcript and cleanup instructions."
+      } else {
+        detail +=
+          " \(editorName) receives your transcript, cleanup instructions, and \(extras.joined(separator: ", "))."
+      }
     }
     return detail
   }
