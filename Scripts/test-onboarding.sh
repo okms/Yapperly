@@ -3,11 +3,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+device="${DEVICE_TYPE:-com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro}"
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
 runtime=$(xcrun simctl list runtimes -j | python3 -c '
 import json,sys
-r=[r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and "SimRuntime.iOS-" in r["identifier"]]
-print(max(r,key=lambda x:tuple(map(int,x["version"].split("."))))["identifier"])')
-sim=$(xcrun simctl create YapperlyConsentTest "${DEVICE_TYPE:-com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro}" "$runtime")
+device=sys.argv[1]
+ver=lambda s:tuple(map(int,s.split(".")))
+sdk=ver(sys.argv[2])
+r=[r for r in json.load(sys.stdin)["runtimes"]
+   if r["isAvailable"] and "SimRuntime.iOS-" in r["identifier"]
+   and any(d["identifier"]==device for d in r.get("supportedDeviceTypes",[]))]
+matching=[x for x in r if ver(x["version"])<=sdk] or r
+print(max(matching,key=lambda x:ver(x["version"]))["identifier"])' "$device" "$sdk")
+sim=$(xcrun simctl create YapperlyConsentTest "$device" "$runtime")
 trap 'xcrun simctl shutdown "$sim" >/dev/null 2>&1 || true; xcrun simctl delete "$sim"' EXIT
 xcrun simctl boot "$sim"
 xcodebuild -quiet -project Yapperly.xcodeproj -scheme Onboarding \
