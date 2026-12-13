@@ -72,6 +72,7 @@
     private var statusItem: NSStatusItem?
     private var statusCell: LeanStatusButtonCell?
     private var statusMenu = NSMenu()
+    private let updates = MacUpdates()
     private var menuChoices: [Options] = []
     private var stateToken: UUID?
     private var heldSession: UUID?
@@ -110,6 +111,7 @@
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+      updates.start()
       if backgroundLaunch {
         installStatusItem()
         registerDictationShortcut()
@@ -360,6 +362,7 @@
       settingsItem.target = self
       settingsItem.isEnabled = canConfigure
       menu.addItem(settingsItem)
+      updates.addItem(to: menu)
 
       menu.addItem(.separator())
       let quitItem = NSMenuItem(

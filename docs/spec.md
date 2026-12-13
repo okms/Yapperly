@@ -50,3 +50,7 @@ Mac cursor dictation and iOS/iPadOS cloud microphone dictation (in both the main
 ## Build identification
 
 The phone studio, Mac studio, Mac settings and status menu show the marketing version, first six hexadecimal characters of the Git commit and Apple build number, for example `0.4.0-abcdef (16)`. Without a revision, the label reads `0.4.0 (16)`. Local edits after the commit do not change the identifier.
+
+## Mac updates
+
+At launch and hourly while running, the Mac app checks GitHub Releases. The status menu offers the newer version’s release page or a manual check. Only a higher numeric major.minor.patch version with the published Mac ZIP qualifies. Background failures are silent. Download and installation remain manual.

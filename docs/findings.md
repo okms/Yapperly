@@ -165,3 +165,7 @@ Scope: iOS and iPadOS voice keyboard, 2026-12-13. The Mac app already has a hard
 [Spotify's version guide](https://community.spotify.com/forum/en/kb/articles/912-check-your-spotify-app-version) places version information in About on Mac. A [reported desktop build](https://community.spotify.com/forum/en/discussion/6155248/unable-to-change-the-playback-speed-of-podcasts-on-desktop) uses four numeric components and a g-prefixed suffix. Yapperly uses its existing three-component marketing version and a six-character Git prefix.
 
 The shared Xcode schemes resolve HEAD before the sandboxed resource step. The Mac release script supplies YAPPER_REVISION because git archive omits the repository metadata.
+
+## Mac distribution
+
+The public download follows the latest GitHub release with a Yapperly-macOS.zip asset. A commit to main alone does not publish a Mac binary. The release workflow checks the signed and notarized ZIP before publishing the version tag’s draft.

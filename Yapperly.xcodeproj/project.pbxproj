@@ -64,6 +64,7 @@
 		A9240F478E67E98125944FB7 /* BuildIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3512F68D1FCA67F1415EB553 /* BuildIdentity.swift */; };
 		A99E289D07CBA2D33D4D7249 /* AccessGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */; };
 		CE92CC68866F4607C5790D34 /* MicrophoneWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 628DB2439515132DF2B2F234 /* MicrophoneWaveform.swift */; };
+		D3E4E2CC04A5AF1CA4E4003B /* MacUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E6DD37454064071036948E /* MacUpdates.swift */; };
 		D9995AB00D6AD62BCAFE8A38 /* Yapperly.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CEEAD2E6D95DA6FE98EEC6B /* Yapperly.swift */; };
 		E260D5CF4330FB6A661E83CC /* Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 844C014D42236759946E6459 /* Actions.swift */; };
 		E7272F8328A46A209F57AC7D /* MacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39EDD85BE6F59481B5B4ED20 /* MacApp.swift */; };
@@ -174,6 +175,7 @@
 		D4D2DCD5E4BBEE56BF17E2F2 /* MacNearby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNearby.swift; sourceTree = "<group>"; };
 		DF1ED6688D11E7088A1F2F4E /* KeyboardKeyRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardKeyRow.swift; sourceTree = "<group>"; };
 		E138260520C94E0F8BE64E6D /* MacDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDesign.swift; sourceTree = "<group>"; };
+		E1E6DD37454064071036948E /* MacUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUpdates.swift; sourceTree = "<group>"; };
 		E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E3C0C17BB7F59630BEDF6156 /* Preferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Preferences.swift; sourceTree = "<group>"; };
 		E4C577453745C9677D861BDB /* WaveformRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveformRenderer.swift; sourceTree = "<group>"; };
@@ -343,6 +345,7 @@
 				0C7F69A1A8F09A4BFE4DA671 /* MacPreferencesWindow.swift */,
 				53A71A860A632C1B592B6EE5 /* MacSheets.swift */,
 				37EBE3FD734653C0C01577AA /* MacStudioWindow.swift */,
+				E1E6DD37454064071036948E /* MacUpdates.swift */,
 				6E010F9D13C546142F81511C /* MacWelcomeView.swift */,
 				5DD1E4E8E62AAD3380AEB64A /* Resources */,
 			);
@@ -707,6 +710,7 @@
 				2FDABF1081B10D2225D2497B /* MacPreferencesWindow.swift in Sources */,
 				77D41140AB024600109DCE35 /* MacSheets.swift in Sources */,
 				427CFE3D52F82155E1CB10F9 /* MacStudioWindow.swift in Sources */,
+				D3E4E2CC04A5AF1CA4E4003B /* MacUpdates.swift in Sources */,
 				566F39968DD2A19CFA85151E /* MacWelcomeView.swift in Sources */,
 				4F77B6D6564B451DB5E0DFE7 /* Recorder.swift in Sources */,
 				73E4D625BDF1F0BFC5C02CB4 /* WaveformRenderer.swift in Sources */,
