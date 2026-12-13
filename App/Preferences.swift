@@ -11,6 +11,7 @@ struct Preferences: View {
   @State private var message = ""
   @State private var checking = false
   @State private var failed = false
+  @State private var showingCursorContextInfo = false
 
   #if os(macOS)
     @State private var shortcutKey =
@@ -88,6 +89,9 @@ struct Preferences: View {
             TextField("Speech model", text: $options.model)
             ModelBrowser(options: options, model: $options.model) { try key(options.account) }
           }
+          Label(options.route.cursorContextSupport.badge, systemImage: "text.cursor")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
           Text(options.disclosure).font(.footnote).foregroundStyle(.secondary)
         }
         Section("Keys on this device") {
@@ -121,6 +125,25 @@ struct Preferences: View {
             Text("The text provider receives your transcript and instructions.").font(.footnote)
               .foregroundStyle(.secondary)
           }
+          HStack(spacing: 6) {
+            Text("Include cursor context")
+            Button {
+              showingCursorContextInfo = true
+            } label: {
+              Image(systemName: "info.circle")
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Cursor context info")
+            Spacer(minLength: 8)
+            Toggle("Include cursor context", isOn: $options.cursorContext)
+              .labelsHidden()
+          }
+          Text(
+            "Sends a small window of surrounding text around the cursor to providers that support it. Password fields are always skipped."
+          )
+          .font(.footnote)
+          .foregroundStyle(.secondary)
         }
         Section {
           Button("Test connection", systemImage: "network") { Task { await check() } }
@@ -151,6 +174,9 @@ struct Preferences: View {
       }
     }
     .onAppear { refresh() }
+    .sheet(isPresented: $showingCursorContextInfo) {
+      CursorContextInfoSheet()
+    }
     .onChange(of: options) { message = "" }
     .onChange(of: keys) { message = "" }
     .onChange(of: accounts) {
@@ -636,6 +662,55 @@ private struct Catalog: View {
         if id == model { Image(systemName: "checkmark") }
       }.contentShape(Rectangle())
     }.buttonStyle(.plain)
+  }
+}
+
+struct CursorContextInfoSheet: View {
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      List {
+        Section {
+          Text(CursorContextInfo.overview)
+            .font(.subheadline)
+        }
+        Section("How it works") {
+          Text(CursorContextInfo.cleanupNote)
+            .font(.subheadline)
+          Text(CursorContextInfo.keyboardNote)
+            .font(.subheadline)
+        }
+        Section("Provider support") {
+          ForEach(CursorContextInfo.providerRows) { row in
+            VStack(alignment: .leading, spacing: 4) {
+              HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(row.provider)
+                  .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 4)
+                Text(row.support)
+                  .font(.caption.weight(.medium))
+                  .foregroundStyle(.secondary)
+                  .padding(.horizontal, 8)
+                  .padding(.vertical, 2)
+                  .background(Color.secondary.opacity(0.14), in: Capsule())
+              }
+              Text(row.detail)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
+          }
+        }
+      }
+      .navigationTitle(CursorContextInfo.title)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Done") { dismiss() }
+        }
+      }
+    }
   }
 }
 #endif

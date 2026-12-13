@@ -45,6 +45,10 @@ struct Welcome: View {
                   ForEach(Route.allCases, id: \.self) { route in Text(route.label).tag(route) }
                 }.labelsHidden().fixedSize(horizontal: false, vertical: true).tint(ink)
               }
+              Label(draft.route.cursorContextSupport.badge, systemImage: "text.cursor")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
               DictationLanguages(selection: $draft.languageChoices, onDevice: usesLocalSpeech)
                 .font(.subheadline).frame(minHeight: 40)
               if draft.route == .compatible {
