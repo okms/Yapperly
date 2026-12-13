@@ -40,6 +40,16 @@ Stay at the original cursor until insertion finishes. If you switch apps, change
 
 **Allow automatic paste** is on by default. Yapperly uses ⌘V first in Electron editors such as T3 Code and when other editors reject direct insertion. It only pastes in the original unprotected text field. After a confirmed paste it restores readable clipboard contents if you haven’t copied anything else. If Yapperly can’t verify an edit, check the field before pasting again.
 
+### Record a meeting on Mac
+
+Choose **Record meeting** from Yapperly’s menu bar icon. Yapperly records your microphone and your Mac’s sound, so it works with Teams, Zoom, FaceTime or a call in the browser. macOS asks for **Screen & System Audio Recording** the first time. No video is recorded. Get everyone’s permission before you record.
+
+A small indicator shows the elapsed time. Dictation keeps working while it records. Press **Stop** to get a transcript with **Me** for your microphone and **Them** for everyone else. Open or copy it from the indicator, or choose **Meeting transcripts** in the menu bar to see all of them.
+
+The audio stays on your Mac until the transcript is saved, and is then deleted. If the Mac restarts, the app quits or the provider fails midway, Yapperly keeps the audio and offers to transcribe it again.
+
+Under **Settings → Meetings** you can let Yapperly offer to record when a call starts, and add a summary written by your text model. Both are off by default.
+
 ### iPhone
 
 The optional Yapperly keyboard on iPhone and iPad has one dictation button above quick editing keys: comma, period, space bar (hold and drag to move the cursor), repeat backspace and Enter/Return. Cloud routes show the provider and Live or Batch icons beside the model name; On-device shows its on-device icon and label. Use the globe to return to Apple’s keyboard for typing. Secure fields and some apps block third-party keyboards.

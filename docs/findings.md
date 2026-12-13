@@ -165,3 +165,12 @@ Scope: iOS and iPadOS voice keyboard, 2026-12-13. The Mac app already has a hard
 [Spotify's version guide](https://community.spotify.com/forum/en/kb/articles/912-check-your-spotify-app-version) places version information in About on Mac. A [reported desktop build](https://community.spotify.com/forum/en/discussion/6155248/unable-to-change-the-playback-speed-of-podcasts-on-desktop) uses four numeric components and a g-prefixed suffix. Yapperly uses its existing three-component marketing version and a six-character Git prefix.
 
 The shared Xcode schemes resolve HEAD before the sandboxed resource step. The Mac release script supplies YAPPER_REVISION because git archive omits the repository metadata.
+
+## Mac meeting mode · 2026-12-13
+
+- **One file per source:** a fragmented QuickTime file with two audio tracks could not be opened after an unclean exit when one track started late. Only `mdat` had reached the disk. With one fragmented file per source and a five-second fragment interval, a process that exited mid-recording left both files readable up to their last fragment, about 20 of 24 seconds in the test.
+- **Shared timeline:** ScreenCaptureKit delivers system audio only once something plays, so the two files start at different times. Each writer stores the presentation time of its first sample beside the file. The later track is shifted by whole 100 ms frames before turns are detected.
+- **Speaker leak:** in a synthetic test the microphone track carried the other side at 18 % level and 60 ms late. No turn was attributed to the user for the leaked speech. This is not yet verified in real rooms, with real meeting apps or with loud speakers close to the microphone.
+- **Turns instead of diarization:** two separate sources give **Me** and **Them** without provider diarization. Several remote speakers all appear as **Them**.
+- **Call detection:** Core Audio process objects report which processes read from an input device. Calling apps often capture in helper processes, so known apps are matched by bundle ID prefix. Browsers and chat apps need a longer hold than calling apps because dictation fields and voice notes open the microphone briefly.
+- **Still assumed:** ScreenCaptureKit capture, the permission prompts and provider transcription of short turns were not exercised by automated checks.
