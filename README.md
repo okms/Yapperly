@@ -42,7 +42,7 @@ Stay at the original cursor until insertion finishes. If you switch apps, change
 
 ### iPhone
 
-The optional Yapperly keyboard has one large dictation button. Use the globe to return to Apple’s keyboard for typing. Secure fields and some apps block third-party keyboards.
+The optional Yapperly keyboard on iPhone and iPad has one dictation button above quick editing keys: comma, period, space bar (hold and drag to move the cursor), repeat backspace and Enter/Return. Cloud routes show the provider and Live or Batch icons beside the model name; On-device shows its on-device icon and label. Use the globe to return to Apple’s keyboard for typing. Secure fields and some apps block third-party keyboards.
 
 1. In **Settings → Apps → Yapperly → Keyboards**, enable Yapperly and **Allow Full Access**. If missing, add it under **General → Keyboard → Keyboards → Add New Keyboard**.
 2. On iOS 26 or later, open Yapperly, save your speech provider and key, and allow microphone access. Open the app once after upgrading to share an existing configuration. Cloud dictation requires no Apple speech download.
