@@ -370,7 +370,8 @@
     // MARK: - Studio Window Lifecycle
 
     func showStudioWindow(activate: Bool = true, promotePolicy: Bool = true, fastOrder: Bool = false) {
-      if promotePolicy && NSApp.activationPolicy() != .regular {
+      let promoted = promotePolicy && NSApp.activationPolicy() != .regular
+      if promoted {
         NSApp.setActivationPolicy(.regular)
       }
       if activate {
@@ -379,6 +380,7 @@
       if studioController == nil {
         studioController = MacStudioWindowController(recorder: recorder) { [weak self] in
           self?.studioController = nil
+          self?.returnToMenuBarAccessory()
         }
       }
       if fastOrder {
@@ -392,6 +394,21 @@
         studioController?.window?.makeKeyAndOrderFront(nil)
         if activate {
           NSApp.activate(ignoringOtherApps: true)
+        }
+        if promoted && activate {
+          DispatchQueue.main.async { [weak self] in
+            NSApp.activate(ignoringOtherApps: true)
+            self?.studioController?.window?.makeKeyAndOrderFront(nil)
+          }
+        }
+      }
+    }
+
+    private func returnToMenuBarAccessory() {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.studioController == nil else { return }
+        if NSApp.activationPolicy() != .accessory {
+          NSApp.setActivationPolicy(.accessory)
         }
       }
     }
