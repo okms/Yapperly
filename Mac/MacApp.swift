@@ -9,7 +9,7 @@
   /// LUTs and `DesignLibrary` initialization.
   @MainActor
   private final class LeanStatusButtonCell: NSButtonCell {
-    var iconKind: MacAssets.StatusIconKind = .mic
+    var iconKind: MacAssets.StatusIconKind = .idle
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
       guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -26,7 +26,11 @@
       }
       let comps: [CGFloat] = dark ? [1, 1, 1, 0.92] : [0, 0, 0, 0.88]
       guard let fg = CGColor(colorSpace: cs, components: comps) else { return }
-      MacAssets.drawStatusIcon(iconKind, in: ctx, rect: cellFrame, fillColor: fg)
+      let dotComps: [CGFloat] = dark ? [1.0, 0.27, 0.23, 1.0] : [0.90, 0.22, 0.21, 1.0]
+      let dot = CGColor(colorSpace: cs, components: dotComps)
+      MacAssets.drawStatusIcon(
+        iconKind, in: ctx, rect: cellFrame, fillColor: fg, activeDotColor: dot,
+        flipped: controlView.isFlipped)
     }
   }
 
@@ -262,11 +266,7 @@
 
     private func updateStatusItem() {
       guard let button = statusItem?.button else { return }
-      let kind: MacAssets.StatusIconKind =
-        recorder.busy
-        ? .active
-        : (recorder.options.route.isLive ? .waveform : .mic)
-      statusCell?.iconKind = kind
+      statusCell?.iconKind = recorder.busy ? .active : .idle
       button.toolTip = recorder.options.menuTitle
       button.setAccessibilityLabel(recorder.busy ? "Yapperly active" : "Yapperly")
       button.setAccessibilityValue(recorder.options.menuTitle)

@@ -13,6 +13,7 @@
     private var shortcutMode: DictationMode
     private var pasteFallback: Bool
     private var playSoundEffects: Bool
+    private var panelStyle: MacPanelStyle
     private var launchAtLogin: Bool
     private var message = ""
     private var failed = false
@@ -37,6 +38,9 @@
     private let modifierHintLabel = makeMacLabel(
       "For a single modifier in other apps, allow Accessibility under Access below. Or choose ⌃⌥Space to use the clipboard without permission.",
       font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
+    private let panelPopup = NSPopUpButton()
+    private let panelHintLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
     private let pasteCheck = NSButton(
       checkboxWithTitle: "Allow automatic paste", target: nil, action: nil)
     private let soundCheck = NSButton(
@@ -103,6 +107,7 @@
       self.pasteFallback = MacAccess.pasteFallback
       self.playSoundEffects =
         UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
+      self.panelStyle = MacAccess.panelStyle
       self.launchAtLogin = MacAccess.launchAtLogin
       (instructionScroll, instructionView) = makeLeanTextView(font: .systemFont(ofSize: 12))
 
@@ -195,6 +200,13 @@
       stack.addArrangedSubview(tapHintLabel)
       stack.addArrangedSubview(holdHintLabel)
       stack.addArrangedSubview(modifierHintLabel)
+
+      panelPopup.addItems(withTitles: MacPanelStyle.allCases.map(\.rawValue))
+      panelPopup.target = self
+      panelPopup.action = #selector(panelStyleChanged)
+      stack.addArrangedSubview(
+        labeledRow("Dictation panel", control: panelPopup, widthAnchor: stack.widthAnchor))
+      stack.addArrangedSubview(panelHintLabel)
 
       pasteCheck.target = self
       pasteCheck.action = #selector(checkboxChanged)
@@ -475,6 +487,10 @@
       tapHintLabel.isHidden = shortcutMode == .push
       holdHintLabel.isHidden = shortcutMode == .toggle
       modifierHintLabel.isHidden = shortcutKey.modifier == nil
+      if let idx = MacPanelStyle.allCases.firstIndex(of: panelStyle) {
+        panelPopup.selectItem(at: idx)
+      }
+      panelHintLabel.stringValue = panelStyle.summary
       pasteCheck.state = pasteFallback ? .on : .off
       soundCheck.state = playSoundEffects ? .on : .off
       launchCheck.state = launchAtLogin ? .on : .off
@@ -561,6 +577,14 @@
       }
       if modeControl.selectedSegment >= 0, modeControl.selectedSegment < DictationMode.allCases.count {
         shortcutMode = DictationMode.allCases[modeControl.selectedSegment]
+      }
+      refreshUI()
+    }
+
+    @objc private func panelStyleChanged() {
+      let idx = panelPopup.indexOfSelectedItem
+      if idx >= 0, idx < MacPanelStyle.allCases.count {
+        panelStyle = MacPanelStyle.allCases[idx]
       }
       refreshUI()
     }
@@ -742,6 +766,7 @@
         let oldLaunch = MacAccess.launchAtLogin
         let oldPaste = UserDefaults.standard.object(forKey: "pasteFallback") as? Bool
         let oldSounds = UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
+        let oldPanelStyle = UserDefaults.standard.string(forKey: MacPanelStyle.storageKey)
 
         var operations: [() throws -> Void] = [
           {
@@ -774,10 +799,12 @@
         operations.append {
           UserDefaults.standard.set(self.pasteFallback, forKey: "pasteFallback")
           UserDefaults.standard.set(self.playSoundEffects, forKey: "playSoundEffects")
+          UserDefaults.standard.set(self.panelStyle.rawValue, forKey: MacPanelStyle.storageKey)
         }
         rollback.append {
           UserDefaults.standard.set(oldPaste, forKey: "pasteFallback")
           UserDefaults.standard.set(oldSounds, forKey: "playSoundEffects")
+          UserDefaults.standard.set(oldPanelStyle, forKey: MacPanelStyle.storageKey)
         }
         try TransactionalCommit.run(operations: operations, rollback: rollback)
         recorder.notice = ""

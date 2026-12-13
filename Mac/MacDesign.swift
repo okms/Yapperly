@@ -112,6 +112,59 @@
         : CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.13)
     }
 
+    // MARK: Adaptive HUD (Liquid Glass / Notch panel)
+
+    static func hudPrimary(dark: Bool) -> NSColor {
+      dark
+        ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.94)
+        : NSColor(srgbRed: 0.08, green: 0.08, blue: 0.10, alpha: 0.92)
+    }
+
+    static func hudPrimaryCG(dark: Bool) -> CGColor {
+      dark
+        ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.94)
+        : CGColor(srgbRed: 0.08, green: 0.08, blue: 0.10, alpha: 0.92)
+    }
+
+    static func hudSecondary(dark: Bool) -> NSColor {
+      dark
+        ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.62)
+        : NSColor(srgbRed: 0.14, green: 0.14, blue: 0.18, alpha: 0.60)
+    }
+
+    static func hudSecondaryCG(dark: Bool) -> CGColor {
+      dark
+        ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.62)
+        : CGColor(srgbRed: 0.14, green: 0.14, blue: 0.18, alpha: 0.60)
+    }
+
+    static func hudWaveformCG(dark: Bool) -> CGColor {
+      dark
+        ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.82)
+        : CGColor(srgbRed: 0.10, green: 0.10, blue: 0.13, alpha: 0.72)
+    }
+
+    static func hudRecordingDotCG(dark: Bool) -> CGColor {
+      dark
+        ? CGColor(srgbRed: 1.0, green: 0.27, blue: 0.23, alpha: 1)
+        : CGColor(srgbRed: 0.90, green: 0.22, blue: 0.21, alpha: 1)
+    }
+
+    static func hudControlFillCG(dark: Bool, active: Bool) -> CGColor {
+      dark
+        ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: active ? 0.22 : 0.12)
+        : CGColor(srgbRed: 0, green: 0, blue: 0, alpha: active ? 0.14 : 0.07)
+    }
+
+    static func hudStopTintFillCG(dark: Bool, active: Bool) -> CGColor {
+      dark
+        ? CGColor(srgbRed: 1.0, green: 0.27, blue: 0.23, alpha: active ? 0.30 : 0.20)
+        : CGColor(srgbRed: 0.90, green: 0.22, blue: 0.21, alpha: active ? 0.22 : 0.13)
+    }
+
+    static let notchFillCG = CGColor(srgbRed: 0.02, green: 0.02, blue: 0.03, alpha: 0.96)
+    static let notchBorderCG = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.10)
+
     static let label = NSColor(name: nil) { appearance in
       labelColor(dark: isDark(appearance))
     }
@@ -223,56 +276,123 @@
       return NSImage(cgImage: cg, size: targetSize)
     }
 
-    enum StatusIconKind { case mic, waveform, active }
+    /// Yapperly's singing songbird, derived from `docs/bird.svg`, as pure CoreGraphics vectors.
+    /// The vector lives in a tight 216×216 box covering SVG space `x: 26..242, y: 27..243`.
+    private static let songbirdBox: CGFloat = 216
+    private static let songbirdOrigin = CGPoint(x: 26, y: 27)
+
+    private static let songbirdBodyPath: CGPath = {
+      let p = CGMutablePath()
+      p.move(to: CGPoint(x: 46, y: 37))
+      p.addQuadCurve(to: CGPoint(x: 108, y: 57), control: CGPoint(x: 63, y: 60))
+      p.addQuadCurve(to: CGPoint(x: 161, y: 91), control: CGPoint(x: 153, y: 55))
+      p.addLine(to: CGPoint(x: 156, y: 114))
+      p.addCurve(
+        to: CGPoint(x: 159, y: 183), control1: CGPoint(x: 117, y: 132),
+        control2: CGPoint(x: 154, y: 158))
+      p.addQuadCurve(to: CGPoint(x: 147, y: 233), control: CGPoint(x: 166, y: 211))
+      p.addCurve(
+        to: CGPoint(x: 61, y: 151), control1: CGPoint(x: 165, y: 184),
+        control2: CGPoint(x: 61, y: 211))
+      p.addQuadCurve(to: CGPoint(x: 79, y: 114), control: CGPoint(x: 60, y: 130))
+      p.addQuadCurve(to: CGPoint(x: 39, y: 96), control: CGPoint(x: 51, y: 118))
+      p.addQuadCurve(to: CGPoint(x: 76, y: 95), control: CGPoint(x: 61, y: 104))
+      p.addQuadCurve(to: CGPoint(x: 34, y: 65), control: CGPoint(x: 46, y: 99))
+      p.addQuadCurve(to: CGPoint(x: 83, y: 77), control: CGPoint(x: 57, y: 82))
+      p.addQuadCurve(to: CGPoint(x: 46, y: 37), control: CGPoint(x: 56, y: 73))
+      p.closeSubpath()
+      // Eye cutout: same path, filled with the even-odd rule, so it renders as negative space.
+      p.addEllipse(in: CGRect(x: 125 - 9, y: 90 - 9, width: 18, height: 18))
+      return p
+    }()
+
+    private static let songbirdBeakPath: CGPath = {
+      let p = CGMutablePath()
+      p.move(to: CGPoint(x: 188, y: 70))
+      p.addQuadCurve(to: CGPoint(x: 146, y: 100), control: CGPoint(x: 148, y: 80))
+      p.addQuadCurve(to: CGPoint(x: 188, y: 119), control: CGPoint(x: 145, y: 120))
+      p.addLine(to: CGPoint(x: 160, y: 100))
+      p.closeSubpath()
+      return p
+    }()
+
+    private static let songbirdRaysPath: CGPath = {
+      let p = CGMutablePath()
+      p.move(to: CGPoint(x: 199, y: 72))
+      p.addLine(to: CGPoint(x: 222, y: 54))
+      p.move(to: CGPoint(x: 203, y: 92))
+      p.addLine(to: CGPoint(x: 232, y: 86))
+      p.move(to: CGPoint(x: 201, y: 112))
+      p.addLine(to: CGPoint(x: 224, y: 123))
+      return p
+    }()
+
+    /// Draws the monochrome songbird uniformly scaled and centered in `rect`.
+    /// `flipped` must match the context's coordinate space: `true` for top-down views such as
+    /// `NSButton` / `NSStatusBarButton` cells (SVG y already points down), `false` for standard
+    /// bottom-up `NSView.draw(_:)` and `CGContext` bitmaps, where y is mirrored so the head is up.
+    static func drawSongbirdGlyph(
+      in ctx: CGContext, rect: CGRect, fillColor: CGColor, flipped: Bool = false
+    ) {
+      guard rect.width > 0, rect.height > 0 else { return }
+      let scale = min(rect.width, rect.height) / songbirdBox
+      let side = songbirdBox * scale
+      let ox = rect.midX - side / 2
+      let oy = rect.midY - side / 2
+      ctx.saveGState()
+      if flipped {
+        ctx.translateBy(x: ox, y: oy)
+        ctx.scaleBy(x: scale, y: scale)
+      } else {
+        ctx.translateBy(x: ox, y: oy + side)
+        ctx.scaleBy(x: scale, y: -scale)
+      }
+      ctx.translateBy(x: -songbirdOrigin.x, y: -songbirdOrigin.y)
+      ctx.setAllowsAntialiasing(true)
+      ctx.setShouldAntialias(true)
+      ctx.setFillColor(fillColor)
+      ctx.addPath(songbirdBodyPath)
+      ctx.fillPath(using: .evenOdd)
+      ctx.addPath(songbirdBeakPath)
+      ctx.fillPath()
+      ctx.setStrokeColor(fillColor)
+      ctx.setLineWidth(14)
+      ctx.setLineCap(.round)
+      ctx.setLineJoin(.round)
+      ctx.addPath(songbirdRaysPath)
+      ctx.strokePath()
+      ctx.restoreGState()
+    }
+
+    enum StatusIconKind { case idle, active }
 
     /// Draws the status bar icon directly into a CoreGraphics context in the context's native
     /// color space, avoiding `NSStatusBarButtonCell` ColorSync LUT allocations.
     static func drawStatusIcon(
-      _ kind: StatusIconKind, in ctx: CGContext, rect: CGRect, fillColor: CGColor
+      _ kind: StatusIconKind, in ctx: CGContext, rect: CGRect, fillColor: CGColor,
+      activeDotColor: CGColor? = nil, flipped: Bool = true
     ) {
       let s: CGFloat = 18
-      let ox = (rect.width - s) / 2 + rect.origin.x
-      let oy = (rect.height - s) / 2 + rect.origin.y
+      let box = CGRect(x: rect.midX - s / 2, y: rect.midY - s / 2, width: s, height: s)
+      guard kind == .active else {
+        drawSongbirdGlyph(in: ctx, rect: box, fillColor: fillColor, flipped: flipped)
+        return
+      }
+      // Active: a slightly smaller bird tucked bottom-left frees the top-right corner, so the
+      // recording dot never touches the top singing ray.
+      let bird: CGFloat = 14.4
+      drawSongbirdGlyph(
+        in: ctx,
+        rect: CGRect(
+          x: box.minX + 0.3, y: box.minY + (flipped ? 3.3 : 0.3), width: bird, height: bird),
+        fillColor: fillColor, flipped: flipped)
+      let d: CGFloat = 4.6
       ctx.saveGState()
-      ctx.translateBy(x: ox, y: oy)
       ctx.setAllowsAntialiasing(true)
       ctx.setShouldAntialias(true)
-      ctx.setFillColor(fillColor)
-      ctx.setStrokeColor(fillColor)
-      ctx.setLineCap(.round)
-      ctx.setLineJoin(.round)
-      switch kind {
-      case .mic:
-        let capsule = CGRect(x: 6.5, y: 6.5, width: 5, height: 8.5)
-        ctx.addPath(CGPath(roundedRect: capsule, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil))
-        ctx.fillPath()
-        ctx.setLineWidth(1.5)
-        ctx.addArc(
-          center: CGPoint(x: s / 2, y: 8.8), radius: 4.5, startAngle: .pi, endAngle: 0,
-          clockwise: false)
-        ctx.strokePath()
-        ctx.move(to: CGPoint(x: s / 2, y: 4.3))
-        ctx.addLine(to: CGPoint(x: s / 2, y: 2.2))
-        ctx.move(to: CGPoint(x: 6.2, y: 2.2))
-        ctx.addLine(to: CGPoint(x: 11.8, y: 2.2))
-        ctx.strokePath()
-      case .waveform:
-        let heights: [CGFloat] = [4.5, 9.5, 13.5, 7.5, 11.0, 5.0]
-        let barW: CGFloat = 1.6
-        let spacing: CGFloat = 2.6
-        let totalW = CGFloat(heights.count - 1) * spacing + barW
-        let startX = (s - totalW) / 2
-        for (idx, h) in heights.enumerated() {
-          let r = CGRect(
-            x: startX + CGFloat(idx) * spacing, y: (s - h) / 2, width: barW, height: h)
-          ctx.addPath(CGPath(roundedRect: r, cornerWidth: barW / 2, cornerHeight: barW / 2, transform: nil))
-          ctx.fillPath()
-        }
-      case .active:
-        ctx.setLineWidth(1.6)
-        ctx.strokeEllipse(in: CGRect(x: 2.2, y: 2.2, width: 13.6, height: 13.6))
-        ctx.fillEllipse(in: CGRect(x: 5.5, y: 5.5, width: 7, height: 7))
-      }
+      ctx.setFillColor(activeDotColor ?? fillColor)
+      ctx.fillEllipse(
+        in: CGRect(x: box.minX + 13.1, y: box.minY + (flipped ? 0.3 : 13.1), width: d, height: d))
       ctx.restoreGState()
     }
 
@@ -325,6 +445,23 @@
         ctx.setFillColor(MacTheme.whiteAlphaCG(0.24))
         ctx.fillEllipse(in: CGRect(x: 1, y: 1, width: s - 2, height: s - 2))
         ctx.setStrokeColor(color)
+        ctx.setLineWidth(1.8)
+        ctx.setLineCap(.round)
+        let pad: CGFloat = s * 0.32
+        ctx.move(to: CGPoint(x: pad, y: pad))
+        ctx.addLine(to: CGPoint(x: s - pad, y: s - pad))
+        ctx.move(to: CGPoint(x: s - pad, y: pad))
+        ctx.addLine(to: CGPoint(x: pad, y: s - pad))
+        ctx.strokePath()
+      }
+    }
+
+    /// Adaptive circular X glyph (HUD cancel button): caller supplies fill and stroke colors.
+    static func glyphCircleXCG(size: CGFloat = 22, fill: CGColor, stroke: CGColor) -> CGImage? {
+      drawIconCG(size: size) { ctx, s in
+        ctx.setFillColor(fill)
+        ctx.fillEllipse(in: CGRect(x: 1, y: 1, width: s - 2, height: s - 2))
+        ctx.setStrokeColor(stroke)
         ctx.setLineWidth(1.8)
         ctx.setLineCap(.round)
         let pad: CGFloat = s * 0.32
@@ -432,12 +569,46 @@
       didSet { needsDisplay = true }
     }
 
+    /// Bar color; `nil` keeps the classic white bars.
+    var barColor: CGColor? {
+      didSet { needsDisplay = true }
+    }
+
     override var isOpaque: Bool { false }
 
     override func draw(_ dirtyRect: NSRect) {
       guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-      ctx.setFillColor(MacTheme.whiteCG)
-      WaveformRenderer.draw(history, in: ctx, size: bounds.size)
+      let color = barColor ?? MacTheme.whiteCG
+      ctx.setFillColor(color)
+      WaveformRenderer.draw(history, in: ctx, size: bounds.size, color: color)
+    }
+  }
+
+  /// Lightweight monochrome songbird for the floating HUD, tinted per appearance.
+  @MainActor
+  final class MacSongbirdGlyphView: NSView {
+    /// Resolves the glyph color for the current (or forced) appearance.
+    var tintColorResolver: (Bool) -> CGColor = { MacTheme.hudPrimaryCG(dark: $0) } {
+      didSet { needsDisplay = true }
+    }
+
+    /// Forces dark rendering regardless of appearance (hardware Notch is always black).
+    var forceDark = false {
+      didSet { needsDisplay = true }
+    }
+
+    override var isOpaque: Bool { false }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+      guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+      let dark = forceDark || MacTheme.isDark(effectiveAppearance)
+      MacAssets.drawSongbirdGlyph(
+        in: ctx, rect: bounds, fillColor: tintColorResolver(dark), flipped: isFlipped)
     }
   }
 
