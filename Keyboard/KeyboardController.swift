@@ -2,19 +2,27 @@ import UIKit
 import YapperCore
 
 @MainActor final class KeyboardController: UIInputViewController {
-  private static let previewHeight: CGFloat = 64
+  private struct ActionAppearance: Equatable {
+    let title: String
+    let symbol: String
+    let cancellable: Bool
+  }
+
+  private static let previewHeight: CGFloat = 50
   private let action = UIButton(type: .system)
   private let cancel = UIButton(type: .system)
   private let status = UILabel()
-  private lazy var listeningStatusHeight: NSLayoutConstraint = {
-    let constraint = status.heightAnchor.constraint(equalToConstant: Self.previewHeight)
-    constraint.priority = .defaultHigh
-    return constraint
-  }()
   private var preview: UITextView?
   private let meter = KeyboardWaveform()
+  private let header = UIStackView()
   private let body = UIStackView()
-  private let model = UIButton(type: .system)
+  private let stage = UIView()
+  private let stageStack = UIStackView()
+  private let model = ModelBadgeButton()
+  private let keyRow = KeyboardKeyRow()
+  private var actionAppearance: ActionAppearance?
+  private var trackpadOverlay: UIView?
+  private var trackpadActive = false
   private var choicesView: UIScrollView?
   private var rows: UIStackView?
   private var isPickerVisible: Bool { choicesView?.isHidden == false }
@@ -33,6 +41,12 @@ import YapperCore
   private var revision: UUID?
   private var liveInput: AsyncThrowingStream<Data, Error>.Continuation?
   private var deadline: Task<Void, Never>?
+  private var lastDocumentID: UUID?
+  /// The app is recording or finishing a handoff, so the host text must not change underneath it.
+  private var isHostBusy: Bool {
+    guard let action = current?.action else { return false }
+    return action == .recording || action == .stop || action == .waiting || action == .cancel
+  }
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -43,46 +57,210 @@ import YapperCore
     cancel.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
     cancel.accessibilityLabel = "Cancel dictation"
     cancel.addTarget(self, action: #selector(discard), for: .touchUpInside)
+    model.addTarget(self, action: #selector(toggleChoices), for: .touchUpInside)
+    let modelContainer = UIView()
+    model.translatesAutoresizingMaskIntoConstraints = false
+    modelContainer.addSubview(model)
+    header.addArrangedSubview(globe)
+    header.addArrangedSubview(modelContainer)
+    header.addArrangedSubview(cancel)
+    header.axis = .horizontal
+    header.alignment = .center
+    header.spacing = 6
+
     status.textAlignment = .center
     status.numberOfLines = 2
     status.font = .preferredFont(forTextStyle: .footnote)
     status.adjustsFontForContentSizeCategory = true
     status.adjustsFontSizeToFitWidth = true
-    status.minimumScaleFactor = 0.75
-    model.accessibilityIdentifier = "keyboardModel"
-    model.addTarget(self, action: #selector(toggleChoices), for: .touchUpInside)
-    model.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    let header = UIStackView(arrangedSubviews: [globe, model, cancel])
-    for button in [globe, cancel] { button.widthAnchor.constraint(equalToConstant: 44).isActive = true }
-    action.addTarget(self, action: #selector(tap), for: .touchUpInside)
-    action.accessibilityIdentifier = "voiceAction"
-    body.axis = .vertical
-    body.spacing = 6
-    body.addArrangedSubview(status)
+    status.minimumScaleFactor = 0.78
+    status.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
     meter.isHidden = true
     meter.isOpaque = false
     meter.isUserInteractionEnabled = false
     meter.accessibilityIdentifier = "inputWaveform"
-    body.addArrangedSubview(meter)
+    stageStack.axis = .vertical
+    stageStack.spacing = 4
+    stageStack.addArrangedSubview(status)
+    stageStack.addArrangedSubview(meter)
+    stageStack.translatesAutoresizingMaskIntoConstraints = false
+    stage.addSubview(stageStack)
+
+    action.addTarget(self, action: #selector(tap), for: .touchUpInside)
+    action.accessibilityIdentifier = "voiceAction"
+    action.maximumContentSizeCategory = .extraExtraLarge
+    action.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+
+    keyRow.onInsertText = { [weak self] text in
+      guard let self, self.canApplyEditingAction() else { return false }
+      self.textDocumentProxy.insertText(text)
+      return true
+    }
+    keyRow.onDeleteBackward = { [weak self] in
+      guard let self, self.canApplyEditingAction() else { return false }
+      self.textDocumentProxy.deleteBackward()
+      return true
+    }
+    keyRow.onMoveCursor = { [weak self] offset in
+      guard let self, self.canApplyEditingAction() else { return false }
+      self.textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+      return true
+    }
+    keyRow.onTrackpadStateChanged = { [weak self] active in self?.setTrackpadActive(active) }
+    keyRow.documentIdentifier = { [weak self] in self?.textDocumentProxy.documentIdentifier ?? UUID() }
+
+    body.axis = .vertical
+    body.spacing = 8
+    body.addArrangedSubview(stage)
     body.addArrangedSubview(action)
+    body.addArrangedSubview(keyRow)
     let stack = UIStackView(arrangedSubviews: [header, body])
     stack.axis = .vertical
     stack.spacing = 6
     stack.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(stack)
-    let meterHeight = meter.heightAnchor.constraint(equalToConstant: 28)
-    meterHeight.priority = UILayoutPriority(999)
-    meterHeight.isActive = true
-    let height = view.heightAnchor.constraint(equalToConstant: 240)
+
+    let guide = view.safeAreaLayoutGuide
+    let height = view.heightAnchor.constraint(equalToConstant: 250)
     height.priority = .defaultHigh
+    let preferredWidth = stack.widthAnchor.constraint(equalTo: guide.widthAnchor, constant: -24)
+    preferredWidth.priority = .defaultHigh
+    let stageHeight = stage.heightAnchor.constraint(equalToConstant: 74)
+    stageHeight.priority = .defaultHigh
+    let meterHeight = meter.heightAnchor.constraint(equalToConstant: 20)
+    meterHeight.priority = UILayoutPriority(999)
+    let actionHeight = action.heightAnchor.constraint(equalToConstant: 58)
+    actionHeight.priority = .defaultHigh
     NSLayoutConstraint.activate([
-      height, stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
-      stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12),
-      stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
-      stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
-      header.heightAnchor.constraint(equalToConstant: 46),
-      action.heightAnchor.constraint(greaterThanOrEqualToConstant: 56)
+      height,
+      stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
+      stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -10),
+      stack.centerXAnchor.constraint(equalTo: guide.centerXAnchor),
+      stack.widthAnchor.constraint(lessThanOrEqualToConstant: 600),
+      preferredWidth,
+      stack.leadingAnchor.constraint(greaterThanOrEqualTo: guide.leadingAnchor, constant: 12),
+      stack.trailingAnchor.constraint(lessThanOrEqualTo: guide.trailingAnchor, constant: -12),
+      header.heightAnchor.constraint(equalToConstant: 36),
+      globe.widthAnchor.constraint(equalToConstant: 36),
+      globe.heightAnchor.constraint(equalToConstant: 36),
+      cancel.widthAnchor.constraint(equalToConstant: 36),
+      cancel.heightAnchor.constraint(equalToConstant: 36),
+      model.topAnchor.constraint(equalTo: modelContainer.topAnchor),
+      model.bottomAnchor.constraint(equalTo: modelContainer.bottomAnchor),
+      model.centerXAnchor.constraint(equalTo: modelContainer.centerXAnchor),
+      model.leadingAnchor.constraint(greaterThanOrEqualTo: modelContainer.leadingAnchor),
+      model.trailingAnchor.constraint(lessThanOrEqualTo: modelContainer.trailingAnchor),
+      stageHeight,
+      stageStack.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
+      stageStack.topAnchor.constraint(greaterThanOrEqualTo: stage.topAnchor),
+      stageStack.bottomAnchor.constraint(lessThanOrEqualTo: stage.bottomAnchor),
+      stageStack.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
+      stageStack.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+      meterHeight,
+      actionHeight,
+      action.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+      keyRow.heightAnchor.constraint(equalToConstant: 44)
     ])
+  }
+
+  override func textDidChange(_ textInput: (any UITextInput)?) {
+    super.textDidChange(textInput)
+    syncDocument()
+    updateReturnKey()
+    if take.id != nil { refresh() }
+  }
+
+  private func updateReturnKey() {
+    keyRow.updateReturnKey(textDocumentProxy.returnKeyType ?? .default)
+  }
+
+  /// Cancels any in-flight key gesture when the host switches to another text document.
+  private func syncDocument() {
+    let document = textDocumentProxy.documentIdentifier
+    guard lastDocumentID != document else { return }
+    lastDocumentID = document
+    keyRow.cancelInteractions()
+  }
+
+  private func updateEditingEnabled() {
+    keyRow.setEditingEnabled(take.phase == .idle && !isHostBusy && !isPickerVisible)
+  }
+
+  /// Revalidates live state before an editing key mutates the host text.
+  /// A handoff the app published between refresh ticks blocks the edit immediately; the
+  /// file-existence check keeps idle editing free of JSON decoding.
+  @discardableResult private func canApplyEditingAction() -> Bool {
+    syncDocument()
+    guard take.phase == .idle && !isPickerVisible else { return false }
+    if hasFullAccess && Bridge.hasHandoffFile {
+      current = Bridge.read()
+      if isHostBusy {
+        updateEditingEnabled()
+        refresh()
+        return false
+      }
+    } else if current != nil {
+      current = nil
+    }
+    return !isHostBusy
+  }
+
+  private func ensureTrackpadOverlay() -> UIView {
+    if let trackpadOverlay { return trackpadOverlay }
+    let pill = UIView()
+    pill.backgroundColor = .secondarySystemBackground.withAlphaComponent(0.92)
+    pill.layer.cornerRadius = 17
+    pill.layer.cornerCurve = .continuous
+    pill.isUserInteractionEnabled = false
+    pill.accessibilityElementsHidden = true
+    pill.alpha = 0
+    pill.translatesAutoresizingMaskIntoConstraints = false
+    let label = UILabel()
+    label.text = "\u{2190}  Move cursor  \u{2192}"
+    label.font = UIFontMetrics(forTextStyle: .subheadline)
+      .scaledFont(for: .systemFont(ofSize: 15, weight: .semibold))
+    label.adjustsFontForContentSizeCategory = true
+    label.maximumContentSizeCategory = .extraExtraLarge
+    label.textColor = .label
+    label.translatesAutoresizingMaskIntoConstraints = false
+    pill.addSubview(label)
+    view.addSubview(pill)
+    // Centre over the stage + dictation button region.
+    let region = UILayoutGuide()
+    view.addLayoutGuide(region)
+    NSLayoutConstraint.activate([
+      region.topAnchor.constraint(equalTo: stage.topAnchor),
+      region.bottomAnchor.constraint(equalTo: action.bottomAnchor),
+      label.topAnchor.constraint(equalTo: pill.topAnchor, constant: 8),
+      label.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -8),
+      label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 16),
+      label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -16),
+      pill.heightAnchor.constraint(greaterThanOrEqualToConstant: 34),
+      pill.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+      pill.centerYAnchor.constraint(equalTo: region.centerYAnchor)
+    ])
+    trackpadOverlay = pill
+    return pill
+  }
+
+  private func setTrackpadActive(_ active: Bool, animated: Bool = true) {
+    guard trackpadActive != active else { return }
+    trackpadActive = active
+    let overlay = active ? ensureTrackpadOverlay() : trackpadOverlay
+    let changes = { [self] in
+      let dimmed: CGFloat = active ? 0.18 : 1
+      header.alpha = dimmed
+      stage.alpha = dimmed
+      action.alpha = dimmed
+      keyRow.setTrackpadDimming(active)
+      overlay?.alpha = active ? 1 : 0
+    }
+    if animated {
+      UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
+        animations: changes)
+    } else {
+      changes()
+    }
   }
 
   private func ensurePreview() -> UITextView {
@@ -100,13 +278,13 @@ import YapperCore
     }
     view.backgroundColor = .clear
     view.textColor = .label
-    view.font = .preferredFont(forTextStyle: .body)
+    view.font = .preferredFont(forTextStyle: .callout)
     view.adjustsFontForContentSizeCategory = true
     view.textContainerInset = .zero
     view.accessibilityIdentifier = "livePreview"
     view.accessibilityLabel = "Live transcription"
     view.isHidden = true
-    body.insertArrangedSubview(view, at: 1)
+    stageStack.insertArrangedSubview(view, at: 1)
     let previewHeight = view.heightAnchor.constraint(equalToConstant: Self.previewHeight)
     previewHeight.priority = .defaultHigh
     previewHeight.isActive = true
@@ -121,7 +299,7 @@ import YapperCore
     scroll.isHidden = true
     let stack = UIStackView()
     stack.axis = .vertical
-    stack.spacing = 5
+    stack.spacing = 6
     stack.translatesAutoresizingMaskIntoConstraints = false
     scroll.addSubview(stack)
     view.addSubview(scroll)
@@ -171,6 +349,8 @@ import YapperCore
       return
     }
     if visible {
+      keyRow.cancelInteractions()
+      keyRow.setEditingEnabled(false)
       ensureChoicesView().0.isHidden = false
     } else {
       choicesView?.isHidden = true
@@ -178,39 +358,15 @@ import YapperCore
     body.alpha = visible ? 0 : 1
     body.accessibilityElementsHidden = visible
     body.isUserInteractionEnabled = !visible
-    if !visible { pickerRevision = nil }
+    if !visible {
+      pickerRevision = nil
+      updateEditingEnabled()
+    }
   }
 
   private func updateModel(_ choice: KeyboardChoice?, canSwitch: Bool) {
     if pickerRevision != nil && (!canSwitch || pickerRevision != displayedRevision) { setPickerVisible(false) }
-    let pickerOpen = isPickerVisible
-    let title = choice.map { Self.mode($0.route) } ?? "Yapperly"
-    let symbol = canSwitch ? (pickerOpen ? "chevron.up" : "chevron.down") : nil
-    let subtitle = choice?.model
-    if model.configuration?.title == title, model.configuration?.subtitle == subtitle,
-      model.isUserInteractionEnabled == canSwitch, model.isSelected == pickerOpen { return }
-    var config = UIButton.Configuration.plain()
-    config.title = title
-    config.subtitle = subtitle
-    config.titleAlignment = .center
-    config.baseForegroundColor = choice?.route.isLive == true ? .systemIndigo : .label
-    config.image = symbol.flatMap { UIImage(systemName: $0) }
-    config.imagePlacement = .trailing
-    config.imagePadding = 7
-    config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .caption1)
-    config.contentInsets = .zero
-    model.configuration = config
-    model.isUserInteractionEnabled = canSwitch
-    model.isSelected = pickerOpen
-    model.accessibilityTraits = canSwitch ? .button : .staticText
-    model.accessibilityHint = canSwitch ? "Choose a keyboard model" : nil
-    model.titleLabel?.lineBreakMode = .byTruncatingTail
-    model.subtitleLabel?.lineBreakMode = .byTruncatingMiddle
-  }
-
-  private static func mode(_ route: Route) -> String {
-    if route.isLocal { return "On-device" }
-    return route.provider + (route.isLive ? " · Live" : " · Batch")
+    model.configure(choice: choice, canSwitch: canSwitch, pickerOpen: isPickerVisible)
   }
 
   @objc private func toggleChoices() {
@@ -228,13 +384,7 @@ import YapperCore
     pickerRevision = revision
     for row in rows.arrangedSubviews { row.removeFromSuperview() }
     for choice in choices {
-      var config = UIButton.Configuration.gray()
-      config.title = Self.mode(choice.route)
-      config.subtitle = choice.model
-      config.image = UIImage(systemName: choice.route == menu.route ? "checkmark.circle.fill" : "circle")
-      config.imagePadding = 10
-      config.titleAlignment = .leading
-      let row = UIButton(configuration: config)
+      let row = ModelChoiceRow(choice: choice, selected: choice.route == menu.route)
       row.addAction(UIAction { [weak self] _ in
         guard let self, self.pickerRevision == revision else { return }
         self.setPickerVisible(false)
@@ -245,9 +395,6 @@ import YapperCore
         } catch { self.message = KeyboardNotice.setup.errorDescription }
         self.refresh()
       }, for: .touchUpInside)
-      row.contentHorizontalAlignment = .leading
-      row.accessibilityIdentifier = "keyboardModel." + choice.route.rawValue
-      row.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
       rows.addArrangedSubview(row)
     }
     choicesView.setContentOffset(.zero, animated: false)
@@ -278,11 +425,14 @@ import YapperCore
         self.refresh()
       }
     }
+    syncDocument()
     refresh()
     startPoll()
   }
 
   override func viewWillDisappear(_ animated: Bool) {
+    setTrackpadActive(false, animated: false)
+    keyRow.cancelInteractions()
     poll?.cancel()
     poll = nil
     fastPolling = false
@@ -306,26 +456,44 @@ import YapperCore
     if cancel.isEnabled != showCancel { cancel.isEnabled = showCancel }
     if action.isEnabled != enabled { action.isEnabled = enabled }
     let timer = take.phase == .listening ? String(format: "%d:%02d", take.seconds / 60, take.seconds % 60) : nil
-    if var currentConfig = action.configuration, currentConfig.title == title {
+    let appearance = ActionAppearance(title: title, symbol: symbol, cancellable: cancellable)
+    if appearance == actionAppearance, var currentConfig = action.configuration {
       if currentConfig.subtitle == timer { return }
       currentConfig.subtitle = timer
       action.configuration = currentConfig
       return
     }
+    actionAppearance = appearance
     var config = UIButton.Configuration.filled()
     config.title = title
     config.subtitle = timer
     config.titleAlignment = .center
+    config.titlePadding = 1
     config.image = UIImage(systemName: symbol)
-    config.imagePadding = 12
+    config.imagePadding = 10
     config.cornerStyle = .large
     config.buttonSize = .large
+    config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
     config.baseBackgroundColor = cancellable ? .systemRed : .systemIndigo
-    config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 26)
+    config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+    config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+      var attributes = attributes
+      attributes.font = UIFontMetrics(forTextStyle: .headline)
+        .scaledFont(for: .systemFont(ofSize: 17, weight: .semibold))
+      return attributes
+    }
+    config.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+      var attributes = attributes
+      attributes.font = UIFontMetrics(forTextStyle: .footnote)
+        .scaledFont(for: .monospacedDigitSystemFont(ofSize: 13, weight: .medium))
+      return attributes
+    }
     action.configuration = config
   }
 
   private func refresh() {
+    syncDocument()
+    updateReturnKey()
     let access = hasFullAccess
     current = access ? Bridge.read() : nil
     let menu = access && current == nil ? Bridge.keyboardMenu : nil
@@ -340,10 +508,7 @@ import YapperCore
     let selected = provider?.choice ?? choices.first { $0.route == menu?.route }
     let route = selected?.route
     updateModel(selected, canSwitch: take.id == nil && choices.count > 1)
-    let needsListeningHeight = take.phase == .listening && route?.isLive == true
-    if listeningStatusHeight.isActive != needsListeningHeight {
-      listeningStatusHeight.isActive = needsListeningHeight
-    }
+    updateEditingEnabled()
     displayPreview(take.previewText)
     guard access else {
       show("Dictate", "mic.fill", "Turn on Allow Full Access for Yapperly in Settings.", enabled: false)

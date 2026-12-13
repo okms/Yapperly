@@ -45,12 +45,16 @@
 		7570F87825C74C44D7E7C264 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 7E264713DD8DAA0D1A991505 /* AppIcon.icns */; };
 		77D41140AB024600109DCE35 /* MacSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53A71A860A632C1B592B6EE5 /* MacSheets.swift */; };
 		7C5D8B0842671C1BB05B7DEE /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED4D3DA5C12F74C35FFF16D8 /* Device.swift */; };
+		7CDFA356F4E5CBC9C3DED4C1 /* KeyboardIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89E419A6D5A9A784F484C7E8 /* KeyboardIcons.swift */; };
 		7E9BFE7CE203DCADA13EF99A /* ListeningActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C573E2D7C1CD80D6307C5AE /* ListeningActivityWidget.swift */; };
 		7FBA77B96E9BBC10E7054EFA /* WaveformRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C577453745C9677D861BDB /* WaveformRenderer.swift */; };
+		86517BB53EB9E965B590BADF /* KeyboardKeyRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF1ED6688D11E7088A1F2F4E /* KeyboardKeyRow.swift */; };
 		8F1EFFCDE8AA9F0ED07FBAC8 /* MacDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = E138260520C94E0F8BE64E6D /* MacDesign.swift */; };
 		960010F9466B00A53A9C0AEA /* YapperlyMacExtras.bundle in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = BD81AD3A49B7BC21E828F477 /* YapperlyMacExtras.bundle */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		969542F5C520A8568EC9A079 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4594B8F996C6E5E8BAAD17 /* Library.swift */; };
+		970242FD4A5D26DCCE65F5ED /* ModelBadgeButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4204A679C620531D4E48E36 /* ModelBadgeButton.swift */; };
 		97F81971ABA387A1BB413745 /* YapperCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3A8DC3A8A09D7BA297CDB9C1 /* YapperCore */; };
+		9C7DF0A09DE42B2C52F8CDCB /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A5BCA82DADCF73A939DBFB46 /* Assets.xcassets */; };
 		9D935D048742760C89B6AEF2 /* Onboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78452587298F1D72F00D6B22 /* Onboarding.swift */; };
 		9F029FBB3889582475CF9349 /* Settings.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 1C3EB7509296745C35E3B8ED /* Settings.bundle */; };
 		9F6DB1237AB35E8C65D35942 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4594B8F996C6E5E8BAAD17 /* Library.swift */; };
@@ -150,10 +154,12 @@
 		7C687A9235DCF82B892C590A /* MacExtrasBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacExtrasBridge.swift; sourceTree = "<group>"; };
 		7E264713DD8DAA0D1A991505 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		844C014D42236759946E6459 /* Actions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Actions.swift; sourceTree = "<group>"; };
+		89E419A6D5A9A784F484C7E8 /* KeyboardIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardIcons.swift; sourceTree = "<group>"; };
 		8A6D9DE8762398AB98F2C180 /* YapperlyActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YapperlyActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		8C2FE5EE8FF51130F928D7A0 /* MacExtrasLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacExtrasLoader.swift; sourceTree = "<group>"; };
 		905204212CA75AC669D88DBF /* Yapperly */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Yapperly; path = .; sourceTree = SOURCE_ROOT; };
 		987B473BB7EB78332C8BA8D4 /* KeyboardSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardSpeech.swift; sourceTree = "<group>"; };
+		A5BCA82DADCF73A939DBFB46 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessGuide.swift; sourceTree = "<group>"; };
 		AB4594B8F996C6E5E8BAAD17 /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
 		BD5B97B6333683E4DD246C83 /* YapperlyKeyboard.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YapperlyKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -163,12 +169,14 @@
 		C77484803DD5DF09F2BC116E /* LocalSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSpeech.swift; sourceTree = "<group>"; };
 		D48120EA48FC623EAA43B9B9 /* YapperlyOnboardingTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = YapperlyOnboardingTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D4D2DCD5E4BBEE56BF17E2F2 /* MacNearby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNearby.swift; sourceTree = "<group>"; };
+		DF1ED6688D11E7088A1F2F4E /* KeyboardKeyRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardKeyRow.swift; sourceTree = "<group>"; };
 		E138260520C94E0F8BE64E6D /* MacDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDesign.swift; sourceTree = "<group>"; };
 		E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E3C0C17BB7F59630BEDF6156 /* Preferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Preferences.swift; sourceTree = "<group>"; };
 		E4C577453745C9677D861BDB /* WaveformRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveformRenderer.swift; sourceTree = "<group>"; };
 		E80DC864D0C0299FB4B2642B /* Inputs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Inputs.swift; sourceTree = "<group>"; };
 		ED4D3DA5C12F74C35FFF16D8 /* Device.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Device.swift; sourceTree = "<group>"; };
+		F4204A679C620531D4E48E36 /* ModelBadgeButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelBadgeButton.swift; sourceTree = "<group>"; };
 		FB9756B003D341EC8A378B8D /* MacLocalSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLocalSpeech.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -262,8 +270,12 @@
 		528D388E609015842DF0A58B /* Keyboard */ = {
 			isa = PBXGroup;
 			children = (
+				A5BCA82DADCF73A939DBFB46 /* Assets.xcassets */,
 				03951BAE6E41F91CA55ABDD2 /* KeyboardController.swift */,
+				89E419A6D5A9A784F484C7E8 /* KeyboardIcons.swift */,
+				DF1ED6688D11E7088A1F2F4E /* KeyboardKeyRow.swift */,
 				987B473BB7EB78332C8BA8D4 /* KeyboardSpeech.swift */,
+				F4204A679C620531D4E48E36 /* ModelBadgeButton.swift */,
 				2BB89C8F1CB93C2FC2A507D5 /* VoiceCapture.swift */,
 			);
 			path = Keyboard;
@@ -399,6 +411,7 @@
 			buildConfigurationList = D0909F47078594A654766CA5 /* Build configuration list for PBXNativeTarget "YapperlyKeyboard" */;
 			buildPhases = (
 				8374A129AE2872618E10C43B /* Sources */,
+				B281EC289EB530AD8EF72778 /* Resources */,
 				90E268EC98A87537C16ED710 /* Frameworks */,
 			);
 			buildRules = (
@@ -534,6 +547,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B281EC289EB530AD8EF72778 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9C7DF0A09DE42B2C52F8CDCB /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C832018517F7CDC444234D93 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -560,9 +581,12 @@
 			files = (
 				A0E5E13B2F9BC77D2E9BB847 /* Bridge.swift in Sources */,
 				1D44A1B77713A08FD930EE59 /* KeyboardController.swift in Sources */,
+				7CDFA356F4E5CBC9C3DED4C1 /* KeyboardIcons.swift in Sources */,
+				86517BB53EB9E965B590BADF /* KeyboardKeyRow.swift in Sources */,
 				6300D2F144473C3D17718638 /* KeyboardSpeech.swift in Sources */,
 				0FB289ED24BFF2D4287CC8E7 /* ListeningActivity.swift in Sources */,
 				CE92CC68866F4607C5790D34 /* MicrophoneWaveform.swift in Sources */,
+				970242FD4A5D26DCCE65F5ED /* ModelBadgeButton.swift in Sources */,
 				5B506E0D827EBAD2B7A5F590 /* VoiceCapture.swift in Sources */,
 				7FBA77B96E9BBC10E7054EFA /* WaveformRenderer.swift in Sources */,
 			);
