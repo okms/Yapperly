@@ -139,7 +139,12 @@
     private func call(_ event: CallWatch.Event) {
       switch event {
       case .started(let app):
-        guard case .idle = phase, recorder.consent.next != .provider else { return }
+        // A finished transcript or a notice may still be showing. A new call replaces it.
+        switch phase {
+        case .idle, .ready, .notice: break
+        default: return
+        }
+        guard recorder.consent.next != .provider else { return }
         phase = .offering(app: app)
         offerTimeout?.cancel()
         offerTimeout = Task { [weak self] in
@@ -617,6 +622,7 @@
       override var isOpaque: Bool { false }
     }
 
+    private static let insets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 12)
     private var panel: NSPanel?
     private var row: NSStackView?
     private var titleLabel: NSTextField?
@@ -675,7 +681,6 @@
       row.orientation = .horizontal
       row.alignment = .centerY
       row.spacing = 10
-      row.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 12)
       row.translatesAutoresizingMaskIntoConstraints = false
 
       switch lead {
@@ -712,11 +717,17 @@
       text.addArrangedSubview(heading)
       titleLabel = heading
       if let detail, !detail.isEmpty {
+        let font = NSFont.systemFont(ofSize: 11)
         let body = makeMacLabel(
-          detail, font: .systemFont(ofSize: 11), color: MacTheme.hudSecondary(dark: true),
-          wrapping: true)
-        body.preferredMaxLayoutWidth = 300
-        body.widthAnchor.constraint(lessThanOrEqualToConstant: 300).isActive = true
+          detail, font: font, color: MacTheme.hudSecondary(dark: true), wrapping: true)
+        // A wrapping label reports its height for the wrong width. Ask its cell instead.
+        let width = min(300, MacTextMeasure.singleLine(detail, font: font).width + 6)
+        let fitted =
+          body.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000))
+          ?? MacTextMeasure.wrapped(detail, font: font, maxWidth: width)
+        body.preferredMaxLayoutWidth = width
+        body.widthAnchor.constraint(equalToConstant: width).isActive = true
+        body.heightAnchor.constraint(equalToConstant: ceil(fitted.height)).isActive = true
         text.addArrangedSubview(body)
       }
       row.addArrangedSubview(text)
@@ -728,7 +739,10 @@
           fill: { _, active in
             switch action.style {
             case .primary: active ? MacTheme.songCG : MacTheme.songDeepCG
-            case .stop: MacTheme.hudStopTintFillCG(dark: true, active: !active)
+            case .stop:
+              active
+                ? MacTheme.hudRecordingDotCG(dark: true)
+                : CGColor(srgbRed: 0.80, green: 0.20, blue: 0.19, alpha: 1)
             case .plain: MacTheme.hudControlFillCG(dark: true, active: active)
             }
           },
@@ -757,16 +771,26 @@
         row.addArrangedSubview(button)
       }
 
+      // A centered stack does not reliably grow for its tallest or widest view.
+      for view in row.arrangedSubviews {
+        view.topAnchor.constraint(greaterThanOrEqualTo: row.topAnchor).isActive = true
+        view.bottomAnchor.constraint(lessThanOrEqualTo: row.bottomAnchor).isActive = true
+      }
+      for view in text.arrangedSubviews {
+        view.trailingAnchor.constraint(lessThanOrEqualTo: text.trailingAnchor).isActive = true
+      }
       // The window sizes the background. The row follows it once the frame is set.
-      background.frame = NSRect(origin: .zero, size: row.fittingSize)
       background.addSubview(row)
-      let trailing = row.trailingAnchor.constraint(equalTo: background.trailingAnchor)
-      let bottom = row.bottomAnchor.constraint(equalTo: background.bottomAnchor)
+      let trailing = row.trailingAnchor.constraint(
+        equalTo: background.trailingAnchor, constant: -Self.insets.right)
+      let bottom = row.bottomAnchor.constraint(
+        equalTo: background.bottomAnchor, constant: -Self.insets.bottom)
       trailing.priority = .defaultHigh
       bottom.priority = .defaultHigh
       NSLayoutConstraint.activate([
-        row.leadingAnchor.constraint(equalTo: background.leadingAnchor),
-        row.topAnchor.constraint(equalTo: background.topAnchor),
+        row.leadingAnchor.constraint(
+          equalTo: background.leadingAnchor, constant: Self.insets.left),
+        row.topAnchor.constraint(equalTo: background.topAnchor, constant: Self.insets.top),
         trailing, bottom,
       ])
       self.row = row
@@ -785,7 +809,10 @@
     /// Resizes around the top right corner, so the panel stays where the user put it.
     private func fit(corner: NSPoint? = nil) {
       guard let panel, let row else { return }
-      let size = row.fittingSize
+      let content = row.fittingSize
+      let size = NSSize(
+        width: content.width + Self.insets.left + Self.insets.right,
+        height: content.height + Self.insets.top + Self.insets.bottom)
       let anchor = corner ?? NSPoint(x: panel.frame.maxX, y: panel.frame.maxY)
       let frame = NSRect(
         x: anchor.x - ceil(size.width), y: anchor.y - ceil(size.height),
