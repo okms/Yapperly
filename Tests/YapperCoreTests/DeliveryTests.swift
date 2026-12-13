@@ -306,9 +306,25 @@ private final class PasteAwareEditor: CursorDestination {
   #expect(!blank.confirms("test", after: filled, inserted: nil))
   #expect(!blank.confirms("test", after: filled, inserted: "else"))
   let leftover = CursorState(selection: filled.selection, count: 9)
-  #expect(!blank.confirms("test", after: leftover, inserted: "test"))
+  #expect(blank.confirms("test", after: leftover, inserted: "test"))
   let unmoved = CursorState(selection: blank.selection, count: 4)
   #expect(!blank.confirms("test", after: unmoved, inserted: "test"))
   let midway = CursorState(selection: NSRange(location: 3, length: 0), count: 15)
-  #expect(!midway.confirms("test", after: filled, inserted: "test"))
+  #expect(midway.confirms("test", after: filled, inserted: "test"))
+}
+
+@Test func exactTranscriptBeforeCaretIgnoresEditorCounts() {
+  let signal = CursorState(selection: NSRange(location: 7, length: 0), count: 8)
+  let filled = CursorState(selection: NSRange(location: 4, length: 0), count: 4)
+  #expect(filled.transcriptRange(for: "test") == NSRange(location: 0, length: 4))
+  #expect(signal.confirms("test", after: filled, inserted: "test"))
+  #expect(!signal.confirms("test", after: filled, inserted: "else"))
+  #expect(!signal.confirms("test", after: filled, inserted: nil))
+  let draft = CursorState(selection: NSRange(location: 40, length: 0), count: 140)
+  for count in [43, 143, 243] {
+    let after = CursorState(selection: NSRange(location: 43, length: 0), count: count)
+    #expect(after.transcriptRange(for: "🎙a") == NSRange(location: 40, length: 3))
+    #expect(draft.confirms("🎙a", after: after, inserted: "🎙a"))
+    #expect(!draft.confirms("🎙a", after: after, inserted: "abc"))
+  }
 }

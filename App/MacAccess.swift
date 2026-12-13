@@ -504,17 +504,8 @@
         }
         guard let (field, after) = matchingFieldAndState else { return false }
         guard after != before else { continue }
-        // Ask only about the newly inserted range, never the document or surrounding text.
-        guard let start = before.selection?.location else {
-          return before.confirms(text, after: after, inserted: nil)
-        }
-        var range = CFRange(location: start, length: text.utf16.count)
-        var inserted: CFTypeRef?
-        if let value = AXValueCreate(.cfRange, &range) {
-          AXUIElementCopyParameterizedAttributeValue(
-            field, kAXStringForRangeParameterizedAttribute as CFString, value, &inserted)
-        }
-        if before.confirms(text, after: after, inserted: inserted as? String) { return true }
+        let inserted = Self.string(in: after.transcriptRange(for: text), of: field)
+        if before.confirms(text, after: after, inserted: inserted) { return true }
       }
       return false
     }

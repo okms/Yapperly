@@ -74,23 +74,31 @@ public struct CursorState: Equatable, Sendable {
     self.count = count
   }
 
+  /// Web editors can discard a placeholder and reset the insertion point during paste.
+  public func transcriptRange(for text: String) -> NSRange? {
+    let length = text.utf16.count
+    guard length > 0, let selection, selection.length == 0, selection.location >= length
+    else { return nil }
+    return NSRange(location: selection.location - length, length: length)
+  }
+
+  /// inserted is the range immediately preceding the resulting caret.
   public func confirms(_ text: String, after: Self, inserted: String?) -> Bool {
-    guard !text.isEmpty, inserted == nil || inserted == text else { return false }
+    guard !text.isEmpty, after != self else { return false }
+    if let inserted {
+      return after.transcriptRange(for: text) != nil && inserted == text
+    }
+    // Editors that do not expose range text still need consistent cursor metadata.
     let added = text.utf16.count
     let replaced = selection?.length ?? 0
     var lengthChanged = false
     if let count, let newCount = after.count {
-      if newCount - count != added - replaced {
-        // Some empty editors count placeholder text that disappears on first input.
-        return selection == NSRange(location: 0, length: 0)
-          && newCount == added && after.selection == NSRange(location: added, length: 0)
-          && inserted == text
-      }
+      guard newCount - count == added - replaced else { return false }
       lengthChanged = count != newCount
     }
     guard let selection, let caret = after.selection else { return lengthChanged }
     // A selection can collapse to its end without replacing anything.
-    if added == replaced && inserted == nil { return false }
+    if added == replaced { return false }
     return caret.length == 0 && caret.location - selection.location == added
   }
 }

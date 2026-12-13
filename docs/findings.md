@@ -101,11 +101,13 @@ T3 Code Nightly exposes a focused AXTextArea with writable AXSelectedText, a sel
 
 A controlled blank-composer test in T3 Code Nightly reproduced the failure. AXSelectedText returned success without changing the field. A targeted ⌘V inserted the exact 12-unit sample and moved the caret from 0 to 12, while the character count went from 1 to 12. The empty editor therefore reported one extra unit. Confirmation accepts this discrepancy only with exact range and caret evidence.
 
+Signal reported eight UTF-16 units and a caret at seven in an empty composer. Typing four characters moved the caret to four and reduced the count to four. Clearing the field restored the original values. Read back only the transcript-length range ending at the resulting caret. An exact match after a state change works even when the original offset was inside a placeholder or the draft contains other text.
+
 ### Web view cursor delivery
 
 Microsoft Teams on macOS 27.2 is a native host around WebView2 and bundles no Electron framework, so the Electron heuristic did not apply. Its compose box is a focused AXTextArea below an AXWebArea with writable AXSelectedText. A controlled write returned success immediately and left the selection and character count unchanged a second later. That acknowledged write suppressed the paste fallback, and the take ended as an unconfirmed copy. Prefer one paste for any eligible field below a web area. This also covers browsers, where direct writes were not tested.
 
-The blank Teams compose box reports its 14-character placeholder plus a line break as 15 characters. Placeholder confirmation therefore no longer assumes a single unit. It still requires a caret that started at zero, a field holding exactly the inserted text and the caret at its end. A build with both changes then inserted a dictation into the Teams compose box. The character count after that first input was not recorded.
+The blank Teams compose box reports its 14-character placeholder plus a line break as 15 characters. Placeholder confirmation therefore no longer assumes a single unit. The initial fix required a caret that started at zero, a field holding exactly the inserted text and the caret at its end. A build with both changes then inserted a dictation into the Teams compose box. The character count after that first input was not recorded.
 
 Rapid Mac shortcut toggles can reach finalization with zero microphone frames. Previously that could produce an empty batch error or a Live finalization timeout. A rolling waveform alone cannot rule out speech earlier in a take, so retain one signal flag until stop. A preview overrides the shortcut discard heuristic.
 
