@@ -785,6 +785,7 @@
     private let rulesScroll: NSScrollView
     private let vocabText: NSTextView
     private let vocabScroll: NSScrollView
+    private let modelInstructionsStack = NSStackView()
     private let errorLabel = makeMacLabel("", font: .systemFont(ofSize: 12), color: .systemOrange, wrapping: true)
 
     private struct PresetEditors {
@@ -794,6 +795,14 @@
       let bundleField: NSTextField
     }
     private var presetEditors: [PresetEditors] = []
+
+    private struct ModelInstructionEditors {
+      let id: UUID
+      let rolePopup: NSPopUpButton
+      let modelField: NSTextField
+      let instructionView: NSTextView
+    }
+    private var modelInstructionEditors: [ModelInstructionEditors] = []
 
     init(recorder: Recorder) {
       self.recorder = recorder
@@ -811,6 +820,7 @@
       super.init(window: sheet)
       buildUI()
       rebuildPresets()
+      rebuildModelInstructions()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -889,7 +899,7 @@
         makeMacLabel("Word replacements", font: .systemFont(ofSize: 14, weight: .semibold)))
       stack.addArrangedSubview(
         makeMacLabel(
-          "One phrase = replacement per line. Applied locally after cleanup, ignoring case.",
+          "One phrase = replacement per line. Applied locally after cleanup, ignoring case. Concise targets also act as spelling hints.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
       rulesText.string = style.rules
       stack.addArrangedSubview(rulesScroll)
@@ -899,10 +909,10 @@
       ])
 
       stack.addArrangedSubview(
-        makeMacLabel("On-device dictionary", font: .systemFont(ofSize: 14, weight: .semibold)))
+        makeMacLabel("Vocabulary dictionary", font: .systemFont(ofSize: 14, weight: .semibold)))
       stack.addArrangedSubview(
         makeMacLabel(
-          "One name or term per line. Apple Speech uses the first 100 as hints.",
+          "One name, product or term per line. Sent as spelling hints to supported speech providers and to cleanup when enabled. Apple Speech uses the first 100 on this device.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
       vocabText.string = style.vocabulary
       stack.addArrangedSubview(vocabScroll)
@@ -910,6 +920,29 @@
         vocabScroll.heightAnchor.constraint(equalToConstant: 90),
         vocabScroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
       ])
+
+      let sep2 = NSBox()
+      sep2.boxType = .separator
+      stack.addArrangedSubview(sep2)
+      sep2.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+      stack.addArrangedSubview(
+        makeMacLabel("Model instructions", font: .systemFont(ofSize: 14, weight: .semibold)))
+      stack.addArrangedSubview(
+        makeMacLabel(
+          "Optional guidance for a specific speech model (OpenAI and compatible endpoints) or cleanup model (when cleanup is enabled in Settings). Never enables cleanup on its own.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+
+      modelInstructionsStack.orientation = .vertical
+      modelInstructionsStack.alignment = .leading
+      modelInstructionsStack.spacing = 10
+      modelInstructionsStack.translatesAutoresizingMaskIntoConstraints = false
+      stack.addArrangedSubview(modelInstructionsStack)
+      modelInstructionsStack.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+      stack.addArrangedSubview(
+        NSButton(
+          title: "Add model instruction", target: self, action: #selector(addModelInstruction)))
 
       errorLabel.isHidden = true
       stack.addArrangedSubview(errorLabel)
@@ -941,6 +974,16 @@
           style.presets[idx].name = editor.nameField.stringValue
           style.presets[idx].instruction = editor.instructionView.string
           style.presets[idx].bundleID = editor.bundleField.stringValue
+        }
+      }
+      for editor in modelInstructionEditors {
+        if let idx = style.modelInstructions.firstIndex(where: { $0.id == editor.id }) {
+          let roleIdx = editor.rolePopup.indexOfSelectedItem
+          if roleIdx >= 0, roleIdx < ModelInstruction.Role.allCases.count {
+            style.modelInstructions[idx].role = ModelInstruction.Role.allCases[roleIdx]
+          }
+          style.modelInstructions[idx].model = editor.modelField.stringValue
+          style.modelInstructions[idx].instruction = editor.instructionView.string
         }
       }
       style.rules = rulesText.string
@@ -1041,6 +1084,91 @@
       if style.active == id { style.active = nil }
       style.presets.remove(at: sender.tag)
       rebuildPresets()
+    }
+
+    private func rebuildModelInstructions() {
+      modelInstructionEditors.removeAll()
+      for view in modelInstructionsStack.arrangedSubviews {
+        modelInstructionsStack.removeArrangedSubview(view)
+        view.removeFromSuperview()
+      }
+      for (idx, entry) in style.modelInstructions.enumerated() {
+        let box = NSBox()
+        let titleModel = entry.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        box.title = titleModel.isEmpty ? "\(entry.role.label) model" : "\(entry.role.label): \(titleModel)"
+        box.translatesAutoresizingMaskIntoConstraints = false
+        let inner = NSStackView()
+        inner.orientation = .vertical
+        inner.alignment = .leading
+        inner.spacing = 6
+        inner.translatesAutoresizingMaskIntoConstraints = false
+
+        let headerRow = NSStackView()
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .centerY
+        headerRow.spacing = 8
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+
+        let rolePopup = NSPopUpButton()
+        for role in ModelInstruction.Role.allCases { rolePopup.addItem(withTitle: role.label) }
+        if let roleIdx = ModelInstruction.Role.allCases.firstIndex(of: entry.role) {
+          rolePopup.selectItem(at: roleIdx)
+        }
+
+        let modelField = NSTextField(string: entry.model)
+        modelField.placeholderString = "Model ID (e.g. gpt-transcribe)"
+        modelField.translatesAutoresizingMaskIntoConstraints = false
+
+        headerRow.addArrangedSubview(rolePopup)
+        headerRow.addArrangedSubview(modelField)
+
+        let (instScroll, instView) = makeLeanTextView(font: .systemFont(ofSize: 12))
+        instView.string = entry.instruction
+
+        let removeBtn = NSButton(
+          title: "Remove", target: self, action: #selector(removeModelInstruction(_:)))
+        removeBtn.tag = idx
+        removeBtn.controlSize = .small
+
+        inner.addArrangedSubview(headerRow)
+        inner.addArrangedSubview(instScroll)
+        inner.addArrangedSubview(removeBtn)
+
+        box.contentView = inner
+        NSLayoutConstraint.activate([
+          inner.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10),
+          inner.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -10),
+          inner.topAnchor.constraint(equalTo: box.topAnchor, constant: 10),
+          inner.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -10),
+          headerRow.widthAnchor.constraint(equalTo: inner.widthAnchor),
+          instScroll.widthAnchor.constraint(equalTo: inner.widthAnchor),
+          instScroll.heightAnchor.constraint(equalToConstant: 56),
+        ])
+        modelInstructionsStack.addArrangedSubview(box)
+        box.widthAnchor.constraint(equalTo: modelInstructionsStack.widthAnchor).isActive = true
+
+        modelInstructionEditors.append(
+          ModelInstructionEditors(
+            id: entry.id, rolePopup: rolePopup, modelField: modelField, instructionView: instView))
+      }
+    }
+
+    @objc private func addModelInstruction() {
+      syncEditorsIntoStyle()
+      let defaultRole: ModelInstruction.Role =
+        recorder.options.route.acceptsSpeechPrompt ? .speech : .cleanup
+      let defaultModel =
+        defaultRole == .speech ? recorder.options.model : recorder.options.textModel
+      style.modelInstructions.append(
+        ModelInstruction(role: defaultRole, model: defaultModel, instruction: ""))
+      rebuildModelInstructions()
+    }
+
+    @objc private func removeModelInstruction(_ sender: NSButton) {
+      syncEditorsIntoStyle()
+      guard sender.tag >= 0, sender.tag < style.modelInstructions.count else { return }
+      style.modelInstructions.remove(at: sender.tag)
+      rebuildModelInstructions()
     }
 
     @objc private func cancelTapped() {

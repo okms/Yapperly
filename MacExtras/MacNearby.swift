@@ -484,7 +484,7 @@ final class NearbySheetController: NSWindowController {
         inner.translatesAutoresizingMaskIntoConstraints = false
         let desc = NSTextField(
           wrappingLabelWithString:
-            "Saving replaces the presets, vocabulary and writing rules on this device.")
+            "Saving replaces the presets, vocabulary, replacement rules and model instructions on this device.")
         desc.font = .systemFont(ofSize: 12)
         inner.addArrangedSubview(desc)
 
@@ -506,6 +506,14 @@ final class NearbySheetController: NSWindowController {
           let rules = NSTextField(wrappingLabelWithString: "Replacement rules: \(style.rules)")
           rules.font = .systemFont(ofSize: 11)
           inner.addArrangedSubview(rules)
+        }
+        if !style.modelInstructions.isEmpty {
+          let summary = style.modelInstructions
+            .map { "\($0.role.label) · \($0.model): \($0.instruction)" }
+            .joined(separator: "\n")
+          let models = NSTextField(wrappingLabelWithString: "Model instructions:\n\(summary)")
+          models.font = .systemFont(ofSize: 11)
+          inner.addArrangedSubview(models)
         }
         let btnRow = NSStackView()
         btnRow.orientation = .horizontal

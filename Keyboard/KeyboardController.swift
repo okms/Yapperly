@@ -593,7 +593,8 @@ import YapperCore
         do {
           let text: String
           if provider.requiresSpeechAssets {
-            text = try await KeyboardSpeech.transcribe(pcm, locale: Self.locale(provider))
+            text = try await KeyboardSpeech.transcribe(
+              pcm, locale: Self.locale(provider), terms: provider.options.vocabularyHints)
           } else {
             text = try await provider.batch(pcm, trimSilence: false)
           }
@@ -622,11 +623,20 @@ import YapperCore
       refresh()
       return
     }
+    let rulesSource = provider?.rules ?? ""
     batchFilter = PauseFilter()
     provider = nil
     work = nil
     Bridge.keyboardNotice = nil
-    insert(result)
+    let finalText: String
+    if !rulesSource.isEmpty, let applied = try? WritingRules(rulesSource).apply(result),
+      !applied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    {
+      finalText = applied
+    } else {
+      finalText = result
+    }
+    insert(finalText)
     refresh()
   }
 }

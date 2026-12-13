@@ -6,6 +6,8 @@ struct Preferences: View {
   let recorder: Recorder
   @State var options: Options
   @Environment(\.dismiss) private var dismiss
+  @State private var style = StudioStyle()
+  @State private var styleLoaded = false
   @State private var keys: [String: String] = [:]
   @State private var stored: Set<String> = []
   @State private var message = ""
@@ -87,7 +89,16 @@ struct Preferences: View {
           } else {
             TextField("Speech model", text: $options.model)
             ModelBrowser(options: options, model: $options.model) { try key(options.account) }
+            if options.route.acceptsSpeechPrompt {
+              TextField(
+                "Model-specific speech hint (optional)",
+                text: modelInstructionBinding(for: options.model, role: .speech),
+                axis: .vertical
+              )
+              .lineLimit(2...5)
+            }
           }
+          Text(options.route.speechHintSupport).font(.footnote).foregroundStyle(.secondary)
           Text(options.disclosure).font(.footnote).foregroundStyle(.secondary)
         }
         Section("Keys on this device") {
@@ -117,6 +128,12 @@ struct Preferences: View {
             }
             TextField("Text model", text: $options.textModel)
             TextField("Instructions", text: $options.instruction, axis: .vertical).lineLimit(3...7)
+            TextField(
+              "Model-specific cleanup guidance (optional)",
+              text: modelInstructionBinding(for: options.textModel, role: .cleanup),
+              axis: .vertical
+            )
+            .lineLimit(2...5)
             Button("Reset instructions") { options.instruction = Options().instruction }
             Text("The text provider receives your transcript and instructions.").font(.footnote)
               .foregroundStyle(.secondary)
@@ -150,7 +167,13 @@ struct Preferences: View {
         ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(checking) }
       }
     }
-    .onAppear { refresh() }
+    .onAppear {
+      if !styleLoaded {
+        style = recorder.style
+        styleLoaded = true
+      }
+      refresh()
+    }
     .onChange(of: options) { message = "" }
     .onChange(of: keys) { message = "" }
     .onChange(of: accounts) {
@@ -236,6 +259,13 @@ struct Preferences: View {
       message = error.localizedDescription
     }
   }
+  private func modelInstructionBinding(for model: String, role: ModelInstruction.Role) -> Binding<String> {
+    Binding(
+      get: { style.modelInstruction(for: model, role: role) ?? "" },
+      set: { style.setModelInstruction($0, for: model, role: role) }
+    )
+  }
+
   private func key(_ account: String) throws -> String {
     let field = keys[account] ?? ""
     return try field.isEmpty ? Vault.read(account) : field
@@ -244,6 +274,8 @@ struct Preferences: View {
     do {
       if !usesOther { options.base = recorder.options.base }
       try options.validate()
+      let styleChanged = styleLoaded && style != recorder.style
+      if styleChanged { _ = try style.validated() }
       for account in accounts {
         if let value = keys[account] {
           guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -298,6 +330,7 @@ struct Preferences: View {
         try TransactionalCommit.run(operations: operations, rollback: rollback)
       #else
         let oldOptions = recorder.options
+        let oldStyle = recorder.style
         let editedAccounts = accounts.filter { !(keys[$0] ?? "").isEmpty }
         let oldKeys = try Dictionary(uniqueKeysWithValues: editedAccounts.map { ($0, try Vault.read($0)) })
         var operations: [() throws -> Void] = []
@@ -310,6 +343,10 @@ struct Preferences: View {
         }
         operations.append { try recorder.save(options) }
         rollback.append { try recorder.save(oldOptions) }
+        if styleChanged {
+          operations.append { try recorder.saveStyle(style) }
+          rollback.append { try recorder.saveStyle(oldStyle) }
+        }
         try TransactionalCommit.run(operations: operations, rollback: rollback)
       #endif
       recorder.notice = ""

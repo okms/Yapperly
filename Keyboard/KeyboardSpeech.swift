@@ -37,21 +37,22 @@ enum KeyboardSpeech {
     return preferred
   }
 
-  static func transcribe(_ pcm: Data, locale: Locale) async throws -> String {
+  static func transcribe(_ pcm: Data, locale: Locale, terms: [String] = []) async throws -> String {
     try Task.checkCancellation()
     guard !pcm.isEmpty, pcm.count.isMultiple(of: 2) else { throw Problem("No audio captured.") }
     let module = try await select(locale: locale, allowMissing: false)
     if let speech = module as? SpeechTranscriber {
-      return try await analyze(pcm, with: speech) { $0.text }
+      return try await analyze(pcm, with: speech, terms: terms) { $0.text }
     }
     guard let dictation = module as? DictationTranscriber else {
       throw Problem("On-device dictation is unavailable.")
     }
-    return try await analyze(pcm, with: dictation) { $0.text }
+    return try await analyze(pcm, with: dictation, terms: terms) { $0.text }
   }
 
   private static func analyze<M: SpeechModule>(
-    _ pcm: Data, with module: M, text: @escaping @Sendable (M.Result) -> AttributedString
+    _ pcm: Data, with module: M, terms: [String] = [],
+    text: @escaping @Sendable (M.Result) -> AttributedString
   ) async throws -> String {
     guard let source = AVAudioFormat(
       commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true),
@@ -61,6 +62,11 @@ enum KeyboardSpeech {
     let reader = try AudioReader(pcm, source: source, target: target)
     let input = AsyncThrowingStream<AnalyzerInput, Error>(unfolding: { try reader.next() })
     let analyzer = SpeechAnalyzer(modules: [module])
+    if !terms.isEmpty {
+      let context = AnalysisContext()
+      context.contextualStrings[.general] = Array(terms.prefix(100))
+      try await analyzer.setContext(context)
+    }
     return try await withTaskCancellationHandler {
       let transcript = Task {
         var output = ""
