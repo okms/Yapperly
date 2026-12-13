@@ -8,11 +8,13 @@ import YapperCore
     let cancellable: Bool
   }
 
-  private static let previewHeight: CGFloat = 50
+  /// Maximum live preview height; the preview shows only whole lines within it.
+  private static let previewMaxHeight: CGFloat = 60
   private let action = UIButton(type: .system)
   private let cancel = UIButton(type: .system)
   private let status = UILabel()
   private var preview: UITextView?
+  private var previewHeightConstraint: NSLayoutConstraint?
   private let meter = KeyboardWaveform()
   private let header = UIStackView()
   private let body = UIStackView()
@@ -121,13 +123,13 @@ import YapperCore
     view.addSubview(stack)
 
     let guide = view.safeAreaLayoutGuide
-    let height = view.heightAnchor.constraint(equalToConstant: 250)
+    let height = view.heightAnchor.constraint(equalToConstant: 256)
     height.priority = .defaultHigh
     let preferredWidth = stack.widthAnchor.constraint(equalTo: guide.widthAnchor, constant: -24)
     preferredWidth.priority = .defaultHigh
-    let stageHeight = stage.heightAnchor.constraint(equalToConstant: 74)
+    let stageHeight = stage.heightAnchor.constraint(equalToConstant: 80)
     stageHeight.priority = .defaultHigh
-    let meterHeight = meter.heightAnchor.constraint(equalToConstant: 20)
+    let meterHeight = meter.heightAnchor.constraint(equalToConstant: 16)
     meterHeight.priority = UILayoutPriority(999)
     let actionHeight = action.heightAnchor.constraint(equalToConstant: 58)
     actionHeight.priority = .defaultHigh
@@ -278,18 +280,46 @@ import YapperCore
     }
     view.backgroundColor = .clear
     view.textColor = .label
-    view.font = .preferredFont(forTextStyle: .callout)
+    view.font = .preferredFont(forTextStyle: .subheadline)
     view.adjustsFontForContentSizeCategory = true
+    view.maximumContentSizeCategory = .extraExtraLarge
     view.textContainerInset = .zero
+    view.textContainer.lineFragmentPadding = 0
+    view.showsVerticalScrollIndicator = false
+    view.showsHorizontalScrollIndicator = false
+    view.clipsToBounds = true
+    Self.disableScrollEdgeEffects(view)
     view.accessibilityIdentifier = "livePreview"
     view.accessibilityLabel = "Live transcription"
     view.isHidden = true
     stageStack.insertArrangedSubview(view, at: 1)
-    let previewHeight = view.heightAnchor.constraint(equalToConstant: Self.previewHeight)
-    previewHeight.priority = .defaultHigh
-    previewHeight.isActive = true
+    // Below the stack view's required hiding constraint, so hiding the preview never conflicts.
+    let heightConstraint = view.heightAnchor.constraint(equalToConstant: Self.previewHeight(for: view.font))
+    heightConstraint.priority = .defaultHigh
+    heightConstraint.isActive = true
+    previewHeightConstraint = heightConstraint
     preview = view
     return view
+  }
+
+  /// A whole number of lines (two or three) that fits in `previewMaxHeight`, so a scrolled
+  /// preview never shows a half-clipped top line.
+  private static func previewHeight(for font: UIFont?) -> CGFloat {
+    let lineHeight = font?.lineHeight ?? 20
+    let lines = max(2, min(3, Int(floor(previewMaxHeight / lineHeight))))
+    return ceil(CGFloat(lines) * lineHeight)
+  }
+
+  /// iOS 26 adds Liquid Glass blur at scrolled edges and automatic insets; the keyboard's
+  /// compact scroll views show neither.
+  private static func disableScrollEdgeEffects(_ scrollView: UIScrollView) {
+    scrollView.contentInsetAdjustmentBehavior = .never
+    if #available(iOS 26.0, *) {
+      scrollView.topEdgeEffect.isHidden = true
+      scrollView.bottomEdgeEffect.isHidden = true
+      scrollView.leftEdgeEffect.isHidden = true
+      scrollView.rightEdgeEffect.isHidden = true
+    }
   }
 
   private func ensureChoicesView() -> (UIScrollView, UIStackView) {
@@ -297,6 +327,7 @@ import YapperCore
     let scroll = UIScrollView()
     scroll.translatesAutoresizingMaskIntoConstraints = false
     scroll.isHidden = true
+    Self.disableScrollEdgeEffects(scroll)
     let stack = UIStackView()
     stack.axis = .vertical
     stack.spacing = 6
@@ -338,8 +369,17 @@ import YapperCore
     guard preview.text != text else { return }
     preview.text = text
     preview.accessibilityValue = text
+    let height = Self.previewHeight(for: preview.font)
+    if previewHeightConstraint?.constant != height { previewHeightConstraint?.constant = height }
     preview.layoutIfNeeded()
-    let offset = max(0, preview.contentSize.height - preview.bounds.height)
+    // Scroll to a whole-line boundary: the bounds hold an exact number of lines, so the
+    // first and last visible lines are both complete.
+    let overflow = preview.contentSize.height - preview.bounds.height
+    var offset: CGFloat = 0
+    if overflow > 0.5 {
+      let line = preview.font?.lineHeight ?? 20
+      offset = ceil(overflow / line - 0.01) * line
+    }
     preview.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
   }
 
