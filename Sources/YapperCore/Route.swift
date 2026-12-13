@@ -7,6 +7,25 @@ public enum Route: String, Codable, CaseIterable, Sendable {
   /// OpenAI Realtime uses manual commit without VAD, so trailing zero-audio padding wastes tokens.
   public var needsTrailingSilence: Bool { isLive && self != .openAILive }
   public var isLocal: Bool { self == .apple }
+  /// Speech routes that accept a free-form transcription prompt alongside vocabulary terms.
+  public var acceptsSpeechPrompt: Bool {
+    [.openAILive, .openAIBatch, .compatible].contains(self)
+  }
+  /// User-facing explanation of how this route uses dictionary hints and speech instructions.
+  public var speechHintSupport: String {
+    switch self {
+    case .live, .batch:
+      "Uses vocabulary dictionary terms as speech biasing hints."
+    case .openAILive, .openAIBatch, .compatible:
+      "Uses vocabulary dictionary terms and optional speech model instructions as a transcription prompt."
+    case .deepgramLive, .deepgramBatch:
+      "Uses vocabulary dictionary terms as keyterms (Nova-3) or single-word keywords (Nova-2)."
+    case .xaiLive, .xaiBatch:
+      "Uses up to 100 vocabulary dictionary terms (50 characters each) as keyterms."
+    case .apple:
+      "Uses the first 100 vocabulary dictionary terms on this device."
+    }
+  }
   public var provider: String {
     switch self {
     case .live, .batch: "Google"

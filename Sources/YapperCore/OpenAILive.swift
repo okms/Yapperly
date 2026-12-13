@@ -65,6 +65,11 @@ actor OpenAILive: LiveTransport {
       } else if hints.count == 1 {
         transcription["language"] = hints[0]
       }
+      let prompt = Wire.speechPrompt(
+        model: model, prompt: options.speechPrompt, vocabulary: options.vocabularyHints)
+      if !prompt.isEmpty {
+        transcription["prompt"] = prompt
+      }
       let session: Wire.Object = [
         "type": "transcription",
         "audio": [

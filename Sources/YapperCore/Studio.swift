@@ -28,6 +28,38 @@ public struct WritingPreset: Identifiable, Codable, Sendable, Equatable {
   }
 }
 
+public struct ModelInstruction: Identifiable, Codable, Sendable, Equatable {
+  public enum Role: String, Codable, CaseIterable, Sendable {
+    case speech
+    case cleanup
+
+    public var label: String {
+      switch self {
+      case .speech: "Speech"
+      case .cleanup: "Cleanup"
+      }
+    }
+  }
+
+  public var id = UUID()
+  public var role: Role
+  public var model: String
+  public var instruction: String
+
+  public init(id: UUID = UUID(), role: Role = .speech, model: String, instruction: String) {
+    self.id = id
+    self.role = role
+    self.model = model
+    self.instruction = instruction
+  }
+
+  public static func normalizedModel(_ name: String) -> String {
+    var id = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    if id.lowercased().hasPrefix("models/") { id.removeFirst(7) }
+    return id.lowercased()
+  }
+}
+
 public struct StudioStyle: Codable, Sendable, Equatable {
   public var presets = [
     WritingPreset(name: "Verbatim", instruction: ""),
@@ -36,19 +68,183 @@ public struct StudioStyle: Codable, Sendable, Equatable {
   public var active: UUID?
   public var rules = ""
   public var vocabulary = ""
+  public var modelInstructions: [ModelInstruction] = []
   public init() {}
+
+  private enum CodingKeys: String, CodingKey {
+    case presets, active, rules, vocabulary, modelInstructions
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    presets = try container.decodeIfPresent([WritingPreset].self, forKey: .presets) ?? [
+      WritingPreset(name: "Verbatim", instruction: ""),
+      WritingPreset(name: "Polished", instruction: Options().instruction),
+    ]
+    active = try container.decodeIfPresent(UUID.self, forKey: .active)
+    rules = try container.decodeIfPresent(String.self, forKey: .rules) ?? ""
+    vocabulary = try container.decodeIfPresent(String.self, forKey: .vocabulary) ?? ""
+    modelInstructions =
+      try container.decodeIfPresent([ModelInstruction].self, forKey: .modelInstructions) ?? []
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(presets, forKey: .presets)
+    try container.encodeIfPresent(active, forKey: .active)
+    try container.encode(rules, forKey: .rules)
+    try container.encode(vocabulary, forKey: .vocabulary)
+    if !modelInstructions.isEmpty {
+      try container.encode(modelInstructions, forKey: .modelInstructions)
+    }
+  }
+
+  /// Trimmed, deduplicated dictionary terms from `vocabulary`, preserving first-seen order and casing.
+  public var vocabularyTerms: [String] {
+    var seen = Set<String>()
+    var result: [String] = []
+    for raw in vocabulary.split(whereSeparator: \.isNewline) {
+      let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !term.isEmpty else { continue }
+      let key = term.lowercased()
+      if seen.insert(key).inserted { result.append(term) }
+    }
+    return result
+  }
+
+  /// Concise non-empty replacement targets (up to 50 characters) from `rules`.
+  public var replacementSpellingTerms: [String] {
+    guard let parsed = try? WritingRules.parse(rules) else { return [] }
+    var seen = Set<String>()
+    var result: [String] = []
+    for entry in parsed {
+      let target = entry.replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !target.isEmpty, target.count <= 50 else { continue }
+      let key = target.lowercased()
+      if seen.insert(key).inserted { result.append(target) }
+    }
+    return result
+  }
+
+  /// Combined spelling terms: explicit dictionary terms followed by concise replacement targets.
+  public var spellingTerms: [String] {
+    var seen = Set<String>()
+    var result: [String] = []
+    for term in vocabularyTerms + replacementSpellingTerms {
+      let key = term.lowercased()
+      if seen.insert(key).inserted { result.append(term) }
+    }
+    return result
+  }
+
+  /// Comma-separated spelling hint bounded by term count and character budget without splitting terms.
+  public func vocabularyHint(limit: Int = 100, maxCharacters: Int = 1200) -> String {
+    Self.joinTerms(spellingTerms, limit: limit, maxCharacters: maxCharacters)
+  }
+
+  static func joinTerms(_ terms: [String], limit: Int, maxCharacters: Int) -> String {
+    guard limit > 0, maxCharacters > 0 else { return "" }
+    var output = ""
+    var count = 0
+    for term in terms {
+      guard count < limit else { break }
+      let addition = output.isEmpty ? term : ", " + term
+      if output.count + addition.count > maxCharacters { break }
+      output += addition
+      count += 1
+    }
+    return output
+  }
+
+  public func modelInstruction(for model: String, role: ModelInstruction.Role) -> String? {
+    let key = ModelInstruction.normalizedModel(model)
+    guard !key.isEmpty else { return nil }
+    for item in modelInstructions where item.role == role {
+      if ModelInstruction.normalizedModel(item.model) == key {
+        let trimmed = item.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+      }
+    }
+    return nil
+  }
+
+  public mutating func setModelInstruction(
+    _ instruction: String, for model: String, role: ModelInstruction.Role
+  ) {
+    let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+    let key = ModelInstruction.normalizedModel(trimmedModel)
+    guard !key.isEmpty else { return }
+    let trimmedInstruction = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let idx = modelInstructions.firstIndex(where: {
+      $0.role == role && ModelInstruction.normalizedModel($0.model) == key
+    }) {
+      if trimmedInstruction.isEmpty {
+        modelInstructions.remove(at: idx)
+      } else {
+        modelInstructions[idx].model = trimmedModel
+        modelInstructions[idx].instruction = trimmedInstruction
+      }
+    } else if !trimmedInstruction.isEmpty {
+      modelInstructions.append(
+        ModelInstruction(role: role, model: trimmedModel, instruction: trimmedInstruction))
+    }
+  }
+
+  /// Optional cleanup guidance combining per-model cleanup instruction and preferred spellings.
+  public func cleanupGuidance(for model: String, maxCharacters: Int = 2000) -> String {
+    var sections: [String] = []
+    var remaining = maxCharacters
+    if let custom = modelInstruction(for: model, role: .cleanup) {
+      let header = "Model-specific instructions:\n"
+      if remaining > header.count {
+        let clipped = String(custom.prefix(remaining - header.count))
+        let block = header + clipped
+        sections.append(block)
+        remaining -= block.count
+      }
+    }
+    let spellingHeader = "Preferred spellings (preserve exact spelling when mentioned): "
+    let separatorBudget = sections.isEmpty ? 0 : 2
+    let available = remaining - separatorBudget - spellingHeader.count
+    if available > 0 {
+      let list = vocabularyHint(limit: 200, maxCharacters: available)
+      if !list.isEmpty {
+        sections.append(spellingHeader + list)
+      }
+    }
+    return sections.joined(separator: "\n\n")
+  }
+
   public func selected(for app: String?) -> WritingPreset? {
     if let app, !app.isEmpty, let match = presets.first(where: { $0.bundleID == app }) { return match }
     return presets.first { $0.id == active }
   }
-  public func configured(_ options: Options, for app: String? = nil) -> Options {
-    guard let preset = selected(for: app) else { return options }
+
+  /// Applies only speech-time dictionary hints and per-model speech instructions.
+  public func configuredSpeech(_ options: Options) -> Options {
     var result = options
-    // A preset never enables a new network destination implicitly.
-    result.polish = options.polish && !preset.instruction.isEmpty
-    result.instruction = preset.instruction
+    result.vocabularyHints = spellingTerms
+    result.speechPrompt = modelInstruction(for: options.model, role: .speech) ?? ""
     return result
   }
+
+  public func configured(_ options: Options, for app: String? = nil) -> Options {
+    var result = configuredSpeech(options)
+    if let preset = selected(for: app) {
+      // A preset never enables a new network destination implicitly.
+      result.polish = options.polish && !preset.instruction.isEmpty
+      result.instruction = preset.instruction
+    }
+    if result.polish {
+      let guidance = cleanupGuidance(for: result.textModel)
+      if !guidance.isEmpty {
+        let base = result.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        result.instruction = base.isEmpty ? guidance : base + "\n\n" + guidance
+      }
+    }
+    return result
+  }
+
   public func validated() throws -> Self {
     guard presets.count <= 50, presets.allSatisfy({
       $0.name.utf8.count <= 16000 && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -59,26 +255,70 @@ public struct StudioStyle: Codable, Sendable, Equatable {
     if let active, !presets.contains(where: { $0.id == active }) {
       throw Problem("Select an existing writing preset.")
     }
+    guard modelInstructions.count <= 50,
+      Set(modelInstructions.map(\.id)).count == modelInstructions.count
+    else {
+      throw Problem("Use at most 50 per-model instructions with unique identifiers.")
+    }
+    var seenModels = Set<String>()
+    for entry in modelInstructions {
+      let trimmedModel = entry.model.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmedModel.isEmpty, trimmedModel.utf8.count <= 256,
+        !trimmedModel.contains(where: \.isWhitespace)
+      else {
+        throw Problem("Enter a valid model identifier without spaces for each model instruction.")
+      }
+      guard entry.instruction.utf8.count <= 4000 else {
+        throw Problem("Use at most 4 KB per model instruction.")
+      }
+      let key = entry.role.rawValue + ":" + ModelInstruction.normalizedModel(trimmedModel)
+      guard seenModels.insert(key).inserted else {
+        throw Problem("Use at most one custom instruction per model and role.")
+      }
+    }
     _ = try WritingRules(rules)
     return self
   }
 }
 
 public struct WritingRules: @unchecked Sendable {
+  public struct Entry: Sendable, Equatable {
+    public let phrase: String
+    public let replacement: String
+    public init(phrase: String, replacement: String) {
+      self.phrase = phrase
+      self.replacement = replacement
+    }
+  }
+
   private let expression: NSRegularExpression?
   private let replacements: [String: String]
   public var isEmpty: Bool { expression == nil }
-  public init(_ source: String) throws {
-    var pairs: [String:String] = [:]
+
+  public static func parse(_ source: String) throws -> [Entry] {
     guard source.utf8.count <= 32768 else { throw Problem("Use at most 32 KB of replacements.") }
+    var seen = Set<String>()
+    var entries: [Entry] = []
     for line in source.split(whereSeparator: \.isNewline) {
       if line.trimmingCharacters(in: .whitespaces).isEmpty { continue }
       let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-      let word = parts[0].trimmingCharacters(in: .whitespaces).lowercased()
-      guard parts.count == 2, !word.isEmpty, pairs[word] == nil, pairs.count < 250 else {
+      let rawPhrase = parts[0].trimmingCharacters(in: .whitespaces)
+      let key = rawPhrase.lowercased()
+      guard parts.count == 2, !key.isEmpty, seen.insert(key).inserted, entries.count < 250 else {
         throw Problem("Use one unique phrase = replacement per line, up to 250 rules.")
       }
-      pairs[word] = parts[1].trimmingCharacters(in: .whitespaces)
+      entries.append(
+        Entry(phrase: rawPhrase, replacement: parts[1].trimmingCharacters(in: .whitespaces)))
+    }
+    return entries
+  }
+
+  public init(_ source: String) throws {
+    let parsed = try Self.parse(source)
+    var pairs: [String: String] = [:]
+    pairs.reserveCapacity(parsed.count)
+    for entry in parsed {
+      pairs[entry.phrase.lowercased()] = entry.replacement
     }
     replacements = pairs
     let alternatives = pairs.keys.sorted { $0.count > $1.count }

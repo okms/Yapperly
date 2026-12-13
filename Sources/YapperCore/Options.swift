@@ -71,6 +71,19 @@ public struct Options: Codable, Sendable, Equatable {
 
   private var keyboardAccounts: [String: String]?
   private var customModels: [String: String]?
+  private var storedVocabularyHints: [String]?
+  private var storedSpeechPrompt: String?
+  public var vocabularyHints: [String] {
+    get { storedVocabularyHints ?? [] }
+    set { storedVocabularyHints = newValue.isEmpty ? nil : newValue }
+  }
+  public var speechPrompt: String {
+    get { storedSpeechPrompt ?? "" }
+    set {
+      let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      storedSpeechPrompt = trimmed.isEmpty ? nil : trimmed
+    }
+  }
   public var model: String {
     get {
       switch route {
@@ -136,6 +149,8 @@ extension Options {
     try validate()
     var safe = self
     if (try? compatibleAccount) == nil { safe.base = Options().base }
+    safe.vocabularyHints = []
+    safe.speechPrompt = ""
     return safe
   }
 
@@ -200,8 +215,11 @@ extension Options {
 
   /// A matching Live/batch pair shares both provider and account. A compatible
   /// server is always separate, even if its base happens to be OpenAI's.
-  public func keyboardProfiles(key: (String) throws -> String) throws -> [KeyboardProvider] {
-    let primary = try KeyboardProvider(self, key: route.isLocal ? "" : key(account))
+  public func keyboardProfiles(style: StudioStyle? = nil, key: (String) throws -> String) throws -> [KeyboardProvider] {
+    let rules = style?.rules ?? ""
+    let primaryOptions = style?.configuredSpeech(self) ?? self
+    let primary = try KeyboardProvider(
+      primaryOptions, key: route.isLocal ? "" : key(account), rules: rules)
     guard !route.isLocal else { return [primary] }
     var profiles = [primary]
     var credentials = [try account: primary.key]
@@ -213,7 +231,10 @@ extension Options {
         continue
       }
       if credentials[account] == nil { credentials[account] = try? key(account) }
-      if let value = credentials[account], let profile = try? KeyboardProvider(settings, key: value) {
+      let configured = style?.configuredSpeech(settings) ?? settings
+      if let value = credentials[account],
+        let profile = try? KeyboardProvider(configured, key: value, rules: rules)
+      {
         profiles.append(profile)
       }
     }

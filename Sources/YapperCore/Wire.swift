@@ -24,9 +24,11 @@ public enum Wire {
     try setup(model, languages: language.isEmpty ? [] : [language])
   }
 
-  static func setup(_ model: String, languages: [String]) throws -> String {
+  static func setup(_ model: String, languages: [String], vocabulary: [String] = []) throws -> String {
     let id = try Route.live.resolve(model)
-    let settings: Object = ["mode": "SMART", "languageCodes": languages]
+    var settings: Object = ["mode": "SMART", "languageCodes": languages]
+    let terms = geminiVocabulary(vocabulary)
+    if !terms.isEmpty { settings["customVocabulary"] = terms }
     return try json([
       "setup": [
         "model": "models/" + id, "generationConfig": ["responseModalities": ["TEXT"]],
@@ -187,8 +189,94 @@ public enum Wire {
       + languageHints(languages).map { URLQueryItem(name: "language_hint", value: $0) }
   }
 
+  static func cleanedVocabulary(_ terms: [String]) -> [String] {
+    var seen = Set<String>()
+    var result: [String] = []
+    for raw in terms {
+      let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !term.isEmpty else { continue }
+      if seen.insert(term.lowercased()).inserted { result.append(term) }
+    }
+    return result
+  }
+
+  static func geminiVocabulary(_ terms: [String]) -> [String] {
+    Array(cleanedVocabulary(terms).prefix(1000))
+  }
+
+  static func xaiKeyterms(_ terms: [String]) -> [String] {
+    var result: [String] = []
+    var totalChars = 0
+    for term in cleanedVocabulary(terms) {
+      guard result.count < 100 else { break }
+      guard term.count <= 50 else { continue }
+      guard totalChars + term.count <= 2500 else { break }
+      result.append(term)
+      totalChars += term.count
+    }
+    return result
+  }
+
+  static func deepgramVocabulary(model: String, terms: [String]) -> [URLQueryItem] {
+    let lower = model.lowercased()
+    let cleaned = cleanedVocabulary(terms)
+    guard !cleaned.isEmpty else { return [] }
+    if lower.hasPrefix("nova-3") {
+      var items: [URLQueryItem] = []
+      var estimatedTokens = 0
+      var totalChars = 0
+      for term in cleaned {
+        guard items.count < 100 else { break }
+        let tokens = term.split(whereSeparator: \.isWhitespace).reduce(0) {
+          $0 + max(1, ($1.count + 2) / 3)
+        }
+        guard estimatedTokens + tokens <= 400, totalChars + term.count <= 1500 else { break }
+        items.append(URLQueryItem(name: "keyterm", value: term))
+        estimatedTokens += tokens
+        totalChars += term.count
+      }
+      return items
+    }
+    if lower.hasPrefix("nova-2") || lower.hasPrefix("nova") || lower.hasPrefix("enhanced")
+      || lower.hasPrefix("base")
+    {
+      var items: [URLQueryItem] = []
+      var totalChars = 0
+      for term in cleaned {
+        guard items.count < 100 else { break }
+        guard !term.contains(where: { $0.isWhitespace || $0 == ":" }) else { continue }
+        guard totalChars + term.count <= 1500 else { break }
+        items.append(URLQueryItem(name: "keywords", value: term))
+        totalChars += term.count
+      }
+      return items
+    }
+    return []
+  }
+
+  /// Combines optional speech instructions and dictionary hints within model-safe bounds.
+  public static func speechPrompt(model: String, prompt: String, vocabulary: [String]) -> String {
+    let lower = model.lowercased()
+    guard !lower.contains("diarize") else { return "" }
+    let budget = lower.contains("whisper") ? 800 : 1600
+    let base = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    let terms = cleanedVocabulary(vocabulary)
+    if base.isEmpty {
+      return StudioStyle.joinTerms(terms, limit: 200, maxCharacters: budget)
+    }
+    let clippedBase = base.count <= budget ? base : String(base.prefix(budget))
+    guard !terms.isEmpty else { return clippedBase }
+    let prefix = "\nVocabulary: "
+    let remaining = budget - clippedBase.count - prefix.count
+    guard remaining > 0 else { return clippedBase }
+    let packed = StudioStyle.joinTerms(terms, limit: 200, maxCharacters: remaining)
+    guard !packed.isEmpty else { return clippedBase }
+    return clippedBase + prefix + packed
+  }
+
   static func recording(
     _ route: Route, model: String, base: String, languages: [String], pcm: Data,
+    vocabulary: [String] = [], prompt: String = "",
     encode: ((Data) -> EncodedAudio?)? = nil
   ) throws -> URLRequest {
     let id = try route.resolve(model)
@@ -203,12 +291,16 @@ public enum Wire {
       suffix.append(contentsOf: #""}],"model":"#.utf8)
       suffix.append(modelJSON)
       suffix.append(contentsOf: #","store":false"#.utf8)
-      if !languages.isEmpty {
+      let geminiTerms = geminiVocabulary(vocabulary)
+      if !languages.isEmpty || !geminiTerms.isEmpty {
+        var transcriptionConfig: Object = [:]
+        if !languages.isEmpty { transcriptionConfig["language_codes"] = languages }
+        if !geminiTerms.isEmpty { transcriptionConfig["custom_vocabulary"] = geminiTerms }
+        suffix.append(contentsOf: #","generation_config":"#.utf8)
         suffix.append(
-          contentsOf: #","generation_config":{"transcription_config":{"language_codes":"#.utf8)
-        suffix.append(
-          try JSONSerialization.data(withJSONObject: languages, options: .withoutEscapingSlashes))
-        suffix.append(contentsOf: "}}".utf8)
+          try JSONSerialization.data(
+            withJSONObject: ["transcription_config": transcriptionConfig],
+            options: .withoutEscapingSlashes))
       }
       suffix.append(0x7d)  // '}'
       let wavCount = 44 + pcm.count
@@ -262,6 +354,7 @@ public enum Wire {
       } else {
         items.append(URLQueryItem(name: "detect_language", value: "true"))
       }
+      items += deepgramVocabulary(model: id, terms: vocabulary)
       var request = URLRequest(
         url: URL(string: "https://api.deepgram.com/v1/listen")!.appending(queryItems: items))
       request.httpMethod = "POST"
@@ -305,6 +398,12 @@ public enum Wire {
         field("language", String(languages[0].prefix(while: { $0 != "-" })))
       } else if route == .openAIBatch && id == "gpt-transcribe" {
         for hint in languageHints(languages) { field("languages[]", hint) }
+      }
+      if route == .xaiBatch {
+        for term in xaiKeyterms(vocabulary) { field("keyterm", term) }
+      } else {
+        let combined = speechPrompt(model: id, prompt: prompt, vocabulary: vocabulary)
+        if !combined.isEmpty { field("prompt", combined) }
       }
       preamble +=
         "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n"

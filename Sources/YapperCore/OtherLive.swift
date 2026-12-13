@@ -104,7 +104,8 @@ actor OtherLive: LiveTransport {
       connection = injected
     } else {
       let request = try Self.request(
-        provider: selected, key: key, model: model, languages: options.languageChoices)
+        provider: selected, key: key, model: model, languages: options.languageChoices,
+        vocabulary: options.vocabularyHints)
       let task = Client.session.webSocketTask(with: request)
       connection = OtherSocket(task)
     }
@@ -294,7 +295,10 @@ actor OtherLive: LiveTransport {
     }
   }
 
-  static func request(provider: Provider, key: String, model: String, languages: [String]) throws
+  static func request(
+    provider: Provider, key: String, model: String, languages: [String],
+    vocabulary: [String] = []
+  ) throws
     -> URLRequest
   {
     var components: URLComponents
@@ -311,6 +315,8 @@ actor OtherLive: LiveTransport {
       if languages.count == 1, let code = languages[0].split(separator: "-").first {
         components.queryItems?.append(URLQueryItem(name: "language", value: String(code)))
       }
+      components.queryItems?.append(
+        contentsOf: Wire.xaiKeyterms(vocabulary).map { URLQueryItem(name: "keyterm", value: $0) })
     case .deepgram:
       components = URLComponents(string: "wss://api.deepgram.com/v1/listen")!
       components.queryItems = [
@@ -324,6 +330,8 @@ actor OtherLive: LiveTransport {
         URLQueryItem(name: "smart_format", value: "true"),
       ]
       components.queryItems?.append(contentsOf: Wire.deepgramLanguages(model: model, languages: languages))
+      components.queryItems?.append(
+        contentsOf: Wire.deepgramVocabulary(model: model, terms: vocabulary))
     }
     guard let url = components.url else {
       throw Problem("Could not create the provider connection.")
