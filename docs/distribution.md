@@ -36,7 +36,9 @@ Use a dedicated Apple Distribution certificate and include it in all three profi
 tag=$(Scripts/testflight-tag.sh) && git tag -a "$tag" -m "$tag" && git push origin "refs/tags/$tag"
 ```
 
-The tag runs verification again, checks that main contains the commit, archives YapperlyPhone and uploads the exact version to App Store Connect. A Mac release uses separate `v*` tags. If the upload job fails, check Apple's build history before retrying. Never reuse a build number Apple has accepted.
+The tag runs verification again, checks that main contains the commit, archives YapperlyPhone and uploads the exact version to App Store Connect. A Mac release uses separate `v*` tags. If the upload job fails, check Apple's build history before retrying. Never reuse a build number Apple has accepted. For a failure before upload, rerun the failed job if only secrets changed. If a code fix is needed before Apple has received the build, push the corrected commit to main and append a retry suffix to its tag, for example `testflight-0.4.0-15-r2`. The version inside the app stays unchanged.
+
+The runner converts the encrypted PKCS#12 file to a temporary password-protected format compatible with macOS 26 before importing it. The original encrypted backup stays unchanged.
 
 For a manual upload, archive YapperlyPhone for a generic iOS device with automatic signing and the same team for all three targets. Use Xcode Organizer → Distribute App → App Store Connect. Keep the committed build number.
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Without an argument print the expected tag. With one, require an exact match.
+# Without an argument print the expected tag. With one, validate the release or a numbered retry.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(awk '$1=="MARKETING_VERSION:" {print $2}' project.yml)
@@ -16,7 +16,7 @@ for key in MARKETING_VERSION CURRENT_PROJECT_VERSION; do
   fi
 done
 tag=testflight-$version-$build
-if (( $# > 0 )) && [[ "$1" != "$tag" ]]; then
+if (( $# > 0 )) && [[ "$1" != "$tag" && ! "$1" =~ ^"$tag"-r[1-9][0-9]*$ ]]; then
   echo "Expected $tag for this commit." >&2
   exit 1
 fi

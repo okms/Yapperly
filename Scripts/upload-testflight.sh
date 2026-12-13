@@ -6,6 +6,7 @@ umask 077
 # Keep distribution secrets out of the environment of the build and its subprocesses.
 : "${DIST_P12_BASE64:?}" "${DIST_P12_PASSWORD:?}" "${PROFILE_APP_BASE64:?}" "${PROFILE_KEYBOARD_BASE64:?}" "${PROFILE_ACTIVITY_BASE64:?}"
 export -n DIST_P12_BASE64 DIST_P12_PASSWORD PROFILE_APP_BASE64 PROFILE_KEYBOARD_BASE64 PROFILE_ACTIVITY_BASE64
+release_tag=$(Scripts/testflight-tag.sh "$GITHUB_REF_NAME")
 work=$(mktemp -d "${RUNNER_TEMP:?}/testflight.XXXXXXXX")
 keychain="$work/signing.keychain-db"
 cleanup() {
@@ -26,7 +27,7 @@ app="$archive/Products/Applications/Yapperly.app"
 for bundle in "$app" "$app"/PlugIns/*.appex; do
   version=$(plutil -extract CFBundleShortVersionString raw "$bundle/Info.plist")
   build=$(plutil -extract CFBundleVersion raw "$bundle/Info.plist")
-  [[ "testflight-$version-$build" == "$GITHUB_REF_NAME" ]]
+  [[ "testflight-$version-$build" == "$release_tag" ]]
 done
 # Xcode's automatic archive uses development signing. Export with the CI distribution identity.
 password=$(openssl rand -hex 32)
@@ -34,8 +35,13 @@ security create-keychain -p "$password" "$keychain"
 security set-keychain-settings -lut 1800 "$keychain"
 security unlock-keychain -p "$password" "$keychain"
 printf '%s' "$DIST_P12_BASE64" | base64 -D > "$work/signing.p12"
-security import "$work/signing.p12" -k "$keychain" -P "$DIST_P12_PASSWORD" -T /usr/bin/codesign >/dev/null
+import_password=$(openssl rand -hex 32)
+DIST_P12_PASSWORD="$DIST_P12_PASSWORD" IMPORT_PASSWORD="$import_password" \
+  Scripts/prepare-p12.sh "$work/signing.p12" "$work/import.p12"
 unset DIST_P12_BASE64 DIST_P12_PASSWORD
+security import "$work/import.p12" -k "$keychain" -P "$import_password" -T /usr/bin/codesign >/dev/null
+unset import_password
+rm -f "$work/signing.p12" "$work/import.p12"
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
 security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
 
