@@ -54,15 +54,26 @@ final class Onboarding: XCTestCase {
       let keyboards = settings.descendants(matching: .any).matching(
         NSPredicate(format: "label BEGINSWITH 'Keyboards'")
       ).firstMatch
-      if !keyboards.waitForExistence(timeout: 5) && settings.buttons["General"].exists {
+      if !keyboards.waitForExistence(timeout: 10) && settings.buttons["General"].exists {
         // Some simulator runtimes land at the root. Exercise the documented fallback.
         settings.swipeUp()
         let apps = settings.buttons["Apps"]
-        XCTAssertTrue(apps.waitForExistence(timeout: 4), settings.debugDescription)
+        XCTAssertTrue(apps.waitForExistence(timeout: 6), settings.debugDescription)
         apps.tap()
-        let entry = settings.staticTexts["Yapperly"].firstMatch
-        for _ in 0..<5 where !entry.isHittable { settings.swipeUp() }
-        XCTAssertTrue(entry.exists, settings.debugDescription)
+        _ = settings.collectionViews.cells.firstMatch.waitForExistence(timeout: 15)
+        let entry = settings.collectionViews.descendants(matching: .any).matching(
+          NSPredicate(format: "label == 'Yapperly'")
+        ).firstMatch
+        if !entry.isHittable {
+          let search = settings.searchFields["Search Apps"].firstMatch
+          if search.waitForExistence(timeout: 3) {
+            search.tap()
+            search.typeText("Yapperly")
+            _ = entry.waitForExistence(timeout: 8)
+          }
+        }
+        for _ in 0..<6 where !entry.isHittable { settings.swipeUp() }
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), settings.debugDescription)
         entry.tap()
       }
       XCTAssertTrue(keyboards.waitForExistence(timeout: 6), settings.debugDescription)
