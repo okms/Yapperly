@@ -9,7 +9,7 @@
 Direct Google experiments using generated speech established that both dedicated Live models return a setup acknowledgement and transcript over WebSocket. The same IDs receive HTTP 400 from Interactions. The recorded-audio model succeeds there. A conversational Live model accepted audio-output setup, which does not establish transcription-only compatibility.
 
 - [Live transcription](https://aistudio.google.com/docs/live-api/live-transcribe) uses prefixed resources, 16 kHz PCM and text output. Interim results are provisional. Smart transcription returns a cumulative replacement.
-- [Recorded audio](https://aistudio.google.com/docs/transcribe) uses Interactions. Support nested response steps and avoid storing the interaction.
+- [Recorded audio](https://aistudio.google.com/docs/transcribe) uses Interactions. Support nested response steps and avoid storing the interaction. It defaults to verbatim transcription, while Yapperly asks Live for smart transcription. Batch takes therefore kept fillers and skipped spoken formatting that Live applied. Send `mode: "smart"` in `transcription_config` for batch too. Each batch segment is cleaned independently. This request shape follows the documented REST example and has not been exercised against the service.
 - [OpenAI audio](https://platform.openai.com/docs/guides/speech-to-text) accepts multipart audio. Compatible servers vary in authentication, model names and response formats.
 
 ## Testing silence

@@ -161,7 +161,9 @@ import Testing
       JSONSerialization.jsonObject(with: bodyEmpty) as? [String: Any])
     #expect(jsonEmpty["store"] as? Bool == false)
     #expect(jsonEmpty["model"] as? String == "custom-\"q\"\\u\u{00f8}")
-    #expect(jsonEmpty["generation_config"] == nil)
+    let configEmpty = try #require(jsonEmpty["generation_config"] as? [String: Any])
+    let speechEmpty = try #require(configEmpty["transcription_config"] as? [String: Any])
+    #expect(speechEmpty.keys.sorted() == ["mode"])
     let inputs = try #require(jsonEmpty["input"] as? [[String: Any]])
     #expect(inputs.count == 1)
     #expect(inputs[0]["type"] as? String == "audio")
@@ -178,6 +180,8 @@ import Testing
   let genConfig = try #require(jsonBilingual["generation_config"] as? [String: Any])
   let transConfig = try #require(genConfig["transcription_config"] as? [String: Any])
   #expect(transConfig["language_codes"] as? [String] == ["nb-NO", "en-US"])
+  // Recorded audio defaults to verbatim. Live already asks for smart transcription.
+  #expect(transConfig["mode"] as? String == "smart")
   let inputs = try #require(jsonBilingual["input"] as? [[String: Any]])
   #expect(inputs[0]["data"] as? String == Wire.wav(pcm).base64EncodedString())
 }

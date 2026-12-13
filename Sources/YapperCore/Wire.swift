@@ -222,15 +222,14 @@ public enum Wire {
       suffix.append(contentsOf: #""}],"model":"#.utf8)
       suffix.append(modelJSON)
       suffix.append(contentsOf: #","store":false"#.utf8)
-      if !languages.isEmpty || !keyterms.isEmpty {
-        var config: Object = [:]
-        if !languages.isEmpty { config["language_codes"] = languages }
-        if !keyterms.isEmpty { config["custom_vocabulary"] = keyterms }
-        suffix.append(contentsOf: #","generation_config":{"transcription_config":"#.utf8)
-        suffix.append(
-          try JSONSerialization.data(withJSONObject: config, options: .withoutEscapingSlashes))
-        suffix.append(contentsOf: "}".utf8)
-      }
+      // Recorded audio defaults to verbatim. Match the smart transcription Live asks for.
+      var config: Object = ["mode": "smart"]
+      if !languages.isEmpty { config["language_codes"] = languages }
+      if !keyterms.isEmpty { config["custom_vocabulary"] = keyterms }
+      suffix.append(contentsOf: #","generation_config":{"transcription_config":"#.utf8)
+      suffix.append(
+        try JSONSerialization.data(withJSONObject: config, options: .withoutEscapingSlashes))
+      suffix.append(contentsOf: "}".utf8)
       suffix.append(0x7d)  // '}'
       let wavCount = 44 + pcm.count
       let b64Count = ((wavCount + 2) / 3) * 4
