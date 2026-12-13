@@ -459,16 +459,20 @@ final class Recorder {
     failed = nil
     notice = ""
     var appID: String?
+    var cursorContext: CursorContext?
     #if os(macOS)
-      destination = atCursor ? MacTarget() : nil
+      destination = atCursor ? MacTarget(captureContext: options.cursorContext) : nil
       if let destination {
         appID = destination.bundleID
+        cursorContext = destination.cursorContext
         shortcutResult = "Cancelled"
         CapturePanel.show(self, on: destination.screen)
       }
     #endif
     let config = style.configured(options, for: appID)
-    work = Task { await self.record(id, config, source: .microphone) }
+    work = Task { [cursorContext] in
+      await self.record(id, config, source: .microphone, context: cursorContext)
+    }
   }
 
   private enum Source {

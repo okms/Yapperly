@@ -231,6 +231,8 @@
       ] as CFArray
 
     let bundleID: String?
+    /// Bounded surrounding text, captured only when the user opted in. Never persisted.
+    let cursorContext: CursorContext?
     private let prefersPaste: Bool
     private let isPasteableRole: Bool
     private let pid: pid_t?
@@ -243,7 +245,7 @@
     private var insertionAttempted = false
 
     // A shortcut with no external target still needs a panel and clipboard delivery.
-    init(board: NSPasteboard = .general) {
+    init(board: NSPasteboard = .general, captureContext: Bool = false) {
       self.board = board
       let front = NSWorkspace.shared.frontmostApplication
       let app = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
@@ -271,16 +273,49 @@
           field = focus
           before = snapshot.state
           isPasteableRole = snapshot.isPasteableRole
+          if captureContext, snapshot.isPasteableRole, let selection = snapshot.state.selection {
+            cursorContext = Self.readContext(
+              of: focus, selection: selection, documentLength: snapshot.state.count)
+          } else {
+            cursorContext = nil
+          }
         } else {
           field = nil
           before = nil
           isPasteableRole = false
+          cursorContext = nil
         }
       } else {
         field = nil
         before = nil
         isPasteableRole = false
+        cursorContext = nil
       }
+    }
+
+    /// Reads only the bounded windows around the selection. Any range an editor refuses is
+    /// skipped so partially supported apps still contribute what they expose.
+    private static func readContext(
+      of field: AXUIElement, selection: NSRange, documentLength: Int?
+    ) -> CursorContext? {
+      let ranges = CursorContextWindow.ranges(selection: selection, documentLength: documentLength)
+      let context = CursorContext(
+        before: string(in: ranges.before, of: field) ?? "",
+        selected: string(in: ranges.selected, of: field) ?? "",
+        after: string(in: ranges.after, of: field) ?? "")
+      return context.isEmpty ? nil : context
+    }
+
+    private static func string(in range: NSRange?, of field: AXUIElement) -> String? {
+      guard let range, range.length > 0 else { return nil }
+      var cfRange = CFRange(location: range.location, length: range.length)
+      guard let value = AXValueCreate(.cfRange, &cfRange) else { return nil }
+      var result: CFTypeRef?
+      guard
+        AXUIElementCopyParameterizedAttributeValue(
+          field, kAXStringForRangeParameterizedAttribute as CFString, value, &result) == .success
+      else { return nil }
+      return result as? String
     }
 
     private static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
