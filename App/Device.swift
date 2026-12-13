@@ -61,7 +61,7 @@ final class Microphone {
   private var engine: AVAudioEngine?
   private var pipe: AsyncThrowingStream<Frame, Error>.Continuation?
   #if os(iOS)
-    private static let audioQueue = DispatchQueue(label: "yapperly.audio.session", qos: .userInteractive)
+    private nonisolated static let audioQueue = DispatchQueue(label: "yapperly.audio.session", qos: .userInteractive)
     private struct StartedEngine: @unchecked Sendable {
       let engine: AVAudioEngine
       let frames: AsyncThrowingStream<Frame, Error>

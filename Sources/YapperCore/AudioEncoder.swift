@@ -118,77 +118,79 @@ public enum AudioEncoder {
       )
 
       let sink = MemorySink(capacity: max(4096, pcm.count / 8))
-      let ref = Unmanaged.passUnretained(sink).toOpaque()
-      var audioFile: AudioFileID?
-      let initStatus = AudioFileInitializeWithCallbacks(
-        ref, readProc, writeProc, getSizeProc, setSizeProc,
-        kAudioFileM4AType, &outputFormat, 0, &audioFile
-      )
-      guard initStatus == noErr, let audioFile else { return nil }
+      return withExtendedLifetime(sink) {
+        let ref = Unmanaged.passUnretained(sink).toOpaque()
+        var audioFile: AudioFileID?
+        let initStatus = AudioFileInitializeWithCallbacks(
+          ref, readProc, writeProc, getSizeProc, setSizeProc,
+          kAudioFileM4AType, &outputFormat, AudioFileFlags(), &audioFile
+        )
+        guard initStatus == noErr, let audioFile else { return nil }
 
-      var extFile: ExtAudioFileRef?
-      let wrapStatus = ExtAudioFileWrapAudioFileID(audioFile, true, &extFile)
-      guard wrapStatus == noErr, let extFile else {
-        AudioFileClose(audioFile)
-        return nil
-      }
-
-      let formatStatus = ExtAudioFileSetProperty(
-        extFile,
-        kExtAudioFileProperty_ClientDataFormat,
-        UInt32(MemoryLayout<AudioStreamBasicDescription>.size),
-        &clientFormat
-      )
-      guard formatStatus == noErr else {
-        ExtAudioFileDispose(extFile)
-        AudioFileClose(audioFile)
-        return nil
-      }
-
-      // 24 kbps mono at 16 kHz preserves clear speech while reducing upload size ~90%.
-      var converter: AudioConverterRef?
-      var converterSize = UInt32(MemoryLayout<AudioConverterRef?>.size)
-      if ExtAudioFileGetProperty(
-        extFile, kExtAudioFileProperty_AudioConverter, &converterSize, &converter) == noErr,
-        let converter
-      {
-        var bitRate: UInt32 = 24_000
-        _ = AudioConverterSetProperty(
-          converter, kAudioConverterEncodeBitRate, UInt32(MemoryLayout<UInt32>.size), &bitRate)
-      }
-
-      var ok = true
-      let chunkBytes = 65_536
-      pcm.withUnsafeBytes { raw in
-        guard let base = raw.baseAddress else {
-          ok = false
-          return
+        var extFile: ExtAudioFileRef?
+        let wrapStatus = ExtAudioFileWrapAudioFileID(audioFile, true, &extFile)
+        guard wrapStatus == noErr, let extFile else {
+          AudioFileClose(audioFile)
+          return nil
         }
-        var offset = 0
-        while offset < raw.count {
-          let length = min(chunkBytes, raw.count - offset)
-          let frames = UInt32(length / 2)
-          var bufferList = AudioBufferList(
-            mNumberBuffers: 1,
-            mBuffers: AudioBuffer(
-              mNumberChannels: 1,
-              mDataByteSize: UInt32(length),
-              mData: UnsafeMutableRawPointer(mutating: base.advanced(by: offset))
-            )
-          )
-          if ExtAudioFileWrite(extFile, frames, &bufferList) != noErr {
+
+        let formatStatus = ExtAudioFileSetProperty(
+          extFile,
+          kExtAudioFileProperty_ClientDataFormat,
+          UInt32(MemoryLayout<AudioStreamBasicDescription>.size),
+          &clientFormat
+        )
+        guard formatStatus == noErr else {
+          ExtAudioFileDispose(extFile)
+          AudioFileClose(audioFile)
+          return nil
+        }
+
+        // 24 kbps mono at 16 kHz preserves clear speech while reducing upload size ~90%.
+        var converter: AudioConverterRef?
+        var converterSize = UInt32(MemoryLayout<AudioConverterRef?>.size)
+        if ExtAudioFileGetProperty(
+          extFile, kExtAudioFileProperty_AudioConverter, &converterSize, &converter) == noErr,
+          let converter
+        {
+          var bitRate: UInt32 = 24_000
+          _ = AudioConverterSetProperty(
+            converter, kAudioConverterEncodeBitRate, UInt32(MemoryLayout<UInt32>.size), &bitRate)
+        }
+
+        var ok = true
+        let chunkBytes = 65_536
+        pcm.withUnsafeBytes { raw in
+          guard let base = raw.baseAddress else {
             ok = false
-            break
+            return
           }
-          offset += length
+          var offset = 0
+          while offset < raw.count {
+            let length = min(chunkBytes, raw.count - offset)
+            let frames = UInt32(length / 2)
+            var bufferList = AudioBufferList(
+              mNumberBuffers: 1,
+              mBuffers: AudioBuffer(
+                mNumberChannels: 1,
+                mDataByteSize: UInt32(length),
+                mData: UnsafeMutableRawPointer(mutating: base.advanced(by: offset))
+              )
+            )
+            if ExtAudioFileWrite(extFile, frames, &bufferList) != noErr {
+              ok = false
+              break
+            }
+            offset += length
+          }
         }
-      }
 
-      // Dispose ExtAudioFile before closing AudioFile so AAC packets and the M4A moov atom flush.
-      let disposeStatus = ExtAudioFileDispose(extFile)
-      let closeStatus = AudioFileClose(audioFile)
-      guard ok, disposeStatus == noErr, closeStatus == noErr, !sink.data.isEmpty else { return nil }
-      return sink.data
+        // Dispose ExtAudioFile before closing AudioFile so AAC packets and the M4A moov atom flush.
+        let disposeStatus = ExtAudioFileDispose(extFile)
+        let closeStatus = AudioFileClose(audioFile)
+        guard ok, disposeStatus == noErr, closeStatus == noErr, !sink.data.isEmpty else { return nil }
+        return sink.data
+      }
     }
   #endif
 }

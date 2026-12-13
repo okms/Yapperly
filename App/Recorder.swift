@@ -22,6 +22,14 @@ private final class LevelCoalescer: @unchecked Sendable {
     self.deliver = deliver
   }
 
+  private func drain() -> Float {
+    lock.lock()
+    let value = latest
+    scheduled = false
+    lock.unlock()
+    return value
+  }
+
   func push(_ rms: Float) {
     lock.lock()
     latest = rms
@@ -31,11 +39,7 @@ private final class LevelCoalescer: @unchecked Sendable {
     guard shouldSchedule else { return }
     Task { @MainActor [weak self] in
       guard let self else { return }
-      self.lock.lock()
-      let value = self.latest
-      self.scheduled = false
-      self.lock.unlock()
-      self.deliver(value)
+      self.deliver(self.drain())
     }
   }
 }

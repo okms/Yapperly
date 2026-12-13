@@ -6,7 +6,7 @@
   enum Bridge {
     private static let sharedGroup: String? =
       Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String
-    private static let preferences: UserDefaults? =
+    private nonisolated(unsafe) static let preferences: UserDefaults? =
       sharedGroup.flatMap { UserDefaults(suiteName: $0) }
     private static let containerURL: URL? =
       sharedGroup.flatMap {
