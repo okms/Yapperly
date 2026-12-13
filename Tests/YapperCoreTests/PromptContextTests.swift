@@ -196,9 +196,11 @@ import Testing
   // Legacy JSON without any context keys decodes cleanly to opt-in defaults.
   let encoded = try JSONEncoder().encode(defaults)
   let raw = String(decoding: encoded, as: UTF8.self)
-  #expect(!raw.contains("includeCursorContext"))
-  #expect(!raw.contains("sendSpeechContextHint"))
-  #expect(!raw.contains("userPrompt"))
+  #expect(!raw.contains("cursorContextEnabled"))
+  #expect(!raw.contains("appContextEnabled"))
+  #expect(!raw.contains("vocabularyContextEnabled"))
+  #expect(!raw.contains("speechContextHintEnabled"))
+  #expect(!raw.contains("customUserPrompt"))
   let decoded = try JSONDecoder().decode(Options.self, from: encoded)
   #expect(decoded == defaults)
 
@@ -277,7 +279,8 @@ import Testing
   var legacy = Options()
   legacy.instruction = "Plain instruction"
   let plainReq = try legacy.cleanupRequest("hello")
-  let plainObj = try #require(JSONSerialization.jsonObject(with: try #require(plainReq.httpBody)) as? [String: Any])
+  let plainBody = try #require(plainReq.httpBody)
+  let plainObj = try #require(JSONSerialization.jsonObject(with: plainBody) as? [String: Any])
   let plainMsgs = try #require(plainObj["messages"] as? [[String: String]])
   #expect(plainMsgs == [
     ["role": "system", "content": "Plain instruction"],
