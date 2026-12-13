@@ -60,10 +60,17 @@
 
     static func setLaunchAtLogin(_ enabled: Bool) throws {
       if enabled {
-        guard SMAppService.mainApp.status != .enabled else { return }
+        guard SMAppService.mainApp.status != .enabled else {
+          UserDefaults.standard.set(true, forKey: "launchAtLoginEnabled")
+          return
+        }
         try SMAppService.mainApp.register()
-      } else if SMAppService.mainApp.status == .enabled {
-        try SMAppService.mainApp.unregister()
+        UserDefaults.standard.set(true, forKey: "launchAtLoginEnabled")
+      } else {
+        if SMAppService.mainApp.status == .enabled {
+          try SMAppService.mainApp.unregister()
+        }
+        UserDefaults.standard.set(false, forKey: "launchAtLoginEnabled")
       }
     }
 
@@ -518,10 +525,12 @@
         contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
         backing: .buffered, defer: false)
       panel.colorSpace = .sRGB
+      panel.depthLimit = .twentyfourBitRGB
+      panel.displaysWhenScreenProfileChanges = false
       panel.hidesOnDeactivate = false
       panel.becomesKeyOnlyIfNeeded = true
       panel.isOpaque = false
-      panel.backgroundColor = .clear
+      panel.backgroundColor = MacTheme.clear
       panel.level = .floating
       panel.collectionBehavior = [
         .canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle,
@@ -581,7 +590,7 @@
     private let stack = NSStackView()
     private let previewContainer = NSView()
     private let previewLabel = makeMacLabel(
-      "", font: .systemFont(ofSize: 15, weight: .medium), color: .white, wrapping: true)
+      "", font: .systemFont(ofSize: 15, weight: .medium), color: MacTheme.white, wrapping: true)
     private let divider = NSView()
     private let waveform = MacWaveformView()
     private let controlRow = NSStackView()
@@ -589,15 +598,15 @@
     private let textStack = NSStackView()
     private let titleRow = NSStackView()
     private let statusLabel = makeMacLabel(
-      "", font: .monospacedDigitSystemFont(ofSize: 14, weight: .semibold), color: .white,
+      "", font: .monospacedDigitSystemFont(ofSize: 14, weight: .semibold), color: MacTheme.white,
       wrapping: true)
     private let badgeContainer = NSView()
     private let badgeLabel = makeMacLabel(
-      "", font: .systemFont(ofSize: 11, weight: .semibold), color: .white)
+      "", font: .systemFont(ofSize: 11, weight: .semibold), color: MacTheme.white)
     private let modelLabel = makeMacLabel(
-      "", font: .systemFont(ofSize: 12), color: NSColor.white.withAlphaComponent(0.88))
-    private let finishButton = NSButton()
-    private let cancelButton = NSButton()
+      "", font: .systemFont(ofSize: 12), color: MacTheme.whiteAlpha(0.88))
+    private var finishButton: MacClickButton!
+    private var cancelButton: MacClickButton!
     private var previewHeightConstraint: NSLayoutConstraint?
 
     init(recorder: Recorder, session: UUID, width: CGFloat) {
@@ -673,7 +682,7 @@
       ])
 
       divider.wantsLayer = true
-      divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.25).cgColor
+      divider.layer?.backgroundColor = MacTheme.whiteAlphaCG(0.25)
       divider.translatesAutoresizingMaskIntoConstraints = false
       NSLayoutConstraint.activate([
         divider.heightAnchor.constraint(equalToConstant: 1),
@@ -692,6 +701,7 @@
       birdView.wantsLayer = true
       birdView.layer?.cornerRadius = 18
       birdView.layer?.masksToBounds = true
+      birdView.layer?.contentsFormat = .RGBA8Uint
       birdView.translatesAutoresizingMaskIntoConstraints = false
       NSLayoutConstraint.activate([
         birdView.widthAnchor.constraint(equalToConstant: 36),
@@ -702,7 +712,7 @@
       statusLabel.lineBreakMode = .byWordWrapping
 
       badgeContainer.wantsLayer = true
-      badgeContainer.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.16).cgColor
+      badgeContainer.layer?.backgroundColor = MacTheme.whiteAlphaCG(0.16)
       badgeContainer.layer?.cornerRadius = 9
       badgeContainer.translatesAutoresizingMaskIntoConstraints = false
       badgeLabel.lineBreakMode = .byTruncatingTail
@@ -734,30 +744,29 @@
       textStack.addArrangedSubview(modelLabel)
       textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-      finishButton.isBordered = false
-      finishButton.title = ""
-      finishButton.image = MacAssets.glyphStopSquare(size: 12, color: .white)
-      finishButton.wantsLayer = true
-      finishButton.layer?.backgroundColor = MacTheme.orange.cgColor
-      finishButton.layer?.cornerRadius = 16
+      finishButton = MacClickButton(
+        fill: { _, _ in MacTheme.orangeCG },
+        cornerRadius: 16,
+        cgIcon: MacAssets.glyphStopSquareCG(size: 12, color: MacTheme.whiteCG),
+        iconPointSize: 12,
+        useAutoLayout: true,
+        onClick: { [weak self] in self?.finishPressed() })
       finishButton.toolTip = "Finish dictation"
-      finishButton.setAccessibilityLabel("Finish dictation")
-      finishButton.target = self
-      finishButton.action = #selector(finishPressed)
-      finishButton.translatesAutoresizingMaskIntoConstraints = false
+      finishButton.accessibilityText = "Finish dictation"
       NSLayoutConstraint.activate([
         finishButton.widthAnchor.constraint(equalToConstant: 32),
         finishButton.heightAnchor.constraint(equalToConstant: 32),
       ])
 
-      cancelButton.isBordered = false
-      cancelButton.title = ""
-      cancelButton.image = MacAssets.glyphCircleX(size: 22, color: .white)
+      cancelButton = MacClickButton(
+        fill: { _, _ in MacTheme.clearCG },
+        cornerRadius: 12,
+        image: MacAssets.glyphCircleX(size: 22, color: MacTheme.whiteCG),
+        iconPointSize: 22,
+        useAutoLayout: true,
+        onClick: { [weak self] in self?.cancelPressed() })
       cancelButton.toolTip = "Cancel recording"
-      cancelButton.setAccessibilityLabel("Cancel recording")
-      cancelButton.target = self
-      cancelButton.action = #selector(cancelPressed)
-      cancelButton.translatesAutoresizingMaskIntoConstraints = false
+      cancelButton.accessibilityText = "Cancel recording"
       NSLayoutConstraint.activate([
         cancelButton.widthAnchor.constraint(equalToConstant: 24),
         cancelButton.heightAnchor.constraint(equalToConstant: 24),
