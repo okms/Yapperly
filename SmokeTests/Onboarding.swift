@@ -48,13 +48,17 @@ final class Onboarding: XCTestCase {
       app.buttons["Use the Yapperly keyboard"].tap()
       let shortcut = app.buttons["keyboardSettings"]
       XCTAssertTrue(shortcut.waitForExistence(timeout: 4))
-      shortcut.tap()
       let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-      XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 8))
       let keyboards = settings.descendants(matching: .any).matching(
         NSPredicate(format: "label BEGINSWITH 'Keyboards'")
       ).firstMatch
-      if !keyboards.waitForExistence(timeout: 10) && settings.buttons["General"].exists {
+      // Settings can open before a fresh install appears in its Apps index.
+      // Restart Settings once if even an exact search returns no app.
+      for attempt in 0..<2 {
+        shortcut.tap()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 8))
+        if keyboards.waitForExistence(timeout: 10) { break }
+        guard settings.buttons["General"].exists else { break }
         // Some simulator runtimes land at the root. Exercise the documented fallback.
         settings.swipeUp()
         let apps = settings.buttons["Apps"]
@@ -69,12 +73,18 @@ final class Onboarding: XCTestCase {
           if search.waitForExistence(timeout: 3) {
             search.tap()
             search.typeText("Yapperly")
-            _ = entry.waitForExistence(timeout: 8)
+            if !entry.waitForExistence(timeout: 8), attempt == 0 {
+              settings.terminate()
+              app.activate()
+              XCTAssertTrue(shortcut.wait(for: \.isHittable, toEqual: true, timeout: 8))
+              continue
+            }
           }
         }
         for _ in 0..<6 where !entry.isHittable { settings.swipeUp() }
         XCTAssertTrue(entry.waitForExistence(timeout: 5), settings.debugDescription)
         entry.tap()
+        break
       }
       XCTAssertTrue(keyboards.waitForExistence(timeout: 6), settings.debugDescription)
       keyboards.tap()
