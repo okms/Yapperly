@@ -247,6 +247,7 @@ final class Recorder {
       let model: String
       let base: String
       let languages: [String]
+      let cursorContext: Bool
       let shortcuts: [Route]
 
       init(_ options: Options) {
@@ -254,6 +255,7 @@ final class Recorder {
         model = options.model
         base = options.route == .compatible ? options.base : ""
         languages = options.languageChoices
+        cursorContext = options.cursorContext
         shortcuts = options.optionalKeyboardRoutes.filter { options.hasKeyboardShortcut($0) }
       }
     }
@@ -497,7 +499,10 @@ final class Recorder {
     work = Task { await self.record(id, config, source: input) }
   }
 
-  private func record(_ id: UUID, _ config: Options, source: Source) async {
+  private func record(
+    _ id: UUID, _ config: Options, source: Source, context: CursorContext? = nil
+  ) async {
+    let activeContext = config.cursorContext ? context : nil
     var current: (any LiveTransport)?
     var pendingLive: Task<any LiveTransport, Error>?
     var pcm = Data()
@@ -554,7 +559,7 @@ final class Recorder {
       func openLive() async throws -> any LiveTransport {
         let socket = try Client.live(config.route, key: key)
         stream = socket
-        try await socket.open(config) { [weak self] result in
+        try await socket.open(config, context: activeContext) { [weak self] result in
           Task { @MainActor in
             guard let self, self.flow.id == id, self.original.isEmpty else { return }
             self.text = result.text
@@ -701,7 +706,11 @@ final class Recorder {
         Task { await closing.close() }
       } else {
         let terms = config.route.isLocal
-          ? style.vocabulary.split(whereSeparator: \.isNewline).map(String.init) : []
+          ? CursorContext.speechKeyterms(
+            for: activeContext,
+            extra: style.vocabulary.split(whereSeparator: \.isNewline).map(String.init),
+            limit: 100)
+          : []
         let ranges = AudioSegments.ranges(in: upload, seconds: config.route.isLocal ? 45 : 300)
         guard !ranges.isEmpty else { throw Problem("No audio captured.") }
         if config.route.isLocal || ranges.count == 1 {
@@ -720,7 +729,8 @@ final class Recorder {
                     segment, language: config.localLanguage, terms: terms))
               #endif
             } else {
-              parts.append(try await Client.batch(config, key: key, pcm: segment))
+              parts.append(
+                try await Client.batch(config, key: key, pcm: segment, context: activeContext))
             }
             try Task.checkCancellation()
             if ranges.count > 1 { text = parts.joined(separator: " ") }
@@ -738,7 +748,10 @@ final class Recorder {
               nextIndex += 1
               group.addTask {
                 try Task.checkCancellation()
-                return (idx, try await Client.batch(config, key: key, pcm: segment))
+                return (
+                  idx,
+                  try await Client.batch(config, key: key, pcm: segment, context: activeContext)
+                )
               }
             }
             while let (idx, piece) = try await group.next() {
@@ -750,7 +763,10 @@ final class Recorder {
                 nextIndex += 1
                 group.addTask {
                   try Task.checkCancellation()
-                  return (idx, try await Client.batch(config, key: key, pcm: segment))
+                  return (
+                    idx,
+                    try await Client.batch(config, key: key, pcm: segment, context: activeContext)
+                  )
                 }
               }
             }
@@ -771,7 +787,8 @@ final class Recorder {
       if config.polish {
         do {
           let editorKey = try prefetchedEditorKey?.get() ?? Vault.read(config.editorAccount)
-          let edited = try await Client.polish(raw, options: config, key: editorKey)
+          let edited = try await Client.polish(
+            raw, options: config, key: editorKey, context: activeContext)
           try Task.checkCancellation()
           text = edited
         } catch {
