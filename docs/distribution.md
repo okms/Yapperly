@@ -14,7 +14,7 @@ Check the workflow before announcing a release. If a runner fails, inspect the d
 
 ### One-time GitHub setup
 
-Restrict the GitHub Actions environment `testflight` to **tags** matching `testflight-*`. Limit release tag creation to trusted maintainers. Anyone able to push a matching tag can change the workflow on that tag. Use a required reviewer if write access is shared.
+Restrict the GitHub Actions environment `testflight` to the **`main` branch** and **tags** matching `testflight-*`. Limit `main` push access and release tag creation to trusted maintainers. Anyone able to push to `main` or create a matching tag can change the workflow on that ref. Use a required reviewer if write access is shared.
 
 If App Store Connect shows **Request Access** under Users and Access → Integrations → App Store Connect API, the Account Holder must first [request API access](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/). Once enabled, configure these environment secrets in GitHub before pushing a release tag.
 
@@ -28,17 +28,22 @@ Use a dedicated Apple Distribution certificate and include it in all three profi
 
 ### Release from main
 
-1. Increment `CURRENT_PROJECT_VERSION` in `project.yml` for each upload. Regenerate with XcodeGen, commit both files and push to main.
-2. In GitHub Actions, **TestFlight → Run workflow** runs verification only. It checks the project version, Swift tests, Apple builds, embedded extensions and onboarding on a disposable simulator.
-3. From a clean checkout of the intended main commit, run the following once. For example, version 0.4.0 build 15 yields `testflight-0.4.0-15`.
+Pushing iOS-relevant changes (`App/`, `Keyboard/`, `Widget/`, `Shared/`, `Sources/`, `Config/`, `project.yml`, etc.) to `main` automatically runs **TestFlight** verification on `xcode-27` and uploads a new TestFlight build. CI computes a monotonic build number (`CURRENT_PROJECT_VERSION + GITHUB_RUN_NUMBER`) at archive time and verifies all three bundles (`Yapperly.app`, `YapperlyKeyboard.appex`, `YapperlyActivity.appex`) before upload.
+
+In GitHub Actions, **TestFlight → Run workflow** runs verification only by default, or also uploads when **Upload verified build to TestFlight** is enabled on `main`.
+
+To pin an exact build number manually with a tag instead:
+
+1. Increment `CURRENT_PROJECT_VERSION` in `project.yml` (above any build Apple has already accepted). Regenerate with XcodeGen, commit both files and push to `main`.
+2. From a clean checkout of the intended `main` commit, run:
 
 ```sh
 tag=$(Scripts/testflight-tag.sh) && git tag -a "$tag" -m "$tag" && git push origin "refs/tags/$tag"
 ```
 
-The tag runs verification again, checks that main contains the commit, archives YapperlyPhone and uploads the exact version to App Store Connect. A Mac release uses separate `v*` tags. If the upload job fails, check Apple's build history before retrying. Never reuse a build number Apple has accepted. For a failure before upload, rerun the failed job if only secrets changed. If a code fix is needed before Apple has received the build, push the corrected commit to main and append a retry suffix to its tag, for example `testflight-0.4.0-15-r2`. The version inside the app stays unchanged.
+The tag runs verification again, checks that `main` contains the commit, archives YapperlyPhone and uploads the exact committed version to App Store Connect. A Mac release uses separate `v*` tags. If a tag upload job fails, check Apple's build history before retrying. Never reuse a build number Apple has accepted. For a failure before upload, rerun the failed job if only secrets changed. If a code fix is needed before Apple has received the build, push the corrected commit to `main` and append a retry suffix to its tag, for example `testflight-0.4.0-15-r2`. The version inside the app stays unchanged.
 
-The runner converts the encrypted PKCS#12 file to a temporary password-protected format compatible with macOS 26 before importing it. The original encrypted backup stays unchanged.
+The runner converts the encrypted PKCS#12 file to a temporary password-protected format compatible with macOS 26/27 before importing it. The original encrypted backup stays unchanged.
 
 For a manual upload, archive YapperlyPhone for a generic iOS device with automatic signing and the same team for all three targets. Use Xcode Organizer → Distribute App → App Store Connect. Keep the committed build number.
 

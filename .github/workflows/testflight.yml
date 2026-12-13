@@ -1,8 +1,34 @@
 name: TestFlight
 on:
   push:
+    branches: [main]
+    paths:
+      - 'App/**'
+      - 'Config/**'
+      - 'Keyboard/**'
+      - 'Shared/**'
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'SmokeTests/**'
+      - 'Widget/**'
+      - 'Package.swift'
+      - 'project.yml'
+      - 'Yapperly.xcodeproj/**'
+      - 'Scripts/verify.sh'
+      - 'Scripts/test-onboarding.sh'
+      - 'Scripts/upload-testflight.sh'
+      - 'Scripts/prepare-p12.sh'
+      - 'Scripts/testflight-export.py'
+      - 'Scripts/testflight-tag.sh'
+      - '.github/workflows/testflight.yml'
     tags: ['testflight-*']
   workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload verified build to TestFlight (main branch only)
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -22,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           xcodebuild -version
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
             git merge-base --is-ancestor HEAD origin/main
             Scripts/testflight-tag.sh "$GITHUB_REF_NAME"
           else
@@ -31,7 +57,9 @@ jobs:
       - run: Scripts/verify.sh
       - run: Scripts/test-onboarding.sh CODE_SIGN_IDENTITY=-
   upload:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: >-
+      (github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.upload == true && github.ref == 'refs/heads/main')
     needs: verify
     environment: testflight
     runs-on: xcode-27

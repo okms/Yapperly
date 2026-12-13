@@ -6,7 +6,19 @@ umask 077
 # Keep distribution secrets out of the environment of the build and its subprocesses.
 : "${DIST_P12_BASE64:?}" "${DIST_P12_PASSWORD:?}" "${PROFILE_APP_BASE64:?}" "${PROFILE_KEYBOARD_BASE64:?}" "${PROFILE_ACTIVITY_BASE64:?}"
 export -n DIST_P12_BASE64 DIST_P12_PASSWORD PROFILE_APP_BASE64 PROFILE_KEYBOARD_BASE64 PROFILE_ACTIVITY_BASE64
-release_tag=$(Scripts/testflight-tag.sh "$GITHUB_REF_NAME")
+expected_version=$(awk '$1=="MARKETING_VERSION:" {print $2}' project.yml)
+base_build=$(awk '$1=="CURRENT_PROJECT_VERSION:" {print $2}' project.yml)
+if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then
+  release_tag=$(Scripts/testflight-tag.sh "$GITHUB_REF_NAME")
+  expected_build="$base_build"
+else
+  Scripts/testflight-tag.sh >/dev/null
+  : "${GITHUB_RUN_NUMBER:?}"
+  [[ "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]*$ ]]
+  expected_build=$((base_build + GITHUB_RUN_NUMBER))
+  release_tag="testflight-$expected_version-$expected_build"
+fi
+echo "Archiving and uploading Yapperly $expected_version ($expected_build)"
 work=$(mktemp -d "${RUNNER_TEMP:?}/testflight.XXXXXXXX")
 keychain="$work/signing.keychain-db"
 cleanup() {
@@ -22,7 +34,7 @@ auth=(-allowProvisioningUpdates -authenticationKeyPath "$key"
 archive="$work/Yapperly.xcarchive"
 xcodebuild -quiet -project Yapperly.xcodeproj -scheme YapperlyPhone \
   -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" \
-  "${auth[@]}" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" archive
+  "${auth[@]}" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$expected_build" archive
 app="$archive/Products/Applications/Yapperly.app"
 for bundle in "$app" "$app"/PlugIns/*.appex; do
   version=$(plutil -extract CFBundleShortVersionString raw "$bundle/Info.plist")
