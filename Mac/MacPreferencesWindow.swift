@@ -68,8 +68,25 @@
     private let polishContainer = NSStackView()
     private let editorPopup = NSPopUpButton()
     private let textModelField = NSTextField()
+    private let userPromptScroll: NSScrollView
+    private let userPromptView: NSTextView
     private let instructionScroll: NSScrollView
     private let instructionView: NSTextView
+    private let cleanupDisclosureLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
+
+    // Context controls
+    private let cursorContextCheck = NSButton(
+      checkboxWithTitle: "Include bounded text around cursor", target: nil, action: nil)
+    private let appContextCheck = NSButton(
+      checkboxWithTitle: "Include active app name", target: nil, action: nil)
+    private let vocabContextCheck = NSButton(
+      checkboxWithTitle: "Include dictionary terms in cleanup", target: nil, action: nil)
+    private let speechHintContainer = NSStackView()
+    private let speechHintCheck = NSButton(
+      checkboxWithTitle: "Send brief cursor hint to speech model", target: nil, action: nil)
+    private let speechHintNote = makeMacLabel(
+      "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
 
     // Connection test controls
     private let testButton = NSButton(title: "Test connection", target: nil, action: nil)
@@ -104,6 +121,7 @@
       self.playSoundEffects =
         UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
       self.launchAtLogin = MacAccess.launchAtLogin
+      (userPromptScroll, userPromptView) = makeLeanTextView(font: .systemFont(ofSize: 12))
       (instructionScroll, instructionView) = makeLeanTextView(font: .systemFont(ofSize: 12))
 
       let sheet = NSWindow(
@@ -295,23 +313,98 @@
       polishContainer.addArrangedSubview(
         labeledRow("Text model", control: textModelField, widthAnchor: polishContainer.widthAnchor))
 
-      polishContainer.addArrangedSubview(makeMacLabel("Instructions"))
+      polishContainer.addArrangedSubview(makeMacLabel("Custom prompt ({{user_prompt}})"))
+      userPromptView.string = options.userPrompt
+      polishContainer.addArrangedSubview(userPromptScroll)
+      NSLayoutConstraint.activate([
+        userPromptScroll.heightAnchor.constraint(equalToConstant: 56),
+        userPromptScroll.widthAnchor.constraint(equalTo: polishContainer.widthAnchor),
+      ])
+      polishContainer.addArrangedSubview(
+        makeMacLabel(
+          "Optional style or formatting preferences injected into {{user_prompt}}.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+
+      polishContainer.addArrangedSubview(makeMacLabel("Cleanup prompt template"))
       instructionView.string = options.instruction
       polishContainer.addArrangedSubview(instructionScroll)
       NSLayoutConstraint.activate([
-        instructionScroll.heightAnchor.constraint(equalToConstant: 80),
+        instructionScroll.heightAnchor.constraint(equalToConstant: 96),
         instructionScroll.widthAnchor.constraint(equalTo: polishContainer.widthAnchor),
       ])
 
-      let resetBtn = NSButton(
-        title: "Reset instructions", target: self, action: #selector(resetInstructions))
-      polishContainer.addArrangedSubview(resetBtn)
+      let allTokens = PromptToken.allCases
+      let firstTokenRow = NSStackView()
+      firstTokenRow.orientation = .horizontal
+      firstTokenRow.spacing = 6
+      let secondTokenRow = NSStackView()
+      secondTokenRow.orientation = .horizontal
+      secondTokenRow.spacing = 6
+      for (idx, token) in allTokens.enumerated() {
+        let btn = NSButton(
+          title: "+ \(token.placeholder)", target: self, action: #selector(insertPromptToken(_:)))
+        btn.tag = idx
+        btn.controlSize = .small
+        btn.bezelStyle = .rounded
+        btn.toolTip = token.summary
+        if idx < 3 {
+          firstTokenRow.addArrangedSubview(btn)
+        } else {
+          secondTokenRow.addArrangedSubview(btn)
+        }
+      }
+      polishContainer.addArrangedSubview(firstTokenRow)
+      polishContainer.addArrangedSubview(secondTokenRow)
       polishContainer.addArrangedSubview(
         makeMacLabel(
-          "The text provider receives your transcript and instructions.",
+          "Optional sections like {{#context_before}}...{{/context_before}} are omitted when empty. Dictated speech and surrounding text are treated as untrusted quoted data.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+
+      let resetBtn = NSButton(
+        title: "Reset template", target: self, action: #selector(resetInstructions))
+      polishContainer.addArrangedSubview(resetBtn)
+      polishContainer.addArrangedSubview(cleanupDisclosureLabel)
       stack.addArrangedSubview(polishContainer)
       polishContainer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+      stack.addArrangedSubview(separator(widthAnchor: stack.widthAnchor))
+
+      // Section: Context
+      stack.addArrangedSubview(sectionHeader("Context (opt-in)"))
+      cursorContextCheck.target = self
+      cursorContextCheck.action = #selector(contextOptionChanged)
+      stack.addArrangedSubview(cursorContextCheck)
+      stack.addArrangedSubview(
+        makeMacLabel(
+          "Reads up to 400 characters before and 200 characters after the cursor via Accessibility. Never reads secure fields, clipboard contents, or full documents.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+
+      appContextCheck.target = self
+      appContextCheck.action = #selector(contextOptionChanged)
+      stack.addArrangedSubview(appContextCheck)
+      stack.addArrangedSubview(
+        makeMacLabel(
+          "Shares the frontmost app name and bundle ID with your cleanup provider via {{app_name}} and {{app_bundle_id}}.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+
+      vocabContextCheck.target = self
+      vocabContextCheck.action = #selector(contextOptionChanged)
+      stack.addArrangedSubview(vocabContextCheck)
+      stack.addArrangedSubview(
+        makeMacLabel(
+          "Shares your saved dictionary terms with your cleanup provider via {{vocabulary}}.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+
+      speechHintContainer.orientation = .vertical
+      speechHintContainer.alignment = .leading
+      speechHintContainer.spacing = 4
+      speechHintContainer.translatesAutoresizingMaskIntoConstraints = false
+      speechHintCheck.target = self
+      speechHintCheck.action = #selector(contextOptionChanged)
+      speechHintContainer.addArrangedSubview(speechHintCheck)
+      speechHintContainer.addArrangedSubview(speechHintNote)
+      stack.addArrangedSubview(speechHintContainer)
+      speechHintContainer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
       stack.addArrangedSubview(separator(widthAnchor: stack.widthAnchor))
 
@@ -499,6 +592,29 @@
       if textModelField.stringValue != options.textModel {
         textModelField.stringValue = options.textModel
       }
+      var cleanupExtras: [String] = []
+      if options.includeCursorContext { cleanupExtras.append("bounded cursor text") }
+      if options.includeAppContext { cleanupExtras.append("the active app name") }
+      if options.includeVocabularyContext { cleanupExtras.append("dictionary terms") }
+      cleanupDisclosureLabel.stringValue =
+        cleanupExtras.isEmpty
+        ? "The text provider receives your transcript and cleanup instructions."
+        : "The text provider receives your transcript, cleanup instructions, and \(cleanupExtras.joined(separator: ", "))."
+
+      cursorContextCheck.state = options.includeCursorContext ? .on : .off
+      appContextCheck.state = options.includeAppContext ? .on : .off
+      vocabContextCheck.state = options.includeVocabularyContext ? .on : .off
+      speechHintContainer.isHidden = !options.includeCursorContext
+      speechHintCheck.state = options.sendSpeechContextHint ? .on : .off
+      if options.route.supportsSpeechPromptHint {
+        let host = (try? Wire.endpoint(options.base).host()) ?? "your server"
+        let destination = options.route == .compatible ? host : options.route.provider
+        speechHintNote.stringValue =
+          "Sends up to 200 characters before the cursor to \(destination) using its documented prompt parameter for spelling and punctuation continuity."
+      } else {
+        speechHintNote.stringValue =
+          "Supported by OpenAI and Custom OpenAI-compatible speech routes. \(options.route.provider) speech ignores free-text cursor prompts; cursor text still applies during cleanup."
+      }
 
       testHintLabel.stringValue =
         options.route.isLocal
@@ -643,8 +759,30 @@
       refreshUI()
     }
 
+    @objc private func contextOptionChanged() {
+      options.includeCursorContext = cursorContextCheck.state == .on
+      options.includeAppContext = appContextCheck.state == .on
+      options.includeVocabularyContext = vocabContextCheck.state == .on
+      options.sendSpeechContextHint = speechHintCheck.state == .on
+      message = ""
+      refreshUI()
+    }
+
+    @objc private func insertPromptToken(_ sender: NSButton) {
+      let allTokens = PromptToken.allCases
+      guard sender.tag >= 0, sender.tag < allTokens.count else { return }
+      let placeholder = allTokens[sender.tag].placeholder
+      let range = instructionView.selectedRange()
+      if range.location != NSNotFound {
+        instructionView.insertText(placeholder, replacementRange: range)
+      } else {
+        instructionView.string += placeholder
+      }
+      options.instruction = instructionView.string
+    }
+
     @objc private func resetInstructions() {
-      options.instruction = Options().instruction
+      options.instruction = PromptTemplate.defaultCleanupTemplate
       instructionView.string = options.instruction
     }
 
@@ -654,6 +792,7 @@
     }
 
     @objc private func testConnection() {
+      options.userPrompt = userPromptView.string
       options.instruction = instructionView.string
       checking = true
       message = ""
@@ -720,6 +859,7 @@
     }
 
     @objc private func saveTapped() {
+      options.userPrompt = userPromptView.string
       options.instruction = instructionView.string
       do {
         if !usesOther { options.base = recorder.options.base }

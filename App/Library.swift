@@ -181,7 +181,7 @@ import YapperCore
               ForEach(style.presets) { Text($0.name).tag(Optional($0.id)) }
             }
             Text(
-              "Empty instructions skip cleanup. Other instructions use the text provider only when cleanup is enabled in Settings."
+              "Empty instructions skip cleanup. Other instructions use the text provider only when cleanup is enabled in Settings, and support tokens like {{context_before}}, {{context_after}}, {{app_name}}, {{vocabulary}}, and {{user_prompt}}."
             )
             .font(.footnote).foregroundStyle(.secondary)
             ForEach($style.presets) { $preset in

@@ -867,7 +867,7 @@
 
       stack.addArrangedSubview(
         makeMacLabel(
-          "Empty instructions skip cleanup. Other instructions use the text provider only when cleanup is enabled in Settings.",
+          "Empty instructions skip cleanup. Other instructions use the text provider only when cleanup is enabled in Settings, and support tokens like {{context_before}}, {{context_after}}, {{app_name}}, {{vocabulary}}, and {{user_prompt}}.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
       presetsStack.orientation = .vertical

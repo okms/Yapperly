@@ -33,6 +33,22 @@ struct Preferences: View {
     }
     return list
   }
+  private var cleanupDisclosure: String {
+    var extras: [String] = []
+    if options.includeVocabularyContext { extras.append("dictionary terms") }
+    if extras.isEmpty {
+      return "The text provider receives your transcript and cleanup instructions."
+    }
+    return "The text provider receives your transcript, cleanup instructions, and \(extras.joined(separator: ", "))."
+  }
+  private var speechHintDisclosure: String {
+    if options.route.supportsSpeechPromptHint {
+      let host = (try? Wire.endpoint(options.base).host()) ?? "your server"
+      let destination = options.route == .compatible ? host : options.route.provider
+      return "Sends up to 200 characters before the cursor to \(destination) using its documented prompt parameter for spelling and punctuation continuity."
+    }
+    return "Supported by OpenAI and Custom OpenAI-compatible speech routes. \(options.route.provider) speech ignores free-text cursor prompts."
+  }
   private func name(_ account: String) -> String {
     switch account {
     case "google": "Google"
@@ -116,10 +132,41 @@ struct Preferences: View {
               Text("OpenAI compatible").tag(Editor.compatible)
             }
             TextField("Text model", text: $options.textModel)
-            TextField("Instructions", text: $options.instruction, axis: .vertical).lineLimit(3...7)
-            Button("Reset instructions") { options.instruction = Options().instruction }
-            Text("The text provider receives your transcript and instructions.").font(.footnote)
-              .foregroundStyle(.secondary)
+            TextField("Custom prompt ({{user_prompt}})", text: $options.userPrompt, axis: .vertical)
+              .lineLimit(2...4)
+            Text("Optional style or formatting preferences injected into {{user_prompt}}.")
+              .font(.footnote).foregroundStyle(.secondary)
+            TextField("Cleanup prompt template", text: $options.instruction, axis: .vertical)
+              .lineLimit(3...7)
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 6) {
+                ForEach(PromptToken.allCases, id: \.self) { token in
+                  Button("+ \(token.placeholder)") {
+                    options.instruction += token.placeholder
+                  }
+                  .buttonStyle(.bordered)
+                  .controlSize(.small)
+                }
+              }
+            }
+            Text(
+              "Optional sections like {{#context_before}}...{{/context_before}} are omitted when empty. Dictated speech and surrounding text are treated as untrusted quoted data."
+            ).font(.footnote).foregroundStyle(.secondary)
+            Button("Reset template") { options.instruction = PromptTemplate.defaultCleanupTemplate }
+            Text(cleanupDisclosure).font(.footnote).foregroundStyle(.secondary)
+          }
+        }
+        Section("Context (opt-in)") {
+          Toggle("Include bounded text around cursor", isOn: $options.includeCursorContext)
+          Text(
+            "In the keyboard, reads bounded text around the cursor for supported speech continuity hints. Never reads passwords, one-time codes, payment fields, or clipboard contents."
+          ).font(.footnote).foregroundStyle(.secondary)
+          Toggle("Include dictionary terms in cleanup", isOn: $options.includeVocabularyContext)
+          Text("Shares your saved dictionary terms with your cleanup provider via {{vocabulary}}.")
+            .font(.footnote).foregroundStyle(.secondary)
+          if options.includeCursorContext {
+            Toggle("Send brief cursor hint to speech model", isOn: $options.sendSpeechContextHint)
+            Text(speechHintDisclosure).font(.footnote).foregroundStyle(.secondary)
           }
         }
         Section {
