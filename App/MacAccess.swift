@@ -227,6 +227,9 @@
       ] as CFArray
 
     let bundleID: String?
+    let appName: String?
+    let beforeCursor: String
+    let afterCursor: String
     private let prefersPaste: Bool
     private let isPasteableRole: Bool
     private let pid: pid_t?
@@ -239,7 +242,7 @@
     private var insertionAttempted = false
 
     // A shortcut with no external target still needs a panel and clipboard delivery.
-    init(board: NSPasteboard = .general) {
+    init(board: NSPasteboard = .general, captureCursorText: Bool = false) {
       self.board = board
       let front = NSWorkspace.shared.frontmostApplication
       let app = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
@@ -260,6 +263,7 @@
         prefersPaste = false
       }
       bundleID = app?.bundleIdentifier
+      appName = app?.localizedName
       pid = app?.processIdentifier
       if let pid, let focus = Self.focused(pid) {
         let snapshot = Self.readInitial(of: focus)
@@ -267,16 +271,62 @@
           field = focus
           before = snapshot.state
           isPasteableRole = snapshot.isPasteableRole
+          if captureCursorText {
+            let surrounding = Self.readSurroundingText(of: focus, state: snapshot.state)
+            beforeCursor = surrounding.before
+            afterCursor = surrounding.after
+          } else {
+            beforeCursor = ""
+            afterCursor = ""
+          }
         } else {
           field = nil
           before = nil
           isPasteableRole = false
+          beforeCursor = ""
+          afterCursor = ""
         }
       } else {
         field = nil
         before = nil
         isPasteableRole = false
+        beforeCursor = ""
+        afterCursor = ""
       }
+    }
+
+    func capturedContext(options: Options, vocabulary: [String]) -> DictationContext {
+      DictationContext(
+        beforeCursor: options.includeCursorContext ? beforeCursor : "",
+        afterCursor: options.includeCursorContext ? afterCursor : "",
+        appName: options.includeAppContext ? (appName ?? "") : "",
+        appBundleID: options.includeAppContext ? (bundleID ?? "") : "",
+        vocabulary: options.includeVocabularyContext ? vocabulary : [],
+        userPrompt: options.userPrompt
+      )
+    }
+
+    /// Reads only bounded UTF-16 slices immediately before and after the caret via parameterized AX range queries.
+    /// Never reads `kAXValueAttribute` or full documents, and never runs on secure fields.
+    private static func readSurroundingText(
+      of field: AXUIElement, state: CursorState
+    ) -> (before: String, after: String) {
+      let ranges = CursorContextWindow.ranges(selection: state.selection, totalCount: state.count)
+      let beforeText = ranges.before.map { string(for: $0, of: field) } ?? ""
+      let afterText = ranges.after.map { string(for: $0, of: field) } ?? ""
+      return (beforeText, afterText)
+    }
+
+    private static func string(for range: NSRange, of field: AXUIElement) -> String {
+      guard range.length > 0 else { return "" }
+      var cfRange = CFRange(location: range.location, length: range.length)
+      guard let axRange = AXValueCreate(.cfRange, &cfRange) else { return "" }
+      var value: CFTypeRef?
+      guard
+        AXUIElementCopyParameterizedAttributeValue(
+          field, kAXStringForRangeParameterizedAttribute as CFString, axRange, &value) == .success
+      else { return "" }
+      return value as? String ?? ""
     }
 
     private static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {

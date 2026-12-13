@@ -248,6 +248,7 @@ final class Recorder {
       let base: String
       let languages: [String]
       let shortcuts: [Route]
+      let speechContextHint: Bool
 
       init(_ options: Options) {
         route = options.route
@@ -255,6 +256,7 @@ final class Recorder {
         base = options.route == .compatible ? options.base : ""
         languages = options.languageChoices
         shortcuts = options.optionalKeyboardRoutes.filter { options.hasKeyboardShortcut($0) }
+        speechContextHint = options.shouldSendSpeechContextHint
       }
     }
 
@@ -458,7 +460,7 @@ final class Recorder {
     notice = ""
     var appID: String?
     #if os(macOS)
-      destination = atCursor ? MacTarget() : nil
+      destination = atCursor ? MacTarget(captureCursorText: options.includeCursorContext) : nil
       if let destination {
         appID = destination.bundleID
         shortcutResult = "Cancelled"
@@ -466,7 +468,19 @@ final class Recorder {
       }
     #endif
     let config = style.configured(options, for: appID)
-    work = Task { await self.record(id, config, source: .microphone) }
+    let context = buildContext(for: config, includeTarget: true)
+    work = Task { await self.record(id, config, source: .microphone, context: context) }
+  }
+
+  private func buildContext(for config: Options, includeTarget: Bool) -> DictationContext {
+    let vocabulary =
+      config.includeVocabularyContext ? DictationContext.parseVocabulary(style.vocabulary) : []
+    #if os(macOS)
+      if includeTarget, let destination {
+        return destination.capturedContext(options: config, vocabulary: vocabulary)
+      }
+    #endif
+    return DictationContext(vocabulary: vocabulary, userPrompt: config.userPrompt)
   }
 
   private enum Source {
@@ -494,10 +508,13 @@ final class Recorder {
     notice = ""
     failed = nil
     seconds = 0
-    work = Task { await self.record(id, config, source: input) }
+    let context = buildContext(for: config, includeTarget: false)
+    work = Task { await self.record(id, config, source: input, context: context) }
   }
 
-  private func record(_ id: UUID, _ config: Options, source: Source) async {
+  private func record(
+    _ id: UUID, _ config: Options, source: Source, context: DictationContext = .empty
+  ) async {
     var current: (any LiveTransport)?
     var pendingLive: Task<any LiveTransport, Error>?
     var pcm = Data()
@@ -554,7 +571,7 @@ final class Recorder {
       func openLive() async throws -> any LiveTransport {
         let socket = try Client.live(config.route, key: key)
         stream = socket
-        try await socket.open(config) { [weak self] result in
+        try await socket.open(config, context: context) { [weak self] result in
           Task { @MainActor in
             guard let self, self.flow.id == id, self.original.isEmpty else { return }
             self.text = result.text
@@ -706,7 +723,7 @@ final class Recorder {
         guard !ranges.isEmpty else { throw Problem("No audio captured.") }
         if config.route.isLocal || ranges.count == 1 {
           var parts = [String]()
-          for range in ranges {
+          for (segmentIndex, range) in ranges.enumerated() {
             try Task.checkCancellation()
             let segment = upload[range]
             if config.route.isLocal {
@@ -720,7 +737,9 @@ final class Recorder {
                     segment, language: config.localLanguage, terms: terms))
               #endif
             } else {
-              parts.append(try await Client.batch(config, key: key, pcm: segment))
+              parts.append(
+                try await Client.batch(
+                  config, key: key, pcm: segment, context: segmentIndex == 0 ? context : nil))
             }
             try Task.checkCancellation()
             if ranges.count > 1 { text = parts.joined(separator: " ") }
@@ -735,10 +754,14 @@ final class Recorder {
             for _ in 0..<min(maxConcurrent, ranges.count) {
               let idx = nextIndex
               let segment = upload[ranges[idx]]
+              let segmentContext = idx == 0 ? context : nil
               nextIndex += 1
               group.addTask {
                 try Task.checkCancellation()
-                return (idx, try await Client.batch(config, key: key, pcm: segment))
+                return (
+                  idx,
+                  try await Client.batch(
+                    config, key: key, pcm: segment, context: segmentContext))
               }
             }
             while let (idx, piece) = try await group.next() {
@@ -747,10 +770,14 @@ final class Recorder {
               if nextIndex < ranges.count {
                 let idx = nextIndex
                 let segment = upload[ranges[idx]]
+                let segmentContext = idx == 0 ? context : nil
                 nextIndex += 1
                 group.addTask {
                   try Task.checkCancellation()
-                  return (idx, try await Client.batch(config, key: key, pcm: segment))
+                  return (
+                    idx,
+                    try await Client.batch(
+                      config, key: key, pcm: segment, context: segmentContext))
                 }
               }
             }
@@ -771,7 +798,8 @@ final class Recorder {
       if config.polish {
         do {
           let editorKey = try prefetchedEditorKey?.get() ?? Vault.read(config.editorAccount)
-          let edited = try await Client.polish(raw, options: config, key: editorKey)
+          let edited = try await Client.polish(
+            raw, options: config, key: editorKey, context: context)
           try Task.checkCancellation()
           text = edited
         } catch {

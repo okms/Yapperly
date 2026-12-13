@@ -30,6 +30,7 @@ import YapperCore
   private var current: Handoff?
   private var message: String?
   private var provider: KeyboardProvider?
+  private var captureContext: DictationContext?
   private var revision: UUID?
   private var liveInput: AsyncThrowingStream<Data, Error>.Continuation?
   private var deadline: Task<Void, Never>?
@@ -436,6 +437,7 @@ import YapperCore
     liveInput?.finish(throwing: CancellationError())
     liveInput = nil
     provider = nil
+    captureContext = nil
     stopCapture?()
     stopCapture = nil
     if hasFullAccess { Bridge.keyboardNotice = reason }
@@ -459,7 +461,9 @@ import YapperCore
   }
 
   @available(iOS 26.0, *)
-  private func startLiveStream(_ provider: KeyboardProvider, id: UUID) {
+  private func startLiveStream(
+    _ provider: KeyboardProvider, id: UUID, context: DictationContext?
+  ) {
     let (frames, sink) = AsyncThrowingStream<Data, Error>.makeStream(
       bufferingPolicy: .bufferingOldest(256))
     liveInput = sink
@@ -479,7 +483,7 @@ import YapperCore
           updateSink.finish()
           listener.cancel()
         }
-        let result = try await provider.stream(frames, using: socket) { update in
+        let result = try await provider.stream(frames, using: socket, context: context) { update in
           updateSink.yield(update)
         }
         self?.deliver(result, id: id)
@@ -489,6 +493,18 @@ import YapperCore
           self?.refresh()
         }
       }
+    }
+  }
+
+  private static func isSensitiveContentType(_ type: UITextContentType?) -> Bool {
+    guard let type else { return false }
+    switch type {
+    case .password, .newPassword, .oneTimeCode, .creditCardNumber,
+      .creditCardExpiration, .creditCardExpirationMonth, .creditCardExpirationYear,
+      .creditCardSecurityCode, .creditCardType, .creditCardName:
+      return true
+    default:
+      return false
     }
   }
 
@@ -504,6 +520,20 @@ import YapperCore
       let id = try take.start(document: textDocumentProxy.documentIdentifier,
         fullAccess: hasFullAccess, hostBusy: Bridge.read() != nil, streaming: selected.options.route.isLive)
       provider = selected
+      let context: DictationContext?
+      if selected.options.shouldSendSpeechContextHint {
+        let isSecure =
+          (textDocumentProxy.isSecureTextEntry == true)
+          || Self.isSensitiveContentType(textDocumentProxy.textContentType)
+        let captured = DictationContext.fromKeyboard(
+          before: textDocumentProxy.documentContextBeforeInput,
+          after: textDocumentProxy.documentContextAfterInput,
+          isSecure: isSecure)
+        context = captured.isEmpty ? nil : captured
+      } else {
+        context = nil
+      }
+      captureContext = context
       if selected.requiresSpeechAssets {
         work = Task { [weak self] in
           do {
@@ -519,7 +549,7 @@ import YapperCore
         }
       } else {
         if selected.options.route.isLive {
-          startLiveStream(selected, id: id)
+          startLiveStream(selected, id: id, context: context)
         }
         startCapture(id: id)
       }
@@ -589,13 +619,15 @@ import YapperCore
       refresh()
       guard take.id == id else { return }
       Bridge.keyboardNotice = .transcribing
+      let context = captureContext
+      captureContext = nil
       work = Task { [weak self] in
         do {
           let text: String
           if provider.requiresSpeechAssets {
             text = try await KeyboardSpeech.transcribe(pcm, locale: Self.locale(provider))
           } else {
-            text = try await provider.batch(pcm, trimSilence: false)
+            text = try await provider.batch(pcm, trimSilence: false, context: context)
           }
           self?.deliver(text, id: id)
         } catch {
@@ -624,6 +656,7 @@ import YapperCore
     }
     batchFilter = PauseFilter()
     provider = nil
+    captureContext = nil
     work = nil
     Bridge.keyboardNotice = nil
     insert(result)
