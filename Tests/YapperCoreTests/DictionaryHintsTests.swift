@@ -185,8 +185,9 @@ import Testing
   let batchReq = try Wire.recording(
     .batch, model: "gemini-transcribe-1", base: "", languages: [], pcm: Data([1, 2]),
     vocabulary: oversized)
+  let batchBody = try #require(batchReq.httpBody)
   let batchJSON = try #require(
-    JSONSerialization.jsonObject(with: try #require(batchReq.httpBody)) as? [String: Any])
+    JSONSerialization.jsonObject(with: batchBody) as? [String: Any])
   let genConfig = try #require(batchJSON["generation_config"] as? [String: Any])
   let transConfig = try #require(genConfig["transcription_config"] as? [String: Any])
   let batchVocab = try #require(transConfig["custom_vocabulary"] as? [String])
@@ -209,8 +210,9 @@ import Testing
   let nova3Batch = try Wire.recording(
     .deepgramBatch, model: "nova-3", base: "", languages: ["en-US"], pcm: Data([1, 2]),
     vocabulary: terms)
+  let nova3URL = try #require(nova3Batch.url)
   let nova3Query = try #require(
-    URLComponents(url: try #require(nova3Batch.url), resolvingAgainstBaseURL: false)?.queryItems)
+    URLComponents(url: nova3URL, resolvingAgainstBaseURL: false)?.queryItems)
   let nova3Keyterms = nova3Query.filter { $0.name == "keyterm" }.compactMap(\.value)
   #expect(nova3Keyterms == terms)
   #expect(nova3Query.filter { $0.name == "keywords" }.isEmpty)
@@ -218,15 +220,17 @@ import Testing
   let nova3Live = try OtherLive.request(
     provider: .deepgram, key: "mock", model: "nova-3-general", languages: ["en-US"],
     vocabulary: terms)
+  let nova3LiveURL = try #require(nova3Live.url)
   let nova3LiveQuery = try #require(
-    URLComponents(url: try #require(nova3Live.url), resolvingAgainstBaseURL: false)?.queryItems)
+    URLComponents(url: nova3LiveURL, resolvingAgainstBaseURL: false)?.queryItems)
   #expect(nova3LiveQuery.filter { $0.name == "keyterm" }.compactMap(\.value) == terms)
 
   // Nova-2 uses legacy `keywords` and skips multi-word phrases and colon syntax.
   let nova2Live = try OtherLive.request(
     provider: .deepgram, key: "mock", model: "nova-2", languages: ["en-US"], vocabulary: terms)
+  let nova2URL = try #require(nova2Live.url)
   let nova2Query = try #require(
-    URLComponents(url: try #require(nova2Live.url), resolvingAgainstBaseURL: false)?.queryItems)
+    URLComponents(url: nova2URL, resolvingAgainstBaseURL: false)?.queryItems)
   #expect(nova2Query.filter { $0.name == "keywords" }.compactMap(\.value) == ["Yapperly", "Kubernetes"])
   #expect(nova2Query.filter { $0.name == "keyterm" }.isEmpty)
 
@@ -234,8 +238,9 @@ import Testing
   let whisperDG = try Wire.recording(
     .deepgramBatch, model: "whisper-large", base: "", languages: ["en-US"], pcm: Data([1, 2]),
     vocabulary: terms)
+  let whisperURL = try #require(whisperDG.url)
   let whisperQuery = try #require(
-    URLComponents(url: try #require(whisperDG.url), resolvingAgainstBaseURL: false)?.queryItems)
+    URLComponents(url: whisperURL, resolvingAgainstBaseURL: false)?.queryItems)
   #expect(whisperQuery.filter { $0.name == "keyterm" || $0.name == "keywords" }.isEmpty)
 }
 
@@ -254,8 +259,9 @@ import Testing
   let live = try OtherLive.request(
     provider: .xai, key: "mock", model: "grok-voice-transcribe-2.0", languages: ["en-US"],
     vocabulary: terms)
+  let liveURL = try #require(live.url)
   let query = try #require(
-    URLComponents(url: try #require(live.url), resolvingAgainstBaseURL: false)?.queryItems)
+    URLComponents(url: liveURL, resolvingAgainstBaseURL: false)?.queryItems)
   let keyterms = query.filter { $0.name == "keyterm" }.compactMap(\.value)
   #expect(keyterms.count == 100)
   #expect(keyterms.first == "Yapperly")
