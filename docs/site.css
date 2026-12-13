@@ -16,6 +16,9 @@ em { font: italic 1.08em/.98 Georgia, serif; color: var(--blue); letter-spacing:
 p { color: #494b62; margin: 0; }
 .hero p { max-width: 465px; margin: 30px 8% 32px 0; font-size: clamp(18px, 1.6vw, 21px); }
 .button { width: fit-content; gap: 24px; border-radius: 40px; background: var(--blue); color: white; padding: 15px 26px; font-weight: 600; }
+.downloads { display: flex; flex-wrap: wrap; gap: 22px; }
+.button.beta { background: transparent; color: var(--blue); box-shadow: inset 0 0 0 2px; }
+.button.beta:hover { background: #eeeeff; }
 .button:hover { background: #080894; }
 .button span { font-size: 24px; line-height: 1; }
 small { display: block; font-size: 14px; color: #606177; margin: 12px 0 0 4px; }
@@ -47,6 +50,7 @@ footer b { margin-right: auto; }
   .hero { text-align: center; padding-bottom: 64px; }
   h1 { font-size: min(13vw, 84px); }
   .hero p { margin: 22px auto; }
+  .downloads { justify-content: center; }
   .button { margin: auto; }
   figure { width: min(80%, 340px); }
   figcaption { font-size: min(3.9vw, 18px); }
