@@ -200,6 +200,7 @@ public enum Wire {
     _ route: Route, model: String, base: String, languages: [String], pcm: Data,
     context: CursorContext? = nil,
     includeBuiltIn: Bool = false,
+    smart: Bool = true,
     encode: ((Data) -> EncodedAudio?)? = nil
   ) throws -> URLRequest {
     let id = try route.resolve(model)
@@ -222,14 +223,17 @@ public enum Wire {
       suffix.append(contentsOf: #""}],"model":"#.utf8)
       suffix.append(modelJSON)
       suffix.append(contentsOf: #","store":false"#.utf8)
-      // Recorded audio defaults to verbatim. Match the smart transcription Live asks for.
-      var config: Object = ["mode": "smart"]
+      // Recorded audio defaults to verbatim. Dictation matches the smart transcription Live
+      // asks for. Meetings stay verbatim so spoken words are never taken as editing commands.
+      var config: Object = smart ? ["mode": "smart"] : [:]
       if !languages.isEmpty { config["language_codes"] = languages }
       if !keyterms.isEmpty { config["custom_vocabulary"] = keyterms }
-      suffix.append(contentsOf: #","generation_config":{"transcription_config":"#.utf8)
-      suffix.append(
-        try JSONSerialization.data(withJSONObject: config, options: .withoutEscapingSlashes))
-      suffix.append(contentsOf: "}".utf8)
+      if !config.isEmpty {
+        suffix.append(contentsOf: #","generation_config":{"transcription_config":"#.utf8)
+        suffix.append(
+          try JSONSerialization.data(withJSONObject: config, options: .withoutEscapingSlashes))
+        suffix.append(contentsOf: "}".utf8)
+      }
       suffix.append(0x7d)  // '}'
       let wavCount = 44 + pcm.count
       let b64Count = ((wavCount + 2) / 3) * 4

@@ -138,8 +138,13 @@
         }
       }
       // Return transient launch-time malloc pages once startup settles.
-      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
         MacMemory.relievePressure()
+        let meeting = MacMeetingSession.shared
+        meeting.onChange = { [weak self] in self?.updateStatusItem() }
+        meeting.showSetup = { [weak self] in self?.showStudioWindow() }
+        // Offers a recording that was interrupted by a crash or a restart.
+        meeting.launch()
       }
     }
 
@@ -268,9 +273,11 @@
 
     private func updateStatusItem() {
       guard let button = statusItem?.button else { return }
-      statusCell?.iconKind = recorder.busy ? .active : .idle
+      let recordingMeeting = MacMeetingSession.shared.isRecording
+      statusCell?.iconKind = recorder.busy || recordingMeeting ? .active : .idle
       button.toolTip = recorder.options.menuTitle
-      button.setAccessibilityLabel(recorder.busy ? "Yapperly active" : "Yapperly")
+      button.setAccessibilityLabel(
+        recorder.busy ? "Yapperly active" : recordingMeeting ? "Yapperly recording a meeting" : "Yapperly")
       button.setAccessibilityValue(recorder.options.menuTitle)
       button.needsDisplay = true
     }
@@ -321,6 +328,28 @@
         let noticeItem = NSMenuItem(title: recorder.notice, action: nil, keyEquivalent: "")
         noticeItem.isEnabled = false
         menu.addItem(noticeItem)
+      }
+
+      menu.addItem(.separator())
+      let meeting = MacMeetingSession.shared
+      let meetingItem = NSMenuItem(
+        title: meeting.menuTitle, action: #selector(toggleMeetingFromMenu), keyEquivalent: "")
+      meetingItem.target = self
+      meetingItem.isEnabled = meeting.menuEnabled
+      menu.addItem(meetingItem)
+      if meeting.unfinished != nil {
+        let item = NSMenuItem(
+          title: "Transcribe unfinished meeting", action: #selector(transcribeMeetingFromMenu),
+          keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+      }
+      if meeting.hasTranscripts {
+        let item = NSMenuItem(
+          title: "Meeting transcripts", action: #selector(showMeetingTranscripts),
+          keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
       }
 
       menu.addItem(.separator())
@@ -498,6 +527,13 @@
     @objc private func toggleFromMenu() { toggleFromShortcut() }
     @objc private func cancelFromMenu() { recorder.cancel() }
     @objc private func showStudioFromMenu() { showStudioWindow() }
+    @objc private func toggleMeetingFromMenu() { MacMeetingSession.shared.toggle() }
+    @objc private func transcribeMeetingFromMenu() {
+      MacMeetingSession.shared.transcribeUnfinished()
+    }
+    @objc private func showMeetingTranscripts() {
+      NSWorkspace.shared.open(MacMeetingSession.shared.transcriptsFolder)
+    }
 
     @objc private func closeActiveWindow(_ sender: Any?) {
       if let key = NSApp.keyWindow {

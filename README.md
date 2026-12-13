@@ -14,7 +14,7 @@ Yapperly turns speech into text on Mac and iPhone. Use a selected cloud provider
 
 Unzip the download, drag Yapperly into Applications and open it. The signed, notarized app runs on Apple silicon and Intel Macs with macOS 15 or later.
 
-The published Mac download is [0.3.1 (4)](https://github.com/okms/Yapperly/releases/tag/v0.3.1). The Mac menu, expanding Live preview and delivery checks below require 0.4.0 build 11 or later. See [TestFlight builds and distribution](docs/distribution.md#iphone-and-ipad) for the iPhone beta. [Check availability and join the iOS beta on TestFlight](https://testflight.apple.com/join/sSNv619J).
+[Mac 0.4.0](https://github.com/okms/Yapperly/releases/tag/v0.4.0) adds meeting recording, Shift + Right Command to send dictation, and hourly checks for new Mac releases. Choose **Check for Updates…** in the menu bar to check manually. See [TestFlight builds and distribution](docs/distribution.md#iphone-and-ipad) for the iPhone beta. [Check availability and join the iOS beta on TestFlight](https://testflight.apple.com/join/sSNv619J).
 
 ## Dictate your first note
 
@@ -41,6 +41,16 @@ Choose the floating panel's style under **Settings → Dictation shortcut → Di
 Stay at the original cursor until insertion finishes. If you switch apps, change fields or move the selection, Yapperly copies the text instead. **Copied to clipboard** means you can press **⌘V** to paste. You can also copy the result from the main window.
 
 **Allow automatic paste** is on by default. Yapperly uses ⌘V first in Electron editors such as T3 Code and when other editors reject direct insertion. It only pastes in the original unprotected text field. After a confirmed paste it restores readable clipboard contents if you haven’t copied anything else. If Yapperly can’t verify an edit, check the field before pasting again.
+
+### Record a meeting on Mac
+
+Choose **Record meeting** from Yapperly’s menu bar icon. Yapperly records your microphone and your Mac’s sound, so it works with Teams, Zoom, FaceTime or a call in the browser. macOS asks for **Screen & System Audio Recording** the first time. No video is recorded. Get everyone’s permission before you record.
+
+A small indicator shows the elapsed time. Dictation keeps working while it records. Press **Stop** to get a transcript with **Me** for your microphone and **Them** for everyone else. Open or copy it from the indicator, or choose **Meeting transcripts** in the menu bar to see all of them.
+
+The audio stays on your Mac until the transcript is saved, and is then deleted. If the Mac restarts, the app quits or the provider fails midway, Yapperly keeps the audio and offers to transcribe it again.
+
+Under **Settings → Meetings** you can let Yapperly offer to record when a call starts, and add a summary written by your text model. Both are off by default.
 
 ### iPhone
 

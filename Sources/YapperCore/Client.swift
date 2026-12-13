@@ -50,21 +50,25 @@ public enum Client {
   }
 
   public static func batch(
-    _ options: Options, key: String, pcm: Data, context: CursorContext? = nil, check: Bool = false
+    _ options: Options, key: String, pcm: Data, context: CursorContext? = nil, check: Bool = false,
+    smart: Bool = true
   ) async throws -> String {
-    try await batch(options, key: key, pcm: pcm, context: context, check: check) { request in
+    try await batch(
+      options, key: key, pcm: pcm, context: context, check: check, smart: smart
+    ) { request in
       try await send(request)
     }
   }
 
   static func batch(
     _ options: Options, key: String, pcm: Data, context: CursorContext? = nil, check: Bool = false,
+    smart: Bool = true,
     send response: @Sendable (URLRequest) async throws -> Data
   ) async throws -> String {
     let activeContext = (!check && options.cursorContext) ? context : nil
     let request = try Wire.recording(
       options.route, model: options.model, base: options.base, languages: options.languageChoices,
-      pcm: pcm, context: activeContext, includeBuiltIn: !check)
+      pcm: pcm, context: activeContext, includeBuiltIn: !check, smart: smart)
     let data = try await response(
       authorize(
         request, key: key, google: options.route == .batch,

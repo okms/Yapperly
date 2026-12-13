@@ -28,15 +28,19 @@
     // Media decoding (AVAssetReader / CoreMedia)
     func decodeMedia(fileURL: URL, completion: @escaping @Sendable (Data?, NSError?) -> Void)
 
-    // Meeting capture sheet (ScreenCaptureKit + AVAssetWriter)
-    func presentMeetingSheet(
-      on parentWindow: NSWindow,
-      providerName: String,
-      polishEnabled: Bool,
-      requestMicrophone: @escaping @Sendable (@escaping @Sendable (Bool) -> Void) -> Void,
-      onImportPCM: @escaping @Sendable (Data) -> Void,
-      onDismiss: @escaping @Sendable () -> Void
+    /// Streams one audio file to mono 16 kHz PCM on disk, however long it is.
+    func decodeMedia(
+      fileURL: URL, toPCMFile outputURL: URL, completion: @escaping @Sendable (NSError?) -> Void)
+
+    // Meeting capture (ScreenCaptureKit + AVAssetWriter). One file per source.
+    // The files stay on disk when capture ends or is interrupted.
+    func startMeetingCapture(
+      systemURL: URL,
+      microphoneURL: URL,
+      onInterrupted: @escaping @Sendable (String) -> Void,
+      completion: @escaping @Sendable (NSError?) -> Void
     )
+    func stopMeetingCapture(completion: @escaping @Sendable () -> Void)
 
     // Nearby devices sheet (MultipeerConnectivity)
     func presentNearbySheet(

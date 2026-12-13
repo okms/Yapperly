@@ -268,32 +268,7 @@
     }
 
     func presentMeeting() {
-      guard let win = window, recorder.consent.next != .provider else { return }
-      do {
-        let plugin = try MacExtrasLoader.load()
-        activeModalCount += 1
-        plugin.presentMeetingSheet(
-          on: win,
-          providerName: recorder.options.route.provider,
-          polishEnabled: recorder.options.polish,
-          requestMicrophone: { completion in
-            Task { @MainActor in
-              let access = await AccessGuide.requestMicrophone()
-              completion(access == .allowed)
-            }
-          },
-          onImportPCM: { [weak self] pcm in
-            Task { @MainActor in self?.recorder.importPCM(pcm) }
-          },
-          onDismiss: { [weak self] in
-            Task { @MainActor in
-              guard let self else { return }
-              self.activeModalCount = max(0, self.activeModalCount - 1)
-            }
-          })
-      } catch {
-        recorder.notice = error.localizedDescription
-      }
+      MacMeetingSession.shared.toggle()
     }
 
     func presentNearby() {
@@ -1290,9 +1265,11 @@
       menu.addItem(withTitle: "History", action: #selector(openHistory), keyEquivalent: "").target =
         self
       let meetingItem = NSMenuItem(
-        title: "Record meeting", action: #selector(openMeeting), keyEquivalent: "")
+        title: MacMeetingSession.shared.menuTitle, action: #selector(openMeeting),
+        keyEquivalent: "")
       meetingItem.target = self
-      meetingItem.isEnabled = recorder.consent.next != .provider
+      meetingItem.isEnabled =
+        recorder.consent.next != .provider && MacMeetingSession.shared.menuEnabled
       menu.addItem(meetingItem)
       menu.addItem(
         withTitle: "Transcribe file", action: #selector(openTranscribeFile), keyEquivalent: ""
