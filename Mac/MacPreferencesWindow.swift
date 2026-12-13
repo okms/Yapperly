@@ -9,7 +9,9 @@
 
   /// Pure AppKit Settings sheet matching `App/Preferences.swift` with transactional save & rollback.
   @MainActor
-  final class MacPreferencesSheetController: NSWindowController, NSTextFieldDelegate {
+  final class MacPreferencesSheetController: NSWindowController, NSTextFieldDelegate,
+    NSPopoverDelegate
+  {
     private let recorder: Recorder
     private var options: Options
     private var keys: [String: String] = [:]
@@ -55,6 +57,8 @@
 
     // Voice controls
     private let providerPopup = NSPopUpButton()
+    private let contextBadgeLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
     private let languageButton = NSButton(title: "", target: nil, action: nil)
     private let localVoiceNote = makeMacLabel(
       "On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets.",
@@ -79,6 +83,13 @@
     private let textModelField = NSTextField()
     private let instructionScroll: NSScrollView
     private let instructionView: NSTextView
+
+    // Cursor context controls
+    private let contextCheck = NSButton(
+      checkboxWithTitle: "Include cursor context", target: nil, action: nil)
+    private let contextInfoButton = NSButton()
+    private var contextPopover: NSPopover?
+    private var contextPopoverClosedAt: Date?
 
     // Connection test controls
     private let testButton = NSButton(title: "Test connection", target: nil, action: nil)
@@ -235,6 +246,7 @@
       providerPopup.target = self
       providerPopup.action = #selector(providerChanged)
       addLabeledRow("Provider", control: providerPopup, to: stack)
+      stack.addArrangedSubview(contextBadgeLabel)
 
       languageButton.bezelStyle = .rounded
       languageButton.target = self
@@ -325,6 +337,29 @@
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
       stack.addArrangedSubview(polishContainer)
       polishContainer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+      contextCheck.target = self
+      contextCheck.action = #selector(cursorContextChanged)
+      contextInfoButton.image = NSImage(
+        systemSymbolName: "info.circle",
+        accessibilityDescription: "Cursor context provider support")
+      contextInfoButton.isBordered = false
+      contextInfoButton.imagePosition = .imageOnly
+      contextInfoButton.imageScaling = .scaleProportionallyDown
+      contextInfoButton.contentTintColor = .secondaryLabelColor
+      contextInfoButton.toolTip = "Cursor context provider support"
+      contextInfoButton.target = self
+      contextInfoButton.action = #selector(toggleCursorContextInfo(_:))
+      contextInfoButton.setContentHuggingPriority(.required, for: .horizontal)
+      let contextRow = NSStackView(views: [contextCheck, contextInfoButton])
+      contextRow.orientation = .horizontal
+      contextRow.alignment = .centerY
+      contextRow.spacing = 4
+      stack.addArrangedSubview(contextRow)
+      stack.addArrangedSubview(
+        makeMacLabel(
+          "Sends a small window of text around the cursor to providers that support it during cursor dictation. Requires Accessibility. Password fields are always skipped, and surrounding text is never saved.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
       addSeparator(to: stack)
 
@@ -505,6 +540,10 @@
       modelRow.isHidden = options.route.isLocal
       if modelField.stringValue != options.model { modelField.stringValue = options.model }
       disclosureLabel.stringValue = options.disclosure
+      let contextSupport = options.route.cursorContextSupport
+      contextBadgeLabel.stringValue = contextSupport.badge
+      contextBadgeLabel.toolTip = contextSupport.summary
+      contextCheck.state = options.cursorContext ? .on : .off
 
       baseContainer.isHidden = !usesOther
       if baseField.stringValue != options.base { baseField.stringValue = options.base }
@@ -660,6 +699,44 @@
       refreshUI()
     }
 
+    @objc private func cursorContextChanged() {
+      options.cursorContext = contextCheck.state == .on
+      message = ""
+      refreshUI()
+    }
+
+    @objc private func toggleCursorContextInfo(_ sender: NSButton) {
+      if let contextPopover, contextPopover.isShown {
+        contextPopover.performClose(sender)
+        return
+      }
+      // A transient popover closes on the same click that targets this button. Keep it closed.
+      if let closed = contextPopoverClosedAt, Date().timeIntervalSince(closed) < 0.3 {
+        contextPopoverClosedAt = nil
+        return
+      }
+      let popover = contextPopover ?? makeCursorContextPopover()
+      contextPopover = popover
+      popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+    }
+
+    func popoverWillClose(_ notification: Notification) {
+      contextPopoverClosedAt = Date()
+    }
+
+    private func makeCursorContextPopover() -> NSPopover {
+      let controller = NSViewController()
+      controller.view = MacCursorContextInfoView()
+      controller.preferredContentSize = controller.view.frame.size
+      let popover = NSPopover()
+      popover.behavior = .transient
+      popover.animates = true
+      popover.contentViewController = controller
+      popover.contentSize = controller.preferredContentSize
+      popover.delegate = self
+      return popover
+    }
+
     @objc private func editorChanged() {
       options.editor = editorPopup.indexOfSelectedItem == 0 ? .google : .compatible
       message = ""
@@ -739,6 +816,7 @@
     }
 
     @objc private func cancelTapped() {
+      contextPopover?.close()
       guard let sheet = window else { return }
       hostWindow?.endSheet(sheet)
     }
@@ -809,6 +887,7 @@
         try TransactionalCommit.run(operations: operations, rollback: rollback)
         recorder.notice = ""
         recorder.refreshAccess()
+        contextPopover?.close()
         guard let sheet = window else { return }
         hostWindow?.endSheet(sheet)
       } catch {
@@ -816,6 +895,101 @@
         message = error.localizedDescription
         refreshUI()
       }
+    }
+  }
+
+  /// Fixed-width popover content listing how each provider uses cursor context.
+  @MainActor
+  private final class MacCursorContextInfoView: NSView {
+    private static let contentWidth: CGFloat = 360
+    private static let providerWidth: CGFloat = 132
+    private static let columnSpacing: CGFloat = 12
+    private static let inset: CGFloat = 16
+
+    init() {
+      super.init(frame: .zero)
+      let detailWidth = Self.contentWidth - Self.providerWidth - Self.columnSpacing
+
+      let stack = NSStackView()
+      stack.orientation = .vertical
+      stack.alignment = .leading
+      stack.spacing = 8
+      stack.translatesAutoresizingMaskIntoConstraints = false
+
+      stack.addArrangedSubview(
+        Self.label(CursorContextInfo.title, font: .systemFont(ofSize: 13, weight: .semibold)))
+      stack.addArrangedSubview(
+        Self.label(
+          CursorContextInfo.overview, font: .systemFont(ofSize: 11),
+          color: .secondaryLabelColor, width: Self.contentWidth))
+      let cleanupNote = Self.label(
+        CursorContextInfo.cleanupNote, font: .systemFont(ofSize: 11),
+        color: .secondaryLabelColor, width: Self.contentWidth)
+      stack.addArrangedSubview(cleanupNote)
+      stack.setCustomSpacing(12, after: cleanupNote)
+
+      let separator = NSBox()
+      separator.boxType = .separator
+      separator.translatesAutoresizingMaskIntoConstraints = false
+      stack.addArrangedSubview(separator)
+      stack.setCustomSpacing(12, after: separator)
+
+      let rows: [[NSView]] = CursorContextInfo.providerRows.map { row in
+        let provider = Self.label(
+          row.provider, font: .systemFont(ofSize: 11, weight: .medium),
+          width: Self.providerWidth)
+        let support = Self.label(
+          row.support, font: .systemFont(ofSize: 11, weight: .semibold),
+          color: .controlAccentColor, width: detailWidth)
+        let detail = Self.label(
+          row.detail, font: .systemFont(ofSize: 11), color: .secondaryLabelColor,
+          width: detailWidth)
+        let cell = NSStackView(views: [support, detail])
+        cell.orientation = .vertical
+        cell.alignment = .leading
+        cell.spacing = 2
+        return [provider, cell]
+      }
+      let grid = NSGridView(views: rows)
+      grid.translatesAutoresizingMaskIntoConstraints = false
+      grid.rowSpacing = 10
+      grid.columnSpacing = Self.columnSpacing
+      grid.yPlacement = .top
+      grid.xPlacement = .leading
+      grid.column(at: 0).width = Self.providerWidth
+      grid.column(at: 1).width = detailWidth
+      stack.addArrangedSubview(grid)
+
+      addSubview(stack)
+      // The popover sizes this view from fittingSize. Trailing and bottom yield to its frame so
+      // sub-point rounding never produces an unsatisfiable layout.
+      let trailing = stack.trailingAnchor.constraint(
+        equalTo: trailingAnchor, constant: -Self.inset)
+      trailing.priority = .init(999)
+      let bottom = stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.inset)
+      bottom.priority = .init(999)
+      NSLayoutConstraint.activate([
+        stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
+        stack.topAnchor.constraint(equalTo: topAnchor, constant: Self.inset),
+        trailing, bottom,
+        stack.widthAnchor.constraint(equalToConstant: Self.contentWidth),
+        separator.widthAnchor.constraint(equalTo: stack.widthAnchor),
+      ])
+      frame.size = fittingSize
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private static func label(
+      _ text: String, font: NSFont, color: NSColor = .labelColor, width: CGFloat? = nil
+    ) -> NSTextField {
+      let field = makeMacLabel(text, font: font, color: color, wrapping: width != nil)
+      if let width {
+        field.preferredMaxLayoutWidth = width
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
+        field.widthAnchor.constraint(equalToConstant: width).isActive = true
+      }
+      return field
     }
   }
 #endif

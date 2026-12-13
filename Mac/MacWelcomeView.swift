@@ -15,6 +15,8 @@
     private var activeModelSheet: MacModelBrowserSheetController?
 
     private let providerPopup = NSPopUpButton()
+    private let contextBadgeLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
     private let languageButton = NSButton(title: "", target: nil, action: nil)
     private let baseField = NSTextField()
     private let modelToggleButton = NSButton(title: "", target: nil, action: nil)
@@ -191,6 +193,7 @@
       providerRow.addArrangedSubview(providerPopup)
       cardStack.addArrangedSubview(providerRow)
       providerRow.widthAnchor.constraint(equalTo: cardStack.widthAnchor).isActive = true
+      cardStack.addArrangedSubview(contextBadgeLabel)
 
       // Languages row
       languageButton.bezelStyle = .rounded
@@ -301,6 +304,9 @@
       if let idx = Route.allCases.firstIndex(of: draft.route) {
         providerPopup.selectItem(at: idx)
       }
+      let contextSupport = draft.route.cursorContextSupport
+      contextBadgeLabel.stringValue = contextSupport.badge
+      contextBadgeLabel.toolTip = contextSupport.summary
       let langTitle = local ? "Language" : "Languages"
       languageButton.title =
         "\(langTitle): \(MacLanguageHelper.summary(draft.languageChoices, onDevice: local))"
