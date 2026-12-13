@@ -288,3 +288,12 @@ private final class PasteAwareEditor: CursorDestination {
   #expect(!Delivery.copiedUnconfirmed.dismissesPanelImmediately)
   #expect(!Delivery.review.dismissesPanelImmediately)
 }
+
+@Test func webContentPrefersPasteWithoutAnElectronBundle() {
+  // The Teams compose box is an AXTextArea below an AXWebArea in a WebView2 host.
+  let teams = ["AXGroup", "AXGroup", "AXWebArea"]
+  #expect(Delivery.prefersPaste(electron: false, ancestorRoles: teams))
+  #expect(!Delivery.prefersPaste(electron: false, ancestorRoles: ["AXScrollArea", "AXWindow"]))
+  #expect(!Delivery.prefersPaste(electron: false, ancestorRoles: []))
+  #expect(Delivery.prefersPaste(electron: true, ancestorRoles: []))
+}

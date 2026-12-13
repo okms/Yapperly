@@ -21,6 +21,12 @@ public extension CursorDestination {
 public enum Delivery: Sendable {
   case insert, insertedAndCopied, clipboard, copiedUnconfirmed, review
   public static let defaultPasteFallback = true
+  public static let webAreaRole = "AXWebArea"
+
+  /// Electron and other web editors may acknowledge a direct write without applying it.
+  public static func prefersPaste(electron: Bool, ancestorRoles: [String]) -> Bool {
+    electron || ancestorRoles.contains(webAreaRole)
+  }
 
   /// Only a clean confirmed insertion leaves nothing for the user to read on the panel.
   public var dismissesPanelImmediately: Bool { self == .insert }

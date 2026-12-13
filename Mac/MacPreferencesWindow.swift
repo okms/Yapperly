@@ -227,7 +227,7 @@
       stack.addArrangedSubview(pasteCheck)
       stack.addArrangedSubview(
         makeMacLabel(
-          "Uses ⌘V in the original text field for Electron apps such as T3 Code, or when other apps reject direct insertion. After a confirmed paste, Yapperly restores the previous clipboard when it can read it and you haven’t copied something else.",
+          "Uses ⌘V in the original text field for web and Electron editors such as Teams and T3 Code, or when other apps reject direct insertion. After a confirmed paste, Yapperly restores the previous clipboard when it can read it and you haven’t copied something else.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
       soundCheck.target = self

@@ -233,7 +233,7 @@
     let bundleID: String?
     /// Bounded surrounding text, captured only when the user opted in. Never persisted.
     let cursorContext: CursorContext?
-    private let prefersPaste: Bool
+    private let bundlesElectron: Bool
     private let isPasteableRole: Bool
     private let pid: pid_t?
     private let field: AXUIElement?
@@ -253,17 +253,17 @@
       if let bundleURL = app?.bundleURL {
         let path = bundleURL.path
         if let cached = Self.electronCache[path] {
-          prefersPaste = cached
+          bundlesElectron = cached
         } else {
           let isElectron = FileManager.default.fileExists(
             atPath: bundleURL.appendingPathComponent(
               "Contents/Frameworks/Electron Framework.framework"
             ).path)
           Self.electronCache[path] = isElectron
-          prefersPaste = isElectron
+          bundlesElectron = isElectron
         }
       } else {
-        prefersPaste = false
+        bundlesElectron = false
       }
       bundleID = app?.bundleIdentifier
       pid = app?.processIdentifier
@@ -442,13 +442,35 @@
         current: check.isSecure ? nil : check.state)
     }
 
+    /// Roles above the field, nearest first, ending at the first web area or window.
+    private var ancestorRoles: [String] {
+      guard var element = field else { return [] }
+      var roles: [String] = []
+      // Web editors can sit dozens of groups below their web area.
+      for _ in 0..<64 {
+        guard let parent = Self.attribute(kAXParentAttribute, of: element),
+          CFGetTypeID(parent) == AXUIElementGetTypeID()
+        else { break }
+        element = parent as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        guard let role = Self.attribute(kAXRoleAttribute, of: element) as? String else { break }
+        roles.append(role)
+        if [Delivery.webAreaRole, kAXWindowRole, kAXApplicationRole].contains(role) { break }
+      }
+      return roles
+    }
+
     func deliver(_ text: String) async -> Delivery {
       originalCount = board.changeCount
       insertionAttempted = false
       let verdict = destination
+      // Skip the ancestor walk unless a paste could follow.
+      let preferPaste =
+        verdict == .insert && isPasteableRole && MacAccess.pasteFallback
+        && Delivery.prefersPaste(
+          electron: bundlesElectron, ancestorRoles: bundlesElectron ? [] : ancestorRoles)
       return await verdict.perform(
-        text, to: self, allowPaste: MacAccess.pasteFallback,
-        preferPaste: prefersPaste && isPasteableRole && verdict == .insert)
+        text, to: self, allowPaste: MacAccess.pasteFallback, preferPaste: preferPaste)
     }
 
     func requestInsertion(_ text: String) -> Bool {

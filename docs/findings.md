@@ -101,6 +101,10 @@ T3 Code Nightly exposes a focused AXTextArea with writable AXSelectedText, a sel
 
 A controlled blank-composer test in T3 Code Nightly reproduced the failure. AXSelectedText returned success without changing the field. A targeted ⌘V inserted the exact 12-unit sample and moved the caret from 0 to 12, while the character count went from 1 to 12. The empty editor therefore reported one extra unit. Confirmation accepts this discrepancy only with exact range and caret evidence.
 
+### Web view cursor delivery
+
+Microsoft Teams on macOS 27.2 is a native host around WebView2 and bundles no Electron framework, so the Electron heuristic did not apply. Its compose box is a focused AXTextArea below an AXWebArea with writable AXSelectedText. A controlled write returned success immediately and left the selection and character count unchanged a second later. That acknowledged write suppressed the paste fallback, and the take ended as an unconfirmed copy. Prefer one paste for any eligible field below a web area. This also covers browsers, where direct writes were not tested.
+
 Rapid Mac shortcut toggles can reach finalization with zero microphone frames. Previously that could produce an empty batch error or a Live finalization timeout. A rolling waveform alone cannot rule out speech earlier in a take, so retain one signal flag until stop. A preview overrides the shortcut discard heuristic.
 
 The old microphone loop forwarded every frame and opened Live before any signal. A local energy threshold can suppress digital silence but cannot distinguish room noise or a recording chime from speech. Live still adds up to 400 ms of final padding after an active take for providers that rely on endpointing, while OpenAI Live commits manually without appending extra silent frames. Long periods without writes may be subject to provider idle limits. [Spokenly release notes](https://spokenly.app/releases/macos) mention optional VAD trimming without specifying per-provider behavior. [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing/) separates input audio from output text.
