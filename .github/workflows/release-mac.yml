@@ -53,6 +53,10 @@ jobs:
           [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]]
           [[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == org.yapperly.Yapperly ]]
           [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "${TAG#v}" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(plutil -extract YapperBuildChannel raw "$app/Contents/Info.plist")" == public ]]
+            [[ "$(cat "$app/Contents/Resources/Revision.txt")" == "$GITHUB_SHA" ]]
+          fi
       - name: Publish
         if: github.event_name == 'push'
         run: gh release edit "$TAG" --draft=false --latest

@@ -32,5 +32,7 @@
 	<string>Yapperly records audio for dictation when you choose to start.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Yapperly uses Apple Speech for on-device transcription.</string>
+	<key>YapperBuildChannel</key>
+	<string>$(YAPPER_BUILD_CHANNEL)</string>
 </dict>
 </plist>

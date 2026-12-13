@@ -10,7 +10,8 @@ enum BuildIdentity {
         return buildVersion(
             version: app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?",
             build: app.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?",
-            revision: revision
+            revision: revision,
+            channel: app.object(forInfoDictionaryKey: "YapperBuildChannel") as? String
         )
     }()
 }

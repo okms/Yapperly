@@ -34,8 +34,10 @@ auth=(-allowProvisioningUpdates -authenticationKeyPath "$key"
 archive="$work/Yapperly.xcarchive"
 xcodebuild -quiet -project Yapperly.xcodeproj -scheme YapperlyPhone \
   -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" \
-  "${auth[@]}" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$expected_build" archive
+  "${auth[@]}" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$expected_build" YAPPER_BUILD_CHANNEL=testflight archive
 app="$archive/Products/Applications/Yapperly.app"
+[[ "$(plutil -extract YapperBuildChannel raw "$app/Info.plist")" == testflight ]]
+[[ "$(cat "$app/Revision.txt")" == "$(git rev-parse HEAD)" ]]
 for bundle in "$app" "$app"/PlugIns/*.appex; do
   version=$(plutil -extract CFBundleShortVersionString raw "$bundle/Info.plist")
   build=$(plutil -extract CFBundleVersion raw "$bundle/Info.plist")

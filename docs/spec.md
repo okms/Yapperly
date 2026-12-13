@@ -49,7 +49,7 @@ Mac cursor dictation and iOS/iPadOS cloud microphone dictation (in both the main
 
 ## Build identification
 
-The phone studio, Mac studio, Mac settings and status menu show the marketing version, first six hexadecimal characters of the Git commit and Apple build number, for example `0.4.0-abcdef (16)`. Without a revision, the label reads `0.4.0 (16)`. Local edits after the commit do not change the identifier.
+The phone studio, Mac studio, Mac settings and status menu show the marketing version and six Git characters when available. Direct installs use `0.4.0-abcdef (Dev)` even for Release builds. A star after the hash marks a dirty checkout, including staged or untracked files. TestFlight shows the archived Apple build number, e.g. `0.4.0-abcdef (34)`. Public Mac releases show `0.4.0-abcdef`. The label never changes the bundle version or build number.
 
 ## Mac updates
 

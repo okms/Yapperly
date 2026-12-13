@@ -169,3 +169,7 @@ The shared Xcode schemes resolve HEAD before the sandboxed resource step. The Ma
 ## Mac distribution
 
 The public download follows the latest GitHub release with a Yapperly-macOS.zip asset. A commit to main alone does not publish a Mac binary. The release workflow checks the signed and notarized ZIP before publishing the version tag’s draft.
+
+## Distribution labels
+
+Debug versus Release and the signing certificate cannot distinguish local release builds from distribution. The app targets default to development. The TestFlight and notarized Mac archive scripts override YAPPER_BUILD_CHANNEL and verify the archived channel and revision. For local source snapshots without Git metadata, set YAPPER_REVISION to the base SHA with a trailing * for local edits.

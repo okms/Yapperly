@@ -22,11 +22,13 @@ cd "$out/src"
 swift test
 xcodebuild -quiet -project Yapperly.xcodeproj -scheme YapperlyMac -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$out/build" \
-  -archivePath "$out/Mac.xcarchive" DEVELOPMENT_TEAM="$team" YAPPER_REVISION="$commit" -allowProvisioningUpdates archive
+  -archivePath "$out/Mac.xcarchive" DEVELOPMENT_TEAM="$team" YAPPER_REVISION="$commit" YAPPER_BUILD_CHANNEL=public -allowProvisioningUpdates archive
 cd "$out"
 app=Yapperly.app
 info="Mac.xcarchive/Products/Applications/$app/Contents/Info.plist"
 [[ "$(plutil -extract CFBundleShortVersionString raw "$info")" == "$version" ]] || { echo "Version mismatch."; exit 1; }
+[[ "$(plutil -extract YapperBuildChannel raw "$info")" == public ]]
+[[ "$(cat "$(dirname "$info")/Resources/Revision.txt")" == "$commit" ]]
 plutil -create xml1 export.plist
 plutil -insert method -string developer-id export.plist
 plutil -insert destination -string upload export.plist

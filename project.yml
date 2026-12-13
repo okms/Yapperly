@@ -14,6 +14,7 @@ settings:
     MARKETING_VERSION: 0.4.0
     CURRENT_PROJECT_VERSION: 16
     CODE_SIGN_STYLE: Automatic
+    YAPPER_BUILD_CHANNEL: development
     YAPPER_PREFIX: org.yapperly
     SHARED_GROUP: group.$(YAPPER_PREFIX).Yapperly
     ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -98,6 +99,7 @@ targets:
     info:
       path: Config/Mac.plist
       properties:
+        YapperBuildChannel: $(YAPPER_BUILD_CHANNEL)
         CFBundleIconFile: AppIcon
         NSBonjourServices: ["_yapperly._tcp"]
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -142,6 +144,7 @@ targets:
     info:
       path: Config/Phone.plist
       properties:
+        YapperBuildChannel: $(YAPPER_BUILD_CHANNEL)
         CFBundleDisplayName: Yapperly
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -225,6 +228,9 @@ schemes:
             revision="$YAPPER_REVISION"
             if [ -z "$revision" ] && [ -e "$SRCROOT/.git" ]; then
               revision=$(git -C "$SRCROOT" rev-parse --verify HEAD)
+              if [ -n "$(git -C "$SRCROOT" status --porcelain --untracked-files=normal)" ]; then
+                revision="$revision*"
+              fi
             fi
             printf '%s\n' "$revision" > "$PROJECT_TEMP_DIR/Revision.txt"
       targets:
