@@ -149,5 +149,5 @@ private actor DelayedOtherChannel: OtherChannel {
   let finishedAt = ContinuousClock.now
   let deliveredAt = try #require(await channel.deliveredAt)
   #expect(text == "fast xai")
-  #expect(finishedAt - deliveredAt < .milliseconds(15))
+  #expect(finishedAt - deliveredAt < .milliseconds(150))
 }

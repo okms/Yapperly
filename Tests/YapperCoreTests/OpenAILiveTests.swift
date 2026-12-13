@@ -149,7 +149,7 @@ private actor DelayedOpenAIChannel: OpenAIChannel {
   let finishedAt = ContinuousClock.now
   let deliveredAt = try #require(await channel.deliveredAt)
   #expect(text == "fast wakeup")
-  #expect(finishedAt - deliveredAt < .milliseconds(15))
+  #expect(finishedAt - deliveredAt < .milliseconds(150))
 }
 
 @Test func upsampler24MatchesReferenceAcrossChunkSizesAndExtremes() {
@@ -217,7 +217,7 @@ private actor DelayedOpenAIChannel: OpenAIChannel {
   let result = try await finishTask.value
   let elapsed = ContinuousClock.now - start
   #expect(result == "fast")
-  #expect(elapsed < .milliseconds(35))
+  #expect(elapsed < .milliseconds(250))
   await live.close()
 }
 

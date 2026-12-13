@@ -16,8 +16,18 @@ r=[r for r in json.load(sys.stdin)["runtimes"]
 matching=[x for x in r if ver(x["version"])<=sdk] or r
 print(max(matching,key=lambda x:ver(x["version"]))["identifier"])' "$device" "$sdk")
 sim=$(xcrun simctl create YapperlyConsentTest "$device" "$runtime")
-trap 'xcrun simctl shutdown "$sim" >/dev/null 2>&1 || true; xcrun simctl delete "$sim"' EXIT
+result=$(mktemp -d "${TMPDIR:-/tmp}/yapperly-onboarding.XXXXXXXX")/result.xcresult
+cleanup() {
+  xcrun simctl shutdown "$sim" >/dev/null 2>&1 || true
+  xcrun simctl delete "$sim" >/dev/null 2>&1 || true
+  rm -rf "$(dirname "$result")"
+}
+trap cleanup EXIT
 xcrun simctl boot "$sim"
-xcodebuild -quiet -project Yapperly.xcodeproj -scheme Onboarding \
+xcrun simctl bootstatus "$sim" -b
+if ! xcodebuild -quiet -project Yapperly.xcodeproj -scheme Onboarding \
   -destination "platform=iOS Simulator,id=$sim" -derivedDataPath ".build/UITest-${DEVICE_TYPE:-phone}" \
-  -parallel-testing-enabled NO YAPPER_PREFIX=org.yapperly.qa "$@" test
+  -resultBundlePath "$result" -parallel-testing-enabled NO YAPPER_PREFIX=org.yapperly.qa "$@" test; then
+  xcrun xcresulttool get test-results summary --path "$result" >&2 || true
+  exit 1
+fi

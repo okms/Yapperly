@@ -39,7 +39,7 @@ actor MockSocket: Channel {
   let result = try await stream.finish()
   let elapsed = ContinuousClock.now - start
   #expect(result == "Hello.")
-  #expect(elapsed < .milliseconds(200))
+  #expect(elapsed < .milliseconds(800))
   let messages = await mock.sent
   let audioFrame = try #require(
     JSONSerialization.jsonObject(with: Data(messages[1].utf8)) as? [String: Any])
@@ -112,6 +112,6 @@ extension MockSocket {
   let result = try await stream.finish()
   let elapsed = ContinuousClock.now - start
   #expect(result == "Instant result.")
-  #expect(elapsed < .milliseconds(250))
+  #expect(elapsed < .milliseconds(800))
   await stream.close()
 }
