@@ -39,6 +39,9 @@ public actor StreamSession {
   private var failure: Error?
   private var lastUpdate: ContinuousClock.Instant = .now
   private var turnCompleted = false
+  private var finishWaiter: CheckedContinuation<String, Error>?
+  private var finishTimeout: Task<Void, Never>?
+  private var settleTimer: Task<Void, Never>?
   private enum Phase { case new, connecting, active, finishing, closed }
   private var phase = Phase.new
 
@@ -87,14 +90,21 @@ public actor StreamSession {
     lastUpdate = .now
     if event == .turnComplete {
       turnCompleted = true
+      if phase == .finishing, !transcript.text.isEmpty, transcript.draft.isEmpty {
+        resolveFinish(.success(transcript.text))
+      }
       return
     }
     turnCompleted = false
     transcript.accept(event)
     update(transcript)
+    if phase == .finishing { scheduleSettleIfReady() }
   }
   private func failed(_ error: Error) {
-    if phase == .active || phase == .finishing { failure = error }
+    if phase == .active || phase == .finishing {
+      failure = error
+      resolveFinish(.failure(error))
+    }
   }
 
   public func write(_ pcm: Data) async throws {
@@ -112,24 +122,71 @@ public actor StreamSession {
     if let failure { throw failure }
     phase = .finishing
     try await channel.send(#"{"realtimeInput":{"audioStreamEnd":true}}"#)
-    let end = ContinuousClock.now
-    // Return immediately if the provider signals turnComplete; otherwise allow a quiet settle window.
-    while ContinuousClock.now - end < timeout {
-      guard phase == .finishing else { throw CancellationError() }
-      if let failure { throw failure }
-      if !transcript.text.isEmpty && transcript.draft.isEmpty {
-        if turnCompleted || ContinuousClock.now - max(end, lastUpdate) > .milliseconds(1200) {
-          return transcript.text
-        }
-      }
-      try await Task.sleep(for: .milliseconds(25))
+    if let failure { throw failure }
+    if turnCompleted && !transcript.text.isEmpty && transcript.draft.isEmpty {
+      return transcript.text
     }
-    throw Problem("No final transcription arrived. Check the connection and retry.", reason: .finalTimeout)
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        if phase != .finishing {
+          continuation.resume(throwing: CancellationError())
+          return
+        }
+        if let failure {
+          continuation.resume(throwing: failure)
+          return
+        }
+        if turnCompleted && !transcript.text.isEmpty && transcript.draft.isEmpty {
+          continuation.resume(returning: transcript.text)
+          return
+        }
+        finishWaiter = continuation
+        finishTimeout = Task { [weak self, timeout] in
+          do { try await Task.sleep(for: timeout) } catch { return }
+          await self?.resolveFinish(
+            .failure(
+              Problem(
+                "No final transcription arrived. Check the connection and retry.",
+                reason: .finalTimeout)))
+        }
+        scheduleSettleIfReady()
+      }
+    } onCancel: {
+      Task { await self.resolveFinish(.failure(CancellationError())) }
+    }
+  }
+
+  private func scheduleSettleIfReady() {
+    settleTimer?.cancel()
+    settleTimer = nil
+    guard phase == .finishing, finishWaiter != nil, !transcript.text.isEmpty, transcript.draft.isEmpty
+    else { return }
+    // Some transcription sessions never emit a separate turnComplete; wait for a quiet window.
+    settleTimer = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+      await self?.finishIfSettled()
+    }
+  }
+
+  private func finishIfSettled() {
+    guard phase == .finishing, !transcript.text.isEmpty, transcript.draft.isEmpty else { return }
+    resolveFinish(.success(transcript.text))
+  }
+
+  private func resolveFinish(_ result: Result<String, Error>) {
+    finishTimeout?.cancel()
+    finishTimeout = nil
+    settleTimer?.cancel()
+    settleTimer = nil
+    guard let waiter = finishWaiter else { return }
+    finishWaiter = nil
+    waiter.resume(with: result)
   }
 
   public func close() async {
     guard phase != .closed else { return }
     phase = .closed
+    resolveFinish(.failure(CancellationError()))
     reader?.cancel()
     reader = nil
     await channel.close()

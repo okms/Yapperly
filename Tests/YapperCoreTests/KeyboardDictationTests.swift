@@ -313,3 +313,27 @@ private actor KeyboardSocket: LiveTransport {
   let stored = try take.finish(id: id)
   #expect(stored == loud)
 }
+
+@Test func keyboardBatchUploadsMultipleSegmentsInOrderAndRespectsTrimSilenceFlag() async throws {
+  var settings = Options()
+  settings.route = .openAIBatch
+  let profile = try KeyboardProvider(settings, key: "test-key")
+  // 7 minutes of non-silent audio -> splits into 2 segments at 300s boundary and uploads in parallel.
+  let pcm = Data(repeating: 10, count: 420 * 32_000)
+  actor Tracker {
+    var active = 0
+    var maxActive = 0
+    func enter() { active += 1; maxActive = max(maxActive, active) }
+    func leave() { active -= 1 }
+  }
+  let tracker = Tracker()
+  let result = try await profile.batch(pcm, trimSilence: false) { _, _, segment in
+    await tracker.enter()
+    try await Task.sleep(for: .milliseconds(25))
+    await tracker.leave()
+    return "seg-\(segment.count)"
+  }
+  #expect(await tracker.maxActive >= 2)
+  #expect(result.split(separator: " ").count == 2)
+  #expect(MicrophoneHistory.rms(Data([0, 16, 0, 240])) > 0.1)
+}

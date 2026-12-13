@@ -17,6 +17,7 @@ public enum Client {
     config.httpCookieStorage = nil
     config.urlCache = nil
     config.timeoutIntervalForRequest = 60
+    config.timeoutIntervalForResource = 120
     return URLSession(configuration: config, delegate: DirectOnly(), delegateQueue: nil)
   }()
 

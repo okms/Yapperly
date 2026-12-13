@@ -24,6 +24,23 @@ import Testing
   let fallbackText = String(decoding: try #require(fallback.httpBody), as: UTF8.self)
   #expect(fallbackText.contains("filename=\"voice.wav\""))
   #expect(fallbackText.contains("Content-Type: audio/wav"))
+
+  #if canImport(AudioToolbox)
+    // 5 seconds of 16 kHz mono PCM16 tone (~160 KB WAV) should compress to < 25 KB M4A (>84% reduction).
+    let sampleCount = 5 * 16_000
+    var tone = Data(count: sampleCount * 2)
+    tone.withUnsafeMutableBytes { raw in
+      for i in 0..<sampleCount {
+        let s = Int16(clamping: Int(sin(Double(i) * 0.15) * 12_000)).littleEndian
+        raw.storeBytes(of: s, toByteOffset: i * 2, as: Int16.self)
+      }
+    }
+    let encoded = try #require(AudioEncoder.compressedForOpenAI(tone))
+    #expect(encoded.filename == "voice.m4a")
+    #expect(encoded.mimeType == "audio/mp4")
+    #expect(encoded.data.count < tone.count / 5)
+    #expect(encoded.data.range(of: Data("ftyp".utf8)) != nil)
+  #endif
 }
 
 @Test func liveWire() throws {

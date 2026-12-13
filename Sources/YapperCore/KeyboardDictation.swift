@@ -167,18 +167,50 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
     }
   }
 
-  public func batch(_ pcm: Data, send: @Sendable (Options, String, Data) async throws -> String = {
-    try await Client.batch($0, key: $1, pcm: $2)
-  }) async throws -> String {
+  public func batch(
+    _ pcm: Data,
+    trimSilence: Bool = true,
+    send: @escaping @Sendable (Options, String, Data) async throws -> String = {
+      try await Client.batch($0, key: $1, pcm: $2)
+    }
+  ) async throws -> String {
     guard !requiresSpeechAssets, !options.route.isLive, !pcm.isEmpty, pcm.count.isMultiple(of: 2)
     else { throw KeyboardNotice.audio }
-    let trimmed = PauseFilter.trim(pcm)
-    guard !trimmed.isEmpty else { throw KeyboardNotice.noSpeech }
-    var parts = [String]()
-    for range in AudioSegments.ranges(in: trimmed, seconds: 300) {
+    let payload = trimSilence ? PauseFilter.trim(pcm) : pcm
+    guard !payload.isEmpty else { throw KeyboardNotice.noSpeech }
+    let ranges = AudioSegments.ranges(in: payload, seconds: 300)
+    if ranges.count == 1 {
       try Task.checkCancellation()
-      parts.append(try await send(options, key, trimmed[range]))
+      return try await send(options, key, payload[ranges[0]])
     }
-    return parts.joined(separator: " ")
+    let maxConcurrent = 3
+    let options = self.options
+    let key = self.key
+    var results = Array(repeating: "", count: ranges.count)
+    try await withThrowingTaskGroup(of: (Int, String).self) { group in
+      var nextIndex = 0
+      for _ in 0..<min(maxConcurrent, ranges.count) {
+        let index = nextIndex
+        let slice = payload[ranges[index]]
+        nextIndex += 1
+        group.addTask {
+          try Task.checkCancellation()
+          return (index, try await send(options, key, slice))
+        }
+      }
+      while let (index, text) = try await group.next() {
+        results[index] = text
+        if nextIndex < ranges.count {
+          let index = nextIndex
+          let slice = payload[ranges[index]]
+          nextIndex += 1
+          group.addTask {
+            try Task.checkCancellation()
+            return (index, try await send(options, key, slice))
+          }
+        }
+      }
+    }
+    return results.joined(separator: " ")
   }
 }

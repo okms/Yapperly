@@ -30,7 +30,7 @@ public struct MicrophoneHistory: Sendable {
   }
 
   /// Signed little-endian 16-bit mono audio, including unaligned Data slices.
-  static func rms(_ pcm: Data) -> Float {
+  public static func rms(_ pcm: Data) -> Float {
     pcm.withUnsafeBytes { bytes in
       let samples = bytes.count / 2
       guard samples > 0 else { return 0 }
