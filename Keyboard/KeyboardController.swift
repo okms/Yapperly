@@ -36,6 +36,7 @@ import YapperCore
   private var work: Task<Void, Never>?
   private var stopCapture: (() -> Void)?
   private var take = KeyboardTake()
+  private var takeContext: CursorContext?
   private var batchFilter = PauseFilter()
   private var current: Handoff?
   private var message: String?
@@ -631,6 +632,7 @@ import YapperCore
 
   private func reset(_ reason: KeyboardNotice? = nil) {
     take.cancel()
+    takeContext = nil
     batchFilter = PauseFilter()
     meter.clear()
     displayPreview("")
@@ -664,7 +666,7 @@ import YapperCore
   }
 
   @available(iOS 26.0, *)
-  private func startLiveStream(_ provider: KeyboardProvider, id: UUID) {
+  private func startLiveStream(_ provider: KeyboardProvider, id: UUID, context: CursorContext?) {
     let (frames, sink) = AsyncThrowingStream<Data, Error>.makeStream(
       bufferingPolicy: .bufferingOldest(256))
     liveInput = sink
@@ -684,7 +686,7 @@ import YapperCore
           updateSink.finish()
           listener.cancel()
         }
-        let result = try await provider.stream(frames, using: socket) { update in
+        let result = try await provider.stream(frames, using: socket, context: context) { update in
           updateSink.yield(update)
         }
         self?.deliver(result, id: id)
@@ -700,6 +702,7 @@ import YapperCore
   @available(iOS 26.0, *)
   private func start() {
     message = nil
+    takeContext = nil
     batchFilter = PauseFilter()
     do {
       let revision = displayedRevision
@@ -709,6 +712,14 @@ import YapperCore
       let id = try take.start(document: textDocumentProxy.documentIdentifier,
         fullAccess: hasFullAccess, hostBusy: Bridge.read() != nil, streaming: selected.options.route.isLive)
       provider = selected
+      if selected.options.cursorContext, textDocumentProxy.isSecureTextEntry != true {
+        let ctx = CursorContext(
+          before: textDocumentProxy.documentContextBeforeInput ?? "",
+          after: textDocumentProxy.documentContextAfterInput ?? "")
+        takeContext = ctx.isEmpty ? nil : ctx
+      } else {
+        takeContext = nil
+      }
       if selected.requiresSpeechAssets {
         work = Task { [weak self] in
           do {
@@ -724,7 +735,7 @@ import YapperCore
         }
       } else {
         if selected.options.route.isLive {
-          startLiveStream(selected, id: id)
+          startLiveStream(selected, id: id, context: takeContext)
         }
         startCapture(id: id)
       }
@@ -794,13 +805,15 @@ import YapperCore
       refresh()
       guard take.id == id else { return }
       Bridge.keyboardNotice = .transcribing
+      let context = takeContext
       work = Task { [weak self] in
         do {
           let text: String
           if provider.requiresSpeechAssets {
-            text = try await KeyboardSpeech.transcribe(pcm, locale: Self.locale(provider))
+            text = try await KeyboardSpeech.transcribe(
+              pcm, locale: Self.locale(provider), context: context)
           } else {
-            text = try await provider.batch(pcm, trimSilence: false)
+            text = try await provider.batch(pcm, trimSilence: false, context: context)
           }
           self?.deliver(text, id: id)
         } catch {
@@ -828,6 +841,7 @@ import YapperCore
       return
     }
     batchFilter = PauseFilter()
+    takeContext = nil
     provider = nil
     work = nil
     Bridge.keyboardNotice = nil

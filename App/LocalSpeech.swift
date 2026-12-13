@@ -34,7 +34,8 @@ enum LocalSpeech {
     }
     let request = SFSpeechAudioBufferRecognitionRequest()
     request.requiresOnDeviceRecognition = true
-    if !terms.isEmpty { request.contextualStrings = Array(terms.prefix(100)) }
+    let hints = CursorContext.speechKeyterms(for: nil, extra: terms, limit: 100)
+    if !hints.isEmpty { request.contextualStrings = hints }
     // Stream 1-second chunks instead of allocating one monolithic AVAudioPCMBuffer for the whole take.
     let chunkFrames = 16_000
     var offset = 0
@@ -129,7 +130,8 @@ enum LocalSpeech {
     }
     let request = SFSpeechURLRecognitionRequest(url: url)
     request.requiresOnDeviceRecognition = true
-    if !terms.isEmpty { request.contextualStrings = Array(terms.prefix(100)) }
+    let hints = CursorContext.speechKeyterms(for: nil, extra: terms, limit: 100)
+    if !hints.isEmpty { request.contextualStrings = hints }
     return try await recognize(recognizer, request: request, timeout: .seconds(7_200))
   }
 
