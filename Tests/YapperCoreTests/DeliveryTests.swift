@@ -236,3 +236,47 @@ private final class Editor: CursorDestination {
   let unmoved = CursorState(selection: blank.selection, count: 4)
   #expect(!blank.confirms("test", after: unmoved, inserted: "test"))
 }
+
+@MainActor
+private final class PasteAwareEditor: CursorDestination {
+  var acceptsDirect = false
+  var confirms = true
+  var clipboard = "previous"
+  var confirmFlags = [Bool]()
+
+  func requestInsertion(_ text: String) -> Bool { acceptsDirect }
+  func confirmInsertion(_ text: String) async -> Bool {
+    Issue.record("Expected paste-aware confirmInsertion(_:afterPaste:) to be called directly")
+    return false
+  }
+  func confirmInsertion(_ text: String, afterPaste: Bool) async -> Bool {
+    confirmFlags.append(afterPaste)
+    return confirms
+  }
+  func copy(_ text: String, forPaste: Bool) -> Bool {
+    clipboard = text
+    return true
+  }
+  func requestPaste(_ text: String) -> Bool { text == clipboard }
+  func ownsCopy(_ text: String) -> Bool { clipboard == text }
+  func restoreClipboard() { clipboard = "previous" }
+}
+
+@MainActor @Test func deliveryPassesPasteContextToConfirmationAndKeepsDefaultForwarding() async {
+  let direct = PasteAwareEditor()
+  direct.acceptsDirect = true
+  #expect(await Delivery.insert.perform("hello", to: direct, allowPaste: true) == .insert)
+  #expect(direct.confirmFlags == [false])
+
+  let pasted = PasteAwareEditor()
+  pasted.acceptsDirect = false
+  #expect(await Delivery.insert.perform("world", to: pasted, allowPaste: true) == .insert)
+  #expect(pasted.confirmFlags == [true])
+
+  // Existing conformers that only implement confirmInsertion(_:) continue to work via default forwarding.
+  let legacy = Editor()
+  legacy.acceptsDirect = false
+  legacy.confirms = true
+  #expect(await Delivery.insert.perform("compat", to: legacy, allowPaste: true) == .insert)
+  #expect(legacy.attempts == ["insert", "prepare", "paste", "verify", "restore"])
+}

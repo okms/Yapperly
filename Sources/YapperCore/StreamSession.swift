@@ -38,6 +38,9 @@ public actor StreamSession {
   private var reader: Task<Void, Never>?
   private var failure: Error?
   private var lastUpdate: ContinuousClock.Instant = .now
+  private var turnCompleted = false
+  private var finishWaiter: CheckedContinuation<Void, Never>?
+  private var finishTimer: Task<Void, Never>?
   private enum Phase { case new, connecting, active, finishing, closed }
   private var phase = Phase.new
 
@@ -84,38 +87,91 @@ public actor StreamSession {
   private func accept(_ event: Event, _ update: @Sendable (Transcript) -> Void) {
     guard phase == .active || phase == .finishing, event != .other else { return }
     lastUpdate = .now
-    transcript.accept(event)
-    update(transcript)
+    if event == .turnComplete {
+      turnCompleted = true
+    } else {
+      turnCompleted = false
+      transcript.accept(event)
+      update(transcript)
+    }
+    wakeFinish()
   }
   private func failed(_ error: Error) {
-    if phase == .active || phase == .finishing { failure = error }
+    if phase == .active || phase == .finishing {
+      failure = error
+      wakeFinish()
+    }
+  }
+
+  private func wakeFinish() {
+    finishTimer?.cancel()
+    finishTimer = nil
+    finishWaiter?.resume()
+    finishWaiter = nil
+  }
+
+  private func waitForSignal(until wakeTime: ContinuousClock.Instant) async throws {
+    try Task.checkCancellation()
+    defer {
+      finishTimer?.cancel()
+      finishTimer = nil
+    }
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        if Task.isCancelled || phase != .finishing {
+          continuation.resume()
+          return
+        }
+        finishWaiter = continuation
+        finishTimer = Task { [weak self] in
+          try? await Task.sleep(until: wakeTime, clock: .continuous)
+          guard !Task.isCancelled else { return }
+          await self?.wakeFinish()
+        }
+      }
+    } onCancel: {
+      Task { await self.wakeFinish() }
+    }
+    try Task.checkCancellation()
   }
 
   public func write(_ pcm: Data) async throws {
     if let failure { throw failure }
     guard phase == .active else { throw Problem("Live connection unavailable.") }
-    let audio = ["mimeType": "audio/pcm;rate=16000", "data": pcm.base64EncodedString()]
-    try await channel.send(Wire.json(["realtimeInput": ["audio": audio]]))
+    let frame =
+      #"{"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":""#
+      + pcm.base64EncodedString() + #""}}}"#
+    try await channel.send(frame)
   }
 
   public func finish() async throws -> String {
     guard phase == .active else { throw Problem("Live connection unavailable.") }
     if let failure { throw failure }
     phase = .finishing
-    try await channel.send(Wire.json(["realtimeInput": ["audioStreamEnd": true]]))
+    try await channel.send(#"{"realtimeInput":{"audioStreamEnd":true}}"#)
     let end = ContinuousClock.now
-    // Some transcription sessions never emit a separate turnComplete.
-    while ContinuousClock.now - end < timeout {
+    let deadline = end + timeout
+    // Return immediately once turnComplete arrives; otherwise keep the 1.2s quiet-window fallback.
+    while true {
       guard phase == .finishing else { throw CancellationError() }
       if let failure { throw failure }
-      if !transcript.text.isEmpty && transcript.draft.isEmpty
-        && ContinuousClock.now - max(end, lastUpdate) > .milliseconds(1200)
-      {
-        return transcript.text
+      let now = ContinuousClock.now
+      if !transcript.text.isEmpty && transcript.draft.isEmpty {
+        if turnCompleted { return transcript.text }
+        let quietDeadline = max(end, lastUpdate) + .milliseconds(1200)
+        if now >= quietDeadline { return transcript.text }
       }
-      try await Task.sleep(for: .milliseconds(50))
+      if now >= deadline {
+        throw Problem(
+          "No final transcription arrived. Check the connection and retry.", reason: .finalTimeout)
+      }
+      var nextWake = deadline
+      if !transcript.text.isEmpty && transcript.draft.isEmpty {
+        let quietDeadline = max(end, lastUpdate) + .milliseconds(1200)
+        if quietDeadline < nextWake { nextWake = quietDeadline }
+      }
+      try await waitForSignal(until: nextWake)
     }
-    throw Problem("No final transcription arrived. Check the connection and retry.", reason: .finalTimeout)
   }
 
   public func close() async {
@@ -123,6 +179,7 @@ public actor StreamSession {
     phase = .closed
     reader?.cancel()
     reader = nil
+    wakeFinish()
     await channel.close()
   }
 }

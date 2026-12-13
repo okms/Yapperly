@@ -5,10 +5,17 @@ import Foundation
   /// False means the edit was rejected and another method may be attempted safely.
   func requestInsertion(_ text: String) -> Bool
   func confirmInsertion(_ text: String) async -> Bool
+  func confirmInsertion(_ text: String, afterPaste: Bool) async -> Bool
   func copy(_ text: String, forPaste: Bool) -> Bool
   func requestPaste(_ text: String) -> Bool
   func ownsCopy(_ text: String) -> Bool
   func restoreClipboard()
+}
+
+public extension CursorDestination {
+  func confirmInsertion(_ text: String, afterPaste: Bool) async -> Bool {
+    await confirmInsertion(text)
+  }
 }
 
 public enum Delivery: Sendable {
@@ -30,13 +37,13 @@ public enum Delivery: Sendable {
     else { return .review }
 
     let sentEdit = self == .insert && !(preferPaste && allowPaste) && target.requestInsertion(text)
-    if sentEdit, await target.confirmInsertion(text) { return .insert }
+    if sentEdit, await target.confirmInsertion(text, afterPaste: false) { return .insert }
 
     // An acknowledged or timed-out write may still land later. Never duplicate it.
     let tryPaste = self == .insert && !sentEdit && allowPaste
     guard !Task.isCancelled, target.copy(text, forPaste: tryPaste) else { return .review }
     let sentPaste = tryPaste && target.ownsCopy(text) && target.requestPaste(text)
-    if sentPaste, await target.confirmInsertion(text) {
+    if sentPaste, await target.confirmInsertion(text, afterPaste: true) {
       if target.ownsCopy(text) {
         target.restoreClipboard()
         if target.ownsCopy(text) { return .insertedAndCopied }

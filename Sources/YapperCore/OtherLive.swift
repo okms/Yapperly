@@ -4,8 +4,17 @@ import Foundation
   import FoundationNetworking
 #endif
 
-private final class OtherSocket: Sendable {
+protocol OtherChannel: Sendable {
+  func send(_ message: URLSessionWebSocketTask.Message) async throws
+  func receive() async throws -> URLSessionWebSocketTask.Message
+  func ping() async throws
+  var closeCode: URLSessionWebSocketTask.CloseCode { get }
+  func close()
+}
+
+private final class OtherSocket: OtherChannel {
   let task: URLSessionWebSocketTask
+  var closeCode: URLSessionWebSocketTask.CloseCode { task.closeCode }
   init(_ task: URLSessionWebSocketTask) {
     self.task = task
     task.resume()
@@ -51,8 +60,9 @@ enum OtherProviderEvent: Equatable {
 actor OtherLive: LiveTransport {
   enum Provider { case xai, deepgram }
   private let key: String
+  private var injectedChannel: (any OtherChannel)?
   private var provider: Provider?
-  private var socket: OtherSocket?
+  private var socket: (any OtherChannel)?
   private var reader: Task<Void, Never>?
   private var transcript = Transcript()
   private var committed = ""
@@ -62,12 +72,19 @@ actor OtherLive: LiveTransport {
   private var active = false
   private var finishing = false
   private var terminal = false
+  private var finishWaiter: CheckedContinuation<Void, Never>?
+  private var finishTimer: Task<Void, Never>?
 
   init(key: String) throws {
     guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       !key.contains(where: { $0.isWhitespace })
     else { throw Problem("Enter a provider API key in Settings.") }
     self.key = key
+  }
+
+  init(channel: any OtherChannel) {
+    self.key = "test-key"
+    self.injectedChannel = channel
   }
 
   func open(_ options: Options, update: @escaping @Sendable (Transcript) -> Void = { _ in })
@@ -81,10 +98,16 @@ actor OtherLive: LiveTransport {
     case .deepgramLive: selected = .deepgram
     default: throw Problem("Select xAI or Deepgram Live.")
     }
-    let request = try Self.request(
-      provider: selected, key: key, model: model, languages: options.languageChoices)
-    let task = Client.session.webSocketTask(with: request)
-    let connection = OtherSocket(task)
+    let connection: any OtherChannel
+    if let injected = injectedChannel {
+      injectedChannel = nil
+      connection = injected
+    } else {
+      let request = try Self.request(
+        provider: selected, key: key, model: model, languages: options.languageChoices)
+      let task = Client.session.webSocketTask(with: request)
+      connection = OtherSocket(task)
+    }
     self.socket = connection
     self.provider = selected
     self.onUpdate = update
@@ -108,7 +131,7 @@ actor OtherLive: LiveTransport {
           await self?.accept(event)
         }
       } catch {
-        await self?.receiveFailed(error, closeCode: connection.task.closeCode)
+        await self?.receiveFailed(error, closeCode: connection.closeCode)
       }
     }
   }
@@ -131,8 +154,9 @@ actor OtherLive: LiveTransport {
       try await socket.send(.string(#"{"type":"Finalize"}"#))
       try await socket.send(.string(#"{"type":"CloseStream"}"#))
     }
-    let start = ContinuousClock.now
-    while ContinuousClock.now - start < .seconds(8) {
+    let deadline = ContinuousClock.now + .seconds(8)
+    while true {
+      guard finishing else { throw CancellationError() }
       if let failure { throw failure }
       if terminal {
         guard !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -140,25 +164,65 @@ actor OtherLive: LiveTransport {
         }
         return transcript.text
       }
-      try await Task.sleep(for: .milliseconds(50))
+      if ContinuousClock.now >= deadline {
+        socket.close()
+        throw Problem(
+          "The provider did not finish the transcription in time.", reason: .finalTimeout)
+      }
+      try await waitForSignal(until: deadline)
     }
-    socket.close()
-    throw Problem("The provider did not finish the transcription in time.", reason: .finalTimeout)
   }
 
   func close() async {
     active = false
+    finishing = false
     reader?.cancel()
     reader = nil
+    wakeFinish()
     socket?.close()
     socket = nil
+  }
+
+  private func wakeFinish() {
+    finishTimer?.cancel()
+    finishTimer = nil
+    finishWaiter?.resume()
+    finishWaiter = nil
+  }
+
+  private func waitForSignal(until wakeTime: ContinuousClock.Instant) async throws {
+    try Task.checkCancellation()
+    defer {
+      finishTimer?.cancel()
+      finishTimer = nil
+    }
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        if Task.isCancelled || !finishing {
+          continuation.resume()
+          return
+        }
+        finishWaiter = continuation
+        finishTimer = Task { [weak self] in
+          try? await Task.sleep(until: wakeTime, clock: .continuous)
+          guard !Task.isCancelled else { return }
+          await self?.wakeFinish()
+        }
+      }
+    } onCancel: {
+      Task { await self.wakeFinish() }
+    }
+    try Task.checkCancellation()
   }
 
   private func accept(_ event: OtherProviderEvent) {
     guard active || finishing else { return }
     switch event {
     case .ready:
-      if finishing && provider == .deepgram { terminal = true }
+      if finishing && provider == .deepgram {
+        terminal = true
+        wakeFinish()
+      }
     case .ignored:
       return
     case .partial(let text, let isFinal):
@@ -174,6 +238,7 @@ actor OtherLive: LiveTransport {
       draft = ""
       publish()
       terminal = true
+      wakeFinish()
     }
   }
 
@@ -187,8 +252,10 @@ actor OtherLive: LiveTransport {
   private func receiveFailed(_ error: Error, closeCode: URLSessionWebSocketTask.CloseCode) {
     if finishing && provider == .deepgram && closeCode == .normalClosure {
       terminal = true
+      wakeFinish()
     } else if !terminal && !(error is CancellationError) {
       failure = error
+      wakeFinish()
     }
   }
 
@@ -198,7 +265,7 @@ actor OtherLive: LiveTransport {
     return first + (first.last?.isWhitespace == true ? "" : " ") + next
   }
 
-  private static func awaitDeepgramHandshake(_ socket: OtherSocket) async throws {
+  private static func awaitDeepgramHandshake(_ socket: any OtherChannel) async throws {
     let deadline = OtherDeadline()
     let timer = Task {
       try? await Task.sleep(for: .seconds(8))
@@ -215,7 +282,7 @@ actor OtherLive: LiveTransport {
     }
   }
 
-  private static func awaitXAIReady(_ socket: OtherSocket) async throws {
+  private static func awaitXAIReady(_ socket: any OtherChannel) async throws {
     let deadline = OtherDeadline()
     let timer = Task {
       try? await Task.sleep(for: .seconds(8))

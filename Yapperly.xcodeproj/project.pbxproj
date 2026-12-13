@@ -8,60 +8,74 @@
 
 /* Begin PBXBuildFile section */
 		0200D0B1CF96172B68D7E603 /* Bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 674EFC0CB80FB68CCE86168B /* Bridge.swift */; };
+		020530669AC319926E619FF1 /* MacLocalSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB9756B003D341EC8A378B8D /* MacLocalSpeech.swift */; };
 		05ADC51EAB35AC0A603409C0 /* Inputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80DC864D0C0299FB4B2642B /* Inputs.swift */; };
-		067F360568FF65BB192D231D /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56525A2D744DB5576B75DAE8 /* Welcome.swift */; };
+		06B397718D48260FC230B0C8 /* MacExtrasPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C3FF1794B091B78F376E9B5 /* MacExtrasPlugin.swift */; };
 		097A224573456EA9A5787E2F /* MacAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C302948337597DF0732EE797 /* MacAccess.swift */; };
 		09D5D92544CEC730A4074D29 /* AccessGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */; };
 		0AE0F7DDA84CC07B96344C9E /* YapperCore in Frameworks */ = {isa = PBXBuildFile; productRef = BD6D692F1ED28298585908DF /* YapperCore */; };
 		0C0B8A5D288A61FFAF74B5A7 /* Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 844C014D42236759946E6459 /* Actions.swift */; };
 		0FB289ED24BFF2D4287CC8E7 /* ListeningActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0176B588421F830A3BF5207 /* ListeningActivity.swift */; };
+		1ABF2BF5706F804F51152A22 /* Songbird.png in Resources */ = {isa = PBXBuildFile; fileRef = 74EBBD195211FFDF736345B0 /* Songbird.png */; };
 		1C97C012B1A9C7DB5284902A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */; };
 		1D44A1B77713A08FD930EE59 /* KeyboardController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03951BAE6E41F91CA55ABDD2 /* KeyboardController.swift */; };
 		1F7F308B4A2E6CF5318BF55B /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C0C17BB7F59630BEDF6156 /* Preferences.swift */; };
 		206ED245E29577486F4D8CB2 /* YapperCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5D46F33D7A47C646B7C885EC /* YapperCore */; };
+		2707369141C85BD1EE4D75AA /* MacExtrasBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C687A9235DCF82B892C590A /* MacExtrasBridge.swift */; };
+		2FDABF1081B10D2225D2497B /* MacPreferencesWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C7F69A1A8F09A4BFE4DA671 /* MacPreferencesWindow.swift */; };
 		34400E7A2ADA6EB438E806E8 /* Nearby.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F5FC175B3095A1E4092CD69 /* Nearby.swift */; };
 		3914B71742755E21B95C9AAD /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 795838AE87AD67D46C576007 /* Recorder.swift */; };
-		3B8C310EC4CE2C924DCD8356 /* ListeningActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0176B588421F830A3BF5207 /* ListeningActivity.swift */; };
 		3D4F685D035639D1CFE4D2FB /* MacAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = C302948337597DF0732EE797 /* MacAccess.swift */; };
+		3DD5B106BCB0DD66447DDF3B /* YapperCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD9FAD120195D06B1FFB07F9 /* YapperCore */; };
 		3E9B0D724BC35F87DF10EA1D /* LocalSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = C77484803DD5DF09F2BC116E /* LocalSpeech.swift */; };
-		4768918644172700B11499BB /* Yapperly.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CEEAD2E6D95DA6FE98EEC6B /* Yapperly.swift */; };
-		4C0037DDBAFA5CE6CE33E2B3 /* Bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 674EFC0CB80FB68CCE86168B /* Bridge.swift */; };
+		427CFE3D52F82155E1CB10F9 /* MacStudioWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37EBE3FD734653C0C01577AA /* MacStudioWindow.swift */; };
+		4C3EA99CFF56DEE86B79D369 /* MacExtrasBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C687A9235DCF82B892C590A /* MacExtrasBridge.swift */; };
 		4F77B6D6564B451DB5E0DFE7 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 795838AE87AD67D46C576007 /* Recorder.swift */; };
+		4FD24DAD38B2D5CE414A56AE /* MacExtrasLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C2FE5EE8FF51130F928D7A0 /* MacExtrasLoader.swift */; };
 		51DFBC2DE3D903ADA9F7B637 /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED4D3DA5C12F74C35FFF16D8 /* Device.swift */; };
+		566F39968DD2A19CFA85151E /* MacWelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E010F9D13C546142F81511C /* MacWelcomeView.swift */; };
+		57014BFC418242F57267DE93 /* WaveformRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C577453745C9677D861BDB /* WaveformRenderer.swift */; };
 		5B506E0D827EBAD2B7A5F590 /* VoiceCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BB89C8F1CB93C2FC2A507D5 /* VoiceCapture.swift */; };
 		5B9ED3A3FE7B3BEA6AD253F4 /* YapperlyKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BD5B97B6333683E4DD246C83 /* YapperlyKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		6300D2F144473C3D17718638 /* KeyboardSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 987B473BB7EB78332C8BA8D4 /* KeyboardSpeech.swift */; };
 		63F044B5585665BA0F938961 /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56525A2D744DB5576B75DAE8 /* Welcome.swift */; };
 		65DB643FD8B58176407D0E3E /* YapperlyActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8A6D9DE8762398AB98F2C180 /* YapperlyActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		67E7BCEBD93615CBFCCF7F64 /* Meeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71534845B18065A4D6C4C1CE /* Meeting.swift */; };
-		6FB6ED39E7697C4E9A58D7BA /* LocalSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = C77484803DD5DF09F2BC116E /* LocalSpeech.swift */; };
+		720458718637E7D8A4F43078 /* MacMeeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61FB3F16EB347668B7B0C49B /* MacMeeting.swift */; };
+		73E4D625BDF1F0BFC5C02CB4 /* WaveformRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C577453745C9677D861BDB /* WaveformRenderer.swift */; };
+		7570F87825C74C44D7E7C264 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 7E264713DD8DAA0D1A991505 /* AppIcon.icns */; };
+		77D41140AB024600109DCE35 /* MacSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53A71A860A632C1B592B6EE5 /* MacSheets.swift */; };
 		7C5D8B0842671C1BB05B7DEE /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED4D3DA5C12F74C35FFF16D8 /* Device.swift */; };
 		7E9BFE7CE203DCADA13EF99A /* ListeningActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C573E2D7C1CD80D6307C5AE /* ListeningActivityWidget.swift */; };
+		7FBA77B96E9BBC10E7054EFA /* WaveformRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C577453745C9677D861BDB /* WaveformRenderer.swift */; };
+		8F1EFFCDE8AA9F0ED07FBAC8 /* MacDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = E138260520C94E0F8BE64E6D /* MacDesign.swift */; };
+		960010F9466B00A53A9C0AEA /* YapperlyMacExtras.bundle in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = BD81AD3A49B7BC21E828F477 /* YapperlyMacExtras.bundle */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		969542F5C520A8568EC9A079 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4594B8F996C6E5E8BAAD17 /* Library.swift */; };
 		97F81971ABA387A1BB413745 /* YapperCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3A8DC3A8A09D7BA297CDB9C1 /* YapperCore */; };
 		9D935D048742760C89B6AEF2 /* Onboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78452587298F1D72F00D6B22 /* Onboarding.swift */; };
-		9DAA7CD92A686DAC161B01FA /* Nearby.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F5FC175B3095A1E4092CD69 /* Nearby.swift */; };
 		9F029FBB3889582475CF9349 /* Settings.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 1C3EB7509296745C35E3B8ED /* Settings.bundle */; };
 		9F6DB1237AB35E8C65D35942 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4594B8F996C6E5E8BAAD17 /* Library.swift */; };
 		A0E5E13B2F9BC77D2E9BB847 /* Bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 674EFC0CB80FB68CCE86168B /* Bridge.swift */; };
 		A8BF45FAC91EEF993C729516 /* ListeningActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0176B588421F830A3BF5207 /* ListeningActivity.swift */; };
 		A99E289D07CBA2D33D4D7249 /* AccessGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */; };
-		C4C2D87517E59379D7CE9871 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */; };
 		CE92CC68866F4607C5790D34 /* MicrophoneWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 628DB2439515132DF2B2F234 /* MicrophoneWaveform.swift */; };
 		D9995AB00D6AD62BCAFE8A38 /* Yapperly.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CEEAD2E6D95DA6FE98EEC6B /* Yapperly.swift */; };
-		DA35D3C6EC4496336D56E7A3 /* MeetingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE0636AA1CB77B7C65906E2 /* MeetingSheet.swift */; };
-		DD538C7552483D00DD97C0B9 /* MeetingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE0636AA1CB77B7C65906E2 /* MeetingSheet.swift */; };
 		E260D5CF4330FB6A661E83CC /* Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 844C014D42236759946E6459 /* Actions.swift */; };
+		E7272F8328A46A209F57AC7D /* MacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39EDD85BE6F59481B5B4ED20 /* MacApp.swift */; };
 		EA23AF77004994A4FDB4448F /* ListeningActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0176B588421F830A3BF5207 /* ListeningActivity.swift */; };
-		EA96C373045225EAEB4D1C51 /* MicrophoneWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 628DB2439515132DF2B2F234 /* MicrophoneWaveform.swift */; };
 		ECD2B2EC4CA89D705EF4F8B9 /* Inputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80DC864D0C0299FB4B2642B /* Inputs.swift */; };
 		EFB485ED4CCD30E6B753E541 /* MicrophoneWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 628DB2439515132DF2B2F234 /* MicrophoneWaveform.swift */; };
-		F1CD3329A2D7A308547124B3 /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C0C17BB7F59630BEDF6156 /* Preferences.swift */; };
+		F37D3D0B22E96D7EB2A3B6FE /* MacNearby.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4D2DCD5E4BBEE56BF17E2F2 /* MacNearby.swift */; };
 		F4E6A0E4391123B5443872D0 /* KeyboardSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 987B473BB7EB78332C8BA8D4 /* KeyboardSpeech.swift */; };
-		FF9592E717A932D39C2B6290 /* Meeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71534845B18065A4D6C4C1CE /* Meeting.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		2AA4686CDE62D35C4EC26EFB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 3986A32BA9062EAE5EF7442A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9C096D45B5D3A868EF1D64D2;
+			remoteInfo = YapperlyMacExtras;
+		};
 		4493EA054D697C2654D21F39 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 3986A32BA9062EAE5EF7442A /* Project object */;
@@ -98,42 +112,75 @@
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		BD47C9B2CBF11B5D0D203209 /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				960010F9466B00A53A9C0AEA /* YapperlyMacExtras.bundle in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		03951BAE6E41F91CA55ABDD2 /* KeyboardController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardController.swift; sourceTree = "<group>"; };
+		0C7F69A1A8F09A4BFE4DA671 /* MacPreferencesWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPreferencesWindow.swift; sourceTree = "<group>"; };
 		0F5FC175B3095A1E4092CD69 /* Nearby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nearby.swift; sourceTree = "<group>"; };
 		0FB4E77B7A6439B6C8B2116C /* Yapperly.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Yapperly.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1C3EB7509296745C35E3B8ED /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = Settings.bundle; sourceTree = "<group>"; };
+		1C3FF1794B091B78F376E9B5 /* MacExtrasPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacExtrasPlugin.swift; sourceTree = "<group>"; };
 		2BB89C8F1CB93C2FC2A507D5 /* VoiceCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceCapture.swift; sourceTree = "<group>"; };
 		2C573E2D7C1CD80D6307C5AE /* ListeningActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningActivityWidget.swift; sourceTree = "<group>"; };
+		37EBE3FD734653C0C01577AA /* MacStudioWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStudioWindow.swift; sourceTree = "<group>"; };
+		39EDD85BE6F59481B5B4ED20 /* MacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacApp.swift; sourceTree = "<group>"; };
 		4196119DB63534E0600A7A5E /* Yapperly.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Yapperly.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		4BE0636AA1CB77B7C65906E2 /* MeetingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingSheet.swift; sourceTree = "<group>"; };
 		4CEEAD2E6D95DA6FE98EEC6B /* Yapperly.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Yapperly.swift; sourceTree = "<group>"; };
+		53A71A860A632C1B592B6EE5 /* MacSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSheets.swift; sourceTree = "<group>"; };
 		56525A2D744DB5576B75DAE8 /* Welcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Welcome.swift; sourceTree = "<group>"; };
+		61FB3F16EB347668B7B0C49B /* MacMeeting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMeeting.swift; sourceTree = "<group>"; };
 		628DB2439515132DF2B2F234 /* MicrophoneWaveform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneWaveform.swift; sourceTree = "<group>"; };
 		674EFC0CB80FB68CCE86168B /* Bridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bridge.swift; sourceTree = "<group>"; };
-		71534845B18065A4D6C4C1CE /* Meeting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Meeting.swift; sourceTree = "<group>"; };
+		6E010F9D13C546142F81511C /* MacWelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWelcomeView.swift; sourceTree = "<group>"; };
+		74EBBD195211FFDF736345B0 /* Songbird.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = Songbird.png; sourceTree = "<group>"; };
 		78452587298F1D72F00D6B22 /* Onboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Onboarding.swift; sourceTree = "<group>"; };
 		795838AE87AD67D46C576007 /* Recorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recorder.swift; sourceTree = "<group>"; };
+		7C687A9235DCF82B892C590A /* MacExtrasBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacExtrasBridge.swift; sourceTree = "<group>"; };
+		7E264713DD8DAA0D1A991505 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		844C014D42236759946E6459 /* Actions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Actions.swift; sourceTree = "<group>"; };
 		8A6D9DE8762398AB98F2C180 /* YapperlyActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YapperlyActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		905204212CA75AC669D88DBF /* Yapperly */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Yapperly; path = .; sourceTree = SOURCE_ROOT; };
+		8C2FE5EE8FF51130F928D7A0 /* MacExtrasLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacExtrasLoader.swift; sourceTree = "<group>"; };
 		987B473BB7EB78332C8BA8D4 /* KeyboardSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardSpeech.swift; sourceTree = "<group>"; };
 		AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessGuide.swift; sourceTree = "<group>"; };
 		AB4594B8F996C6E5E8BAAD17 /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
 		BD5B97B6333683E4DD246C83 /* YapperlyKeyboard.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YapperlyKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		BD81AD3A49B7BC21E828F477 /* YapperlyMacExtras.bundle */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = YapperlyMacExtras.bundle; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0176B588421F830A3BF5207 /* ListeningActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningActivity.swift; sourceTree = "<group>"; };
 		C302948337597DF0732EE797 /* MacAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacAccess.swift; sourceTree = "<group>"; };
 		C77484803DD5DF09F2BC116E /* LocalSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSpeech.swift; sourceTree = "<group>"; };
+		CF674E6BD2A6289C6426955C /* Yapperly-perf */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Yapperly-perf"; path = .; sourceTree = SOURCE_ROOT; };
 		D48120EA48FC623EAA43B9B9 /* YapperlyOnboardingTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = YapperlyOnboardingTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		D4D2DCD5E4BBEE56BF17E2F2 /* MacNearby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNearby.swift; sourceTree = "<group>"; };
+		E138260520C94E0F8BE64E6D /* MacDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDesign.swift; sourceTree = "<group>"; };
 		E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E3C0C17BB7F59630BEDF6156 /* Preferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Preferences.swift; sourceTree = "<group>"; };
+		E4C577453745C9677D861BDB /* WaveformRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveformRenderer.swift; sourceTree = "<group>"; };
 		E80DC864D0C0299FB4B2642B /* Inputs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Inputs.swift; sourceTree = "<group>"; };
 		ED4D3DA5C12F74C35FFF16D8 /* Device.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Device.swift; sourceTree = "<group>"; };
+		FB9756B003D341EC8A378B8D /* MacLocalSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLocalSpeech.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		0EDD4A72A06BB76160B01AE3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3DD5B106BCB0DD66447DDF3B /* YapperCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		2F64460BDC3EBE9FDC0FE532 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -164,7 +211,7 @@
 		1FCB0BE58FB42F46DC931DCA /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				905204212CA75AC669D88DBF /* Yapperly */,
+				CF674E6BD2A6289C6426955C /* Yapperly-perf */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -175,6 +222,8 @@
 				C1469D83F272F87E75C483A0 /* App */,
 				47CB8B70E245277A890E6800 /* Config */,
 				528D388E609015842DF0A58B /* Keyboard */,
+				E2BD0C2AEB52B60DE299BBC8 /* Mac */,
+				C017EB297742814CD43685DD /* MacExtras */,
 				1FCB0BE58FB42F46DC931DCA /* Packages */,
 				499F48931555CBC826E498D9 /* Shared */,
 				CC0A2E56245C4E54D5BDB79B /* SmokeTests */,
@@ -205,6 +254,7 @@
 				674EFC0CB80FB68CCE86168B /* Bridge.swift */,
 				C0176B588421F830A3BF5207 /* ListeningActivity.swift */,
 				628DB2439515132DF2B2F234 /* MicrophoneWaveform.swift */,
+				E4C577453745C9677D861BDB /* WaveformRenderer.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -219,6 +269,26 @@
 			path = Keyboard;
 			sourceTree = "<group>";
 		};
+		5DD1E4E8E62AAD3380AEB64A /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				7E264713DD8DAA0D1A991505 /* AppIcon.icns */,
+				74EBBD195211FFDF736345B0 /* Songbird.png */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		C017EB297742814CD43685DD /* MacExtras */ = {
+			isa = PBXGroup;
+			children = (
+				1C3FF1794B091B78F376E9B5 /* MacExtrasPlugin.swift */,
+				FB9756B003D341EC8A378B8D /* MacLocalSpeech.swift */,
+				61FB3F16EB347668B7B0C49B /* MacMeeting.swift */,
+				D4D2DCD5E4BBEE56BF17E2F2 /* MacNearby.swift */,
+			);
+			path = MacExtras;
+			sourceTree = "<group>";
+		};
 		C1469D83F272F87E75C483A0 /* App */ = {
 			isa = PBXGroup;
 			children = (
@@ -230,8 +300,6 @@
 				AB4594B8F996C6E5E8BAAD17 /* Library.swift */,
 				C77484803DD5DF09F2BC116E /* LocalSpeech.swift */,
 				C302948337597DF0732EE797 /* MacAccess.swift */,
-				71534845B18065A4D6C4C1CE /* Meeting.swift */,
-				4BE0636AA1CB77B7C65906E2 /* MeetingSheet.swift */,
 				0F5FC175B3095A1E4092CD69 /* Nearby.swift */,
 				E3C0C17BB7F59630BEDF6156 /* Preferences.swift */,
 				795838AE87AD67D46C576007 /* Recorder.swift */,
@@ -249,6 +317,22 @@
 			path = SmokeTests;
 			sourceTree = "<group>";
 		};
+		E2BD0C2AEB52B60DE299BBC8 /* Mac */ = {
+			isa = PBXGroup;
+			children = (
+				39EDD85BE6F59481B5B4ED20 /* MacApp.swift */,
+				E138260520C94E0F8BE64E6D /* MacDesign.swift */,
+				7C687A9235DCF82B892C590A /* MacExtrasBridge.swift */,
+				8C2FE5EE8FF51130F928D7A0 /* MacExtrasLoader.swift */,
+				0C7F69A1A8F09A4BFE4DA671 /* MacPreferencesWindow.swift */,
+				53A71A860A632C1B592B6EE5 /* MacSheets.swift */,
+				37EBE3FD734653C0C01577AA /* MacStudioWindow.swift */,
+				6E010F9D13C546142F81511C /* MacWelcomeView.swift */,
+				5DD1E4E8E62AAD3380AEB64A /* Resources */,
+			);
+			path = Mac;
+			sourceTree = "<group>";
+		};
 		E79119CACCFF3C69E9082EDA /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -256,6 +340,7 @@
 				4196119DB63534E0600A7A5E /* Yapperly.app */,
 				8A6D9DE8762398AB98F2C180 /* YapperlyActivity.appex */,
 				BD5B97B6333683E4DD246C83 /* YapperlyKeyboard.appex */,
+				BD81AD3A49B7BC21E828F477 /* YapperlyMacExtras.bundle */,
 				D48120EA48FC623EAA43B9B9 /* YapperlyOnboardingTests.xctest */,
 			);
 			name = Products;
@@ -271,10 +356,12 @@
 				FFFC7CA638BFEB22E2AC82CD /* Sources */,
 				70C6E99B1BD087D57CAC56F0 /* Resources */,
 				F5C62C09CA47FB08839406D5 /* Frameworks */,
+				BD47C9B2CBF11B5D0D203209 /* Embed Dependencies */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				675979A293B0B5831F9BCB3E /* PBXTargetDependency */,
 			);
 			name = YapperlyMac;
 			packageProductDependencies = (
@@ -325,6 +412,25 @@
 			productName = YapperlyKeyboard;
 			productReference = BD5B97B6333683E4DD246C83 /* YapperlyKeyboard.appex */;
 			productType = "com.apple.product-type.app-extension";
+		};
+		9C096D45B5D3A868EF1D64D2 /* YapperlyMacExtras */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 48E637625541DF8DB345E72E /* Build configuration list for PBXNativeTarget "YapperlyMacExtras" */;
+			buildPhases = (
+				DC325D8F027D3CC6411B4B4D /* Sources */,
+				0EDD4A72A06BB76160B01AE3 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = YapperlyMacExtras;
+			packageProductDependencies = (
+				DD9FAD120195D06B1FFB07F9 /* YapperCore */,
+			);
+			productName = YapperlyMacExtras;
+			productReference = BD81AD3A49B7BC21E828F477 /* YapperlyMacExtras.bundle */;
+			productType = "com.apple.product-type.bundle";
 		};
 		D33A4536CC14D833C1798838 /* YapperlyActivity */ = {
 			isa = PBXNativeTarget;
@@ -379,6 +485,9 @@
 					8E2347D9529B17FBFC2949A6 = {
 						ProvisioningStyle = Automatic;
 					};
+					9C096D45B5D3A868EF1D64D2 = {
+						ProvisioningStyle = Automatic;
+					};
 					D33A4536CC14D833C1798838 = {
 						ProvisioningStyle = Automatic;
 					};
@@ -405,6 +514,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				9C096D45B5D3A868EF1D64D2 /* YapperlyMacExtras */,
 				119BBC9C4448721DD748ED9F /* YapperlyMac */,
 				3083B712446CBDE1CB0C191F /* YapperlyPhone */,
 				8E2347D9529B17FBFC2949A6 /* YapperlyKeyboard */,
@@ -419,7 +529,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				C4C2D87517E59379D7CE9871 /* Assets.xcassets in Resources */,
+				7570F87825C74C44D7E7C264 /* AppIcon.icns in Resources */,
+				1ABF2BF5706F804F51152A22 /* Songbird.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -453,6 +564,7 @@
 				0FB289ED24BFF2D4287CC8E7 /* ListeningActivity.swift in Sources */,
 				CE92CC68866F4607C5790D34 /* MicrophoneWaveform.swift in Sources */,
 				5B506E0D827EBAD2B7A5F590 /* VoiceCapture.swift in Sources */,
+				7FBA77B96E9BBC10E7054EFA /* WaveformRenderer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -470,12 +582,11 @@
 				A8BF45FAC91EEF993C729516 /* ListeningActivity.swift in Sources */,
 				3E9B0D724BC35F87DF10EA1D /* LocalSpeech.swift in Sources */,
 				3D4F685D035639D1CFE4D2FB /* MacAccess.swift in Sources */,
-				67E7BCEBD93615CBFCCF7F64 /* Meeting.swift in Sources */,
-				DD538C7552483D00DD97C0B9 /* MeetingSheet.swift in Sources */,
 				EFB485ED4CCD30E6B753E541 /* MicrophoneWaveform.swift in Sources */,
 				34400E7A2ADA6EB438E806E8 /* Nearby.swift in Sources */,
 				1F7F308B4A2E6CF5318BF55B /* Preferences.swift in Sources */,
 				3914B71742755E21B95C9AAD /* Recorder.swift in Sources */,
+				57014BFC418242F57267DE93 /* WaveformRenderer.swift in Sources */,
 				63F044B5585665BA0F938961 /* Welcome.swift in Sources */,
 				D9995AB00D6AD62BCAFE8A38 /* Yapperly.swift in Sources */,
 			);
@@ -490,27 +601,38 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		DC325D8F027D3CC6411B4B4D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2707369141C85BD1EE4D75AA /* MacExtrasBridge.swift in Sources */,
+				06B397718D48260FC230B0C8 /* MacExtrasPlugin.swift in Sources */,
+				020530669AC319926E619FF1 /* MacLocalSpeech.swift in Sources */,
+				720458718637E7D8A4F43078 /* MacMeeting.swift in Sources */,
+				F37D3D0B22E96D7EB2A3B6FE /* MacNearby.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		FFFC7CA638BFEB22E2AC82CD /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				09D5D92544CEC730A4074D29 /* AccessGuide.swift in Sources */,
 				E260D5CF4330FB6A661E83CC /* Actions.swift in Sources */,
-				4C0037DDBAFA5CE6CE33E2B3 /* Bridge.swift in Sources */,
 				51DFBC2DE3D903ADA9F7B637 /* Device.swift in Sources */,
 				05ADC51EAB35AC0A603409C0 /* Inputs.swift in Sources */,
 				969542F5C520A8568EC9A079 /* Library.swift in Sources */,
-				3B8C310EC4CE2C924DCD8356 /* ListeningActivity.swift in Sources */,
-				6FB6ED39E7697C4E9A58D7BA /* LocalSpeech.swift in Sources */,
 				097A224573456EA9A5787E2F /* MacAccess.swift in Sources */,
-				FF9592E717A932D39C2B6290 /* Meeting.swift in Sources */,
-				DA35D3C6EC4496336D56E7A3 /* MeetingSheet.swift in Sources */,
-				EA96C373045225EAEB4D1C51 /* MicrophoneWaveform.swift in Sources */,
-				9DAA7CD92A686DAC161B01FA /* Nearby.swift in Sources */,
-				F1CD3329A2D7A308547124B3 /* Preferences.swift in Sources */,
+				E7272F8328A46A209F57AC7D /* MacApp.swift in Sources */,
+				8F1EFFCDE8AA9F0ED07FBAC8 /* MacDesign.swift in Sources */,
+				4C3EA99CFF56DEE86B79D369 /* MacExtrasBridge.swift in Sources */,
+				4FD24DAD38B2D5CE414A56AE /* MacExtrasLoader.swift in Sources */,
+				2FDABF1081B10D2225D2497B /* MacPreferencesWindow.swift in Sources */,
+				77D41140AB024600109DCE35 /* MacSheets.swift in Sources */,
+				427CFE3D52F82155E1CB10F9 /* MacStudioWindow.swift in Sources */,
+				566F39968DD2A19CFA85151E /* MacWelcomeView.swift in Sources */,
 				4F77B6D6564B451DB5E0DFE7 /* Recorder.swift in Sources */,
-				067F360568FF65BB192D231D /* Welcome.swift in Sources */,
-				4768918644172700B11499BB /* Yapperly.swift in Sources */,
+				73E4D625BDF1F0BFC5C02CB4 /* WaveformRenderer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -521,6 +643,11 @@
 			isa = PBXTargetDependency;
 			target = 8E2347D9529B17FBFC2949A6 /* YapperlyKeyboard */;
 			targetProxy = EEE06CA3052A3E2D9A06AECC /* PBXContainerItemProxy */;
+		};
+		675979A293B0B5831F9BCB3E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9C096D45B5D3A868EF1D64D2 /* YapperlyMacExtras */;
+			targetProxy = 2AA4686CDE62D35C4EC26EFB /* PBXContainerItemProxy */;
 		};
 		7C956529640038AEAFDA13B0 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -764,9 +891,11 @@
 		996372CF4A417657D6CFDBE0 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
 				CODE_SIGN_ENTITLEMENTS = Config/Mac.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				DEPLOYMENT_POSTPROCESSING = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = YES;
 				INFOPLIST_FILE = Config/Mac.plist;
@@ -782,6 +911,9 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(YAPPER_PREFIX).Yapperly";
 				PRODUCT_NAME = Yapperly;
 				SDKROOT = macosx;
+				STRIP_INSTALLED_PRODUCT = YES;
+				STRIP_STYLE = "non-global";
+				SWIFT_COMPILATION_MODE = wholemodule;
 			};
 			name = Release;
 		};
@@ -845,7 +977,7 @@
 		D55EF811E9E191FDB6B92704 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
 				CODE_SIGN_ENTITLEMENTS = Config/Mac.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -866,6 +998,43 @@
 			};
 			name = Debug;
 		};
+		E4919A767922D1A543428014 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Config/MacExtras.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(YAPPER_PREFIX).Yapperly.MacExtras";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		ED73C69ED620947F08F500F1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				DEPLOYMENT_POSTPROCESSING = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = Config/MacExtras.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(YAPPER_PREFIX).Yapperly.MacExtras";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				STRIP_INSTALLED_PRODUCT = YES;
+				STRIP_STYLE = "non-global";
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -874,6 +1043,15 @@
 			buildConfigurations = (
 				628AE275446C78BE6368ED8E /* Debug */,
 				D4EC14BF21EEBBA8E2F901B8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		48E637625541DF8DB345E72E /* Build configuration list for PBXNativeTarget "YapperlyMacExtras" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E4919A767922D1A543428014 /* Debug */,
+				ED73C69ED620947F08F500F1 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -942,6 +1120,10 @@
 			productName = YapperCore;
 		};
 		BD6D692F1ED28298585908DF /* YapperCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = YapperCore;
+		};
+		DD9FAD120195D06B1FFB07F9 /* YapperCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = YapperCore;
 		};

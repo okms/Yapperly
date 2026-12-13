@@ -97,3 +97,57 @@ import Testing
   let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
   #expect(items.filter { $0.name == "language_hint" }.compactMap(\.value) == ["no", "en"])
 }
+
+private actor DelayedOtherChannel: OtherChannel {
+  private var incoming: [URLSessionWebSocketTask.Message]
+  private let completionMessage: URLSessionWebSocketTask.Message
+  private let delay: Duration
+  private var doneSent = false
+  private var doneWaiter: CheckedContinuation<Void, Never>?
+  private(set) var deliveredAt: ContinuousClock.Instant?
+  nonisolated var closeCode: URLSessionWebSocketTask.CloseCode { .invalid }
+
+  init(delay: Duration, transcript: String) {
+    self.incoming = [.string(#"{"type":"transcript.created"}"#)]
+    self.delay = delay
+    self.completionMessage = .string(#"{"type":"transcript.done","text":""# + transcript + #""}"#)
+  }
+
+  func send(_ message: URLSessionWebSocketTask.Message) async throws {
+    if case .string(let text) = message, text.contains("audio.done") {
+      doneSent = true
+      doneWaiter?.resume()
+      doneWaiter = nil
+    }
+  }
+
+  func receive() async throws -> URLSessionWebSocketTask.Message {
+    if !incoming.isEmpty { return incoming.removeFirst() }
+    if deliveredAt == nil {
+      if !doneSent {
+        await withCheckedContinuation { doneWaiter = $0 }
+      }
+      try await Task.sleep(for: delay)
+      deliveredAt = .now
+      return completionMessage
+    }
+    try await Task.sleep(for: .seconds(60))
+    throw CancellationError()
+  }
+
+  func ping() async throws {}
+  nonisolated func close() {}
+}
+
+@Test func otherLiveFinishWakesPromptlyWithoutPolling() async throws {
+  let channel = DelayedOtherChannel(delay: .milliseconds(15), transcript: "fast xai")
+  let live = OtherLive(channel: channel)
+  var options = Options()
+  options.route = .xaiLive
+  try await live.open(options)
+  let text = try await live.finish()
+  let finishedAt = ContinuousClock.now
+  let deliveredAt = try #require(await channel.deliveredAt)
+  #expect(text == "fast xai")
+  #expect(finishedAt - deliveredAt < .milliseconds(15))
+}

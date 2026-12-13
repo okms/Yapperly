@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import YapperCore
+@testable import YapperCore
 
 @Test func liveWire() throws {
   let setup = try Wire.setup("models/custom", language: "nb-NO")
@@ -14,6 +14,16 @@ import YapperCore
   #expect(
     try Wire.event(Data(#"{"serverContent":{"inputTranscription":{"text":"Hey!"}}}"#.utf8))
       == .final("Hey!"))
+  #expect(
+    try Wire.event(Data(#"{"serverContent":{"turnComplete":true}}"#.utf8)) == .turnComplete)
+  #expect(
+    try Wire.event(Data(#"{"serverContent":{"generationComplete":true}}"#.utf8)) == .turnComplete)
+  #expect(
+    try Wire.event(Data(#"{"serverContent":{"turnComplete":false}}"#.utf8)) == .other)
+  #expect(
+    try Wire.event(
+      Data(#"{"serverContent":{"inputTranscription":{"text":"Done."},"turnComplete":true}}"#.utf8))
+      == .final("Done."))
   #expect(throws: Problem.self) { try Wire.event(Data(#"{"error":{"message":"oops"}}"#.utf8)) }
 }
 
@@ -56,5 +66,101 @@ import YapperCore
     options.route = .compatible
     options.base = base
     #expect(throws: Problem.self) { try options.validate() }
+  }
+}
+
+@Test func wavHeaderAndPayloadAreExactForEmptyAndNonEmptyPCM() {
+  let empty = Wire.wav(Data())
+  #expect(empty.count == 44)
+  let expectedEmpty: [UInt8] = [
+    0x52, 0x49, 0x46, 0x46,  // "RIFF"
+    36, 0, 0, 0,             // chunk size = 36
+    0x57, 0x41, 0x56, 0x45,  // "WAVE"
+    0x66, 0x6d, 0x74, 0x20,  // "fmt "
+    16, 0, 0, 0,             // subchunk1 size = 16
+    1, 0,                    // PCM format = 1
+    1, 0,                    // channels = 1
+    0x80, 0x3e, 0, 0,        // sample rate = 16000
+    0x00, 0x7d, 0, 0,        // byte rate = 32000
+    2, 0,                    // block align = 2
+    16, 0,                   // bits per sample = 16
+    0x64, 0x61, 0x74, 0x61,  // "data"
+    0, 0, 0, 0,              // subchunk2 size = 0
+  ]
+  #expect(Array(empty) == expectedEmpty)
+
+  for size in [1, 2, 3, 4, 5, 320] {
+    let raw = Data((0..<size).map { UInt8(($0 * 37) & 0xff) })
+    let slice = (Data([0xaa, 0xbb]) + raw).dropFirst(2)
+    let wav = Wire.wav(slice)
+    #expect(wav.count == 44 + size)
+    #expect(String(decoding: wav.prefix(4), as: UTF8.self) == "RIFF")
+    #expect(String(decoding: wav[8..<16], as: UTF8.self) == "WAVEfmt ")
+    #expect(String(decoding: wav[36..<40], as: UTF8.self) == "data")
+    let riffSize = wav[4..<8].withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).littleEndian }
+    let dataSize = wav[40..<44].withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).littleEndian }
+    #expect(Int(riffSize) == 36 + size)
+    #expect(Int(dataSize) == size)
+    #expect(Data(wav.dropFirst(44)) == raw)
+  }
+}
+
+@Test func geminiBatchRecordingProducesValidJSONWithExactBase64AndEscaping() throws {
+  let samples: [Data] = [
+    Data(),
+    Data([0x01]),
+    Data([0x01, 0x02]),
+    Data([0x01, 0x02, 0x03]),
+    Data((0..<129).map { UInt8(($0 * 19 + 7) & 0xff) }),
+  ]
+  for pcm in samples {
+    let reqEmpty = try Wire.recording(
+      .batch, model: "custom-\"q\"\\u\u{00f8}", base: "", languages: [], pcm: pcm)
+    let bodyEmpty = try #require(reqEmpty.httpBody)
+    let jsonEmpty = try #require(
+      JSONSerialization.jsonObject(with: bodyEmpty) as? [String: Any])
+    #expect(jsonEmpty["store"] as? Bool == false)
+    #expect(jsonEmpty["model"] as? String == "custom-\"q\"\\u\u{00f8}")
+    #expect(jsonEmpty["generation_config"] == nil)
+    let inputs = try #require(jsonEmpty["input"] as? [[String: Any]])
+    #expect(inputs.count == 1)
+    #expect(inputs[0]["type"] as? String == "audio")
+    #expect(inputs[0]["mime_type"] as? String == "audio/wav")
+    #expect(inputs[0]["data"] as? String == Wire.wav(pcm).base64EncodedString())
+  }
+
+  let pcm = Data([10, 20, 30, 40, 50, 60])
+  let reqBilingual = try Wire.recording(
+    .batch, model: "gemini-transcribe-1", base: "", languages: ["nb-NO", "en-US"], pcm: pcm)
+  let bodyBilingual = try #require(reqBilingual.httpBody)
+  let jsonBilingual = try #require(
+    JSONSerialization.jsonObject(with: bodyBilingual) as? [String: Any])
+  let genConfig = try #require(jsonBilingual["generation_config"] as? [String: Any])
+  let transConfig = try #require(genConfig["transcription_config"] as? [String: Any])
+  #expect(transConfig["language_codes"] as? [String] == ["nb-NO", "en-US"])
+  let inputs = try #require(jsonBilingual["input"] as? [[String: Any]])
+  #expect(inputs[0]["data"] as? String == Wire.wav(pcm).base64EncodedString())
+}
+
+@Test func multipartRecordingsEmbedExactWavBytesWithoutCorruption() throws {
+  let pcm = Data((0..<257).map { UInt8(($0 * 29) & 0xff) })
+  let expectedWav = Wire.wav(pcm)
+  let cases: [(Route, String, String)] = [
+    (.openAIBatch, "gpt-transcribe", ""),
+    (.xaiBatch, "grok-voice-transcribe-2.0", ""),
+    (.compatible, "whisper-1", "https://example.org/v1"),
+  ]
+  for (route, model, base) in cases {
+    let req = try Wire.recording(
+      route, model: model, base: base, languages: ["nb-NO", "en-US"], pcm: pcm)
+    let body = try #require(req.httpBody)
+    let contentType = try #require(req.value(forHTTPHeaderField: "Content-Type"))
+    let boundary = try #require(contentType.split(separator: "=").last).description
+    let marker = Data("Content-Type: audio/wav\r\n\r\n".utf8)
+    let startRange = try #require(body.range(of: marker))
+    let trailer = Data("\r\n--\(boundary)--\r\n".utf8)
+    #expect(body.suffix(trailer.count) == trailer)
+    let embedded = body[startRange.upperBound..<(body.endIndex - trailer.count)]
+    #expect(Data(embedded) == expectedWav)
   }
 }

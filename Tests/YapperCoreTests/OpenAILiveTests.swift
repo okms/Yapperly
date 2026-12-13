@@ -97,3 +97,104 @@ private final class TranscriptCapture: @unchecked Sendable {
   let speech = try #require(input["transcription"] as? Wire.Object)
   #expect(speech["languages"] as? [String] == ["no", "en"])
 }
+
+private actor DelayedOpenAIChannel: OpenAIChannel {
+  private var incoming: [String]
+  private let completionMessage: String
+  private let delay: Duration
+  private var commitArrived = false
+  private var commitWaiter: CheckedContinuation<Void, Never>?
+  private(set) var deliveredAt: ContinuousClock.Instant?
+
+  init(delay: Duration, transcript: String) {
+    self.incoming = [#"{"type":"session.created"}"#, #"{"type":"session.updated"}"#]
+    self.delay = delay
+    self.completionMessage =
+      #"{"type":"conversation.item.input_audio_transcription.completed","transcript":""#
+      + transcript + #""}"#
+  }
+
+  func send(_ text: String) {
+    if text.contains("input_audio_buffer.commit") {
+      commitArrived = true
+      commitWaiter?.resume()
+      commitWaiter = nil
+    }
+  }
+
+  func receive() async throws -> String {
+    if !incoming.isEmpty { return incoming.removeFirst() }
+    if deliveredAt == nil {
+      if !commitArrived {
+        await withCheckedContinuation { commitWaiter = $0 }
+      }
+      try await Task.sleep(for: delay)
+      deliveredAt = .now
+      return completionMessage
+    }
+    try await Task.sleep(for: .seconds(60))
+    throw CancellationError()
+  }
+
+  func close() {}
+}
+
+@Test func openAILiveFinishWakesPromptlyWithoutPolling() async throws {
+  let channel = DelayedOpenAIChannel(delay: .milliseconds(15), transcript: "fast wakeup")
+  let live = OpenAILive(channel: channel)
+  var options = Options()
+  options.route = .openAILive
+  try await live.open(options)
+  let text = try await live.finish()
+  let finishedAt = ContinuousClock.now
+  let deliveredAt = try #require(await channel.deliveredAt)
+  #expect(text == "fast wakeup")
+  #expect(finishedAt - deliveredAt < .milliseconds(15))
+}
+
+@Test func upsampler24MatchesReferenceAcrossChunkSizesAndExtremes() {
+  var samples: [Int16] = [
+    Int16.min, Int16.max, Int16.min, 0, Int16.max, -1, 1, -32767, 32766,
+  ]
+  for i in 0..<1500 {
+    samples.append(Int16(clamping: Int(Int16.min) + (i * 47) % 65535))
+  }
+  var pcm = Data(capacity: samples.count * 2)
+  for s in samples {
+    let le = s.littleEndian
+    withUnsafeBytes(of: le) { pcm.append(contentsOf: $0) }
+  }
+
+  // Reference formula: linear interpolation at 2/3 step
+  var expected = Data()
+  var num = 0
+  let lastIndex = samples.count - 1
+  while num / 3 <= lastIndex {
+    let leftIndex = num / 3
+    let fraction = num % 3
+    if fraction > 0 && leftIndex + 1 > lastIndex { break }
+    let left = Int(samples[leftIndex])
+    let right = fraction == 0 ? left : Int(samples[leftIndex + 1])
+    let value = Int16(clamping: (left * (3 - fraction) + right * fraction) / 3).littleEndian
+    withUnsafeBytes(of: value) { expected.append(contentsOf: $0) }
+    num += 2
+  }
+
+  #expect(OpenAILive.resample16kTo24k(pcm) == expected)
+  #expect(OpenAILive.resample16kTo24k(Data()).isEmpty)
+  #expect(OpenAILive.resample16kTo24k(Data([0x42])).isEmpty)
+
+  for chunkSize in [2, 4, 6, 100, 2720] {
+    var converter = StreamingUpsampler24()
+    var combined = Data()
+    var offset = 0
+    while offset < pcm.count {
+      let end = min(offset + chunkSize, pcm.count)
+      // Also pass a sliced Data with non-zero startIndex
+      let slice = pcm[offset..<end]
+      combined.append(converter.convert(slice))
+      offset = end
+    }
+    #expect(combined == expected)
+  }
+}

@@ -55,3 +55,70 @@ import AVFoundation
   measured.append(rms: .nan)
   #expect(measured.bars == expected.bars)
 }
+
+@Test func microphoneHistoryRMSMatchesScalarAcrossSizesAndAlignments() {
+  func scalarRMS(_ data: Data) -> Float {
+    let n = data.count / 2
+    guard n > 0 else { return 0 }
+    var energy: Double = 0
+    for i in stride(from: 0, to: n * 2, by: 2) {
+      let lo = UInt16(data[data.startIndex + i])
+      let hi = UInt16(data[data.startIndex + i + 1])
+      let sample = Int16(bitPattern: lo | (hi << 8))
+      let v = Double(sample) / 32768.0
+      energy += v * v
+    }
+    return Float(sqrt(energy / Double(n)))
+  }
+
+  for byteCount in [0, 2, 4, 14, 16, 18, 30, 32, 2720] {
+    var raw = Data(count: byteCount + 3)
+    for i in 0..<raw.count { raw[i] = UInt8((i * 73 + 17) & 0xff) }
+    // Aligned slice (offset 0) and odd-byte-unaligned slice (offset 1)
+    for offset in [0, 1] {
+      let slice = raw[offset..<(offset + byteCount)]
+      let got = MicrophoneHistory.rms(slice)
+      let want = scalarRMS(slice)
+      #expect(abs(got - want) < 1e-5)
+    }
+  }
+
+  let sampleArray: [Int16] = [Int16.min, -12345, -1, 0, 1, 12345, Int16.max, -500, 500, 1000]
+  var pcm = Data(capacity: sampleArray.count * 2)
+  for s in sampleArray {
+    withUnsafeBytes(of: s.littleEndian) { pcm.append(contentsOf: $0) }
+  }
+  let ptrRMS = sampleArray.withUnsafeBufferPointer { MicrophoneHistory.rms(samples: $0) }
+  #expect(abs(ptrRMS - scalarRMS(pcm)) < 1e-5)
+}
+
+@Test func pauseFilterRingBufferWraparoundAndPrecomputedRMS() {
+  func makeQuietFrame(_ tag: UInt8, count: Int = 1000) -> Data {
+    // Low-amplitude 16-bit LE samples: value = tag (<= 20), RMS <= 20/32768 < 0.002
+    var data = Data(count: count)
+    for i in stride(from: 0, to: count, by: 2) {
+      data[i] = tag
+      data[i + 1] = 0
+    }
+    return data
+  }
+
+  let loud = Data(repeating: 16, count: 1600)
+  var standard = PauseFilter()
+  var precomputed = PauseFilter()
+  var frames: [Data] = []
+  // 15 quiet frames of 1000 B = 15,000 B (> 2x ring capacity 6,400 B)
+  for i in 1...15 {
+    let frame = makeQuietFrame(UInt8(i), count: 1000)
+    frames.append(frame)
+    let rms = MicrophoneHistory.rms(frame)
+    #expect(standard.consume(frame).isEmpty)
+    #expect(precomputed.consume(frame, rms: rms).isEmpty)
+  }
+
+  let expectedPrefix = frames.reduce(into: Data()) { $0.append($1) }.suffix(6400)
+  let burstStandard = standard.consume(loud)
+  let burstPrecomputed = precomputed.consume(loud, rms: MicrophoneHistory.rms(loud))
+  #expect(burstStandard == Data(expectedPrefix) + loud)
+  #expect(burstPrecomputed == burstStandard)
+}

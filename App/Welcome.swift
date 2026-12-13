@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import YapperCore
 
@@ -214,3 +215,4 @@ struct Welcome: View {
     }
   }
 }
+#endif

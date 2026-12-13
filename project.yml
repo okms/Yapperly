@@ -21,7 +21,6 @@ targetTemplates:
   Client:
     type: application
     productName: Yapperly
-    sources: [App, Shared]
     dependencies:
       - package: YapperCore
     settings:
@@ -34,12 +33,62 @@ targetTemplates:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
 targets:
+  YapperlyMacExtras:
+    type: bundle
+    platform: macOS
+    sources:
+      - MacExtras
+      - Mac/MacExtrasBridge.swift
+    dependencies:
+      - package: YapperCore
+    info:
+      path: Config/MacExtras.plist
+      properties:
+        CFBundlePackageType: BNDL
+        NSPrincipalClass: YapperlyMacExtrasPluginImpl
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(YAPPER_PREFIX).Yapperly.MacExtras
+        SKIP_INSTALL: YES
+        ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        Release:
+          DEAD_CODE_STRIPPING: YES
+          SWIFT_COMPILATION_MODE: wholemodule
+          STRIP_INSTALLED_PRODUCT: YES
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_STYLE: non-global
   YapperlyMac:
     templates: [Client]
     platform: macOS
+    sources:
+      - path: Mac
+        excludes:
+          - Resources
+      - path: Mac/Resources/AppIcon.icns
+        buildPhase: resources
+      - path: Mac/Resources/Songbird.png
+        buildPhase: resources
+      - Shared/WaveformRenderer.swift
+      - App/Recorder.swift
+      - App/Device.swift
+      - App/MacAccess.swift
+      - App/AccessGuide.swift
+      - App/Inputs.swift
+      - App/Library.swift
+      - App/Actions.swift
+    dependencies:
+      - target: YapperlyMacExtras
+        embed: true
+        codeSign: true
+        copy:
+          destination: plugins
     info:
       path: Config/Mac.plist
       properties:
+        CFBundleIconFile: AppIcon
         NSBonjourServices: ["_yapperly._tcp"]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -49,12 +98,24 @@ targets:
         NSLocalNetworkUsageDescription: Pair with a nearby device to exchange dictation audio or writing settings.
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
         INFOPLIST_KEY_NSAudioCaptureUsageDescription: Record meeting audio from other apps when you choose to capture a meeting.
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_RESOURCE_ACCESS_AUDIO_INPUT: YES
         CODE_SIGN_ENTITLEMENTS: Config/Mac.entitlements
+      configs:
+        Release:
+          DEAD_CODE_STRIPPING: YES
+          SWIFT_COMPILATION_MODE: wholemodule
+          STRIP_INSTALLED_PRODUCT: YES
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_STYLE: non-global
   YapperlyPhone:
-    sources: [Config/Settings.bundle, Keyboard/KeyboardSpeech.swift]
+    sources:
+      - App
+      - Shared
+      - Config/Settings.bundle
+      - Keyboard/KeyboardSpeech.swift
     templates: [Client]
     platform: iOS
     dependencies:

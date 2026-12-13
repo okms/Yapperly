@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import YapperCore
 
@@ -614,3 +615,4 @@ private struct Catalog: View {
     }.buttonStyle(.plain)
   }
 }
+#endif

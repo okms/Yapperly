@@ -78,3 +78,29 @@ import Testing
   style.active = UUID()
   #expect(throws: Problem.self) { try style.validated() }
 }
+
+@Test func writingRulesIsSendableAndReportsEmptyState() throws {
+  func assertSendable<T: Sendable>(_: T) {}
+  let empty = try WritingRules("")
+  let active = try WritingRules("foo = bar")
+  assertSendable(empty)
+  assertSendable(active)
+  #expect(empty.isEmpty)
+  #expect(!active.isEmpty)
+  #expect(active.apply("foo") == "bar")
+}
+
+@Test func audioSegmentsMatchesExactQuietCutPointsOnSlices() {
+  var signal = Data(repeating: 127, count: 32000 * 6 + 6400)
+  // Quiet 50 ms (1600 B) window at exact byte offset 32000 * 4 - 3200 ..< 32000 * 4 - 1600
+  let quietStart = 32000 * 4 - 3200
+  signal.replaceSubrange(quietStart..<(quietStart + 1600), with: Data(repeating: 0, count: 1600))
+  // Test on a slice with non-zero startIndex
+  let padded = Data(repeating: 55, count: 16) + signal
+  let slice = padded.dropFirst(16)
+  let ranges = AudioSegments.ranges(in: slice, seconds: 4)
+  #expect(ranges.count == 2)
+  #expect(ranges[0] == 16..<(16 + quietStart + 1600))
+  #expect(ranges[1] == (16 + quietStart + 1600)..<padded.endIndex)
+  #expect(ranges.reduce(into: Data()) { $0.append(padded[$1]) } == signal)
+}
