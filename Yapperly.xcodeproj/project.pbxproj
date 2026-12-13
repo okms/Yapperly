@@ -33,6 +33,7 @@
 		4F77B6D6564B451DB5E0DFE7 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 795838AE87AD67D46C576007 /* Recorder.swift */; };
 		4FD24DAD38B2D5CE414A56AE /* MacExtrasLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C2FE5EE8FF51130F928D7A0 /* MacExtrasLoader.swift */; };
 		51DFBC2DE3D903ADA9F7B637 /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED4D3DA5C12F74C35FFF16D8 /* Device.swift */; };
+		545DA105BBB82CBE18C043F2 /* BuildIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3512F68D1FCA67F1415EB553 /* BuildIdentity.swift */; };
 		566F39968DD2A19CFA85151E /* MacWelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E010F9D13C546142F81511C /* MacWelcomeView.swift */; };
 		57014BFC418242F57267DE93 /* WaveformRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C577453745C9677D861BDB /* WaveformRenderer.swift */; };
 		5B506E0D827EBAD2B7A5F590 /* VoiceCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BB89C8F1CB93C2FC2A507D5 /* VoiceCapture.swift */; };
@@ -60,6 +61,7 @@
 		9F6DB1237AB35E8C65D35942 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4594B8F996C6E5E8BAAD17 /* Library.swift */; };
 		A0E5E13B2F9BC77D2E9BB847 /* Bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 674EFC0CB80FB68CCE86168B /* Bridge.swift */; };
 		A8BF45FAC91EEF993C729516 /* ListeningActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0176B588421F830A3BF5207 /* ListeningActivity.swift */; };
+		A9240F478E67E98125944FB7 /* BuildIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3512F68D1FCA67F1415EB553 /* BuildIdentity.swift */; };
 		A99E289D07CBA2D33D4D7249 /* AccessGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */; };
 		CE92CC68866F4607C5790D34 /* MicrophoneWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 628DB2439515132DF2B2F234 /* MicrophoneWaveform.swift */; };
 		D9995AB00D6AD62BCAFE8A38 /* Yapperly.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CEEAD2E6D95DA6FE98EEC6B /* Yapperly.swift */; };
@@ -138,6 +140,7 @@
 		1C3FF1794B091B78F376E9B5 /* MacExtrasPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacExtrasPlugin.swift; sourceTree = "<group>"; };
 		2BB89C8F1CB93C2FC2A507D5 /* VoiceCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceCapture.swift; sourceTree = "<group>"; };
 		2C573E2D7C1CD80D6307C5AE /* ListeningActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningActivityWidget.swift; sourceTree = "<group>"; };
+		3512F68D1FCA67F1415EB553 /* BuildIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildIdentity.swift; sourceTree = "<group>"; };
 		37EBE3FD734653C0C01577AA /* MacStudioWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStudioWindow.swift; sourceTree = "<group>"; };
 		39EDD85BE6F59481B5B4ED20 /* MacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacApp.swift; sourceTree = "<group>"; };
 		4196119DB63534E0600A7A5E /* Yapperly.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Yapperly.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -307,6 +310,7 @@
 				AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */,
 				844C014D42236759946E6459 /* Actions.swift */,
 				E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */,
+				3512F68D1FCA67F1415EB553 /* BuildIdentity.swift */,
 				ED4D3DA5C12F74C35FFF16D8 /* Device.swift */,
 				E80DC864D0C0299FB4B2642B /* Inputs.swift */,
 				AB4594B8F996C6E5E8BAAD17 /* Library.swift */,
@@ -369,6 +373,7 @@
 				70C6E99B1BD087D57CAC56F0 /* Resources */,
 				F5C62C09CA47FB08839406D5 /* Frameworks */,
 				BD47C9B2CBF11B5D0D203209 /* Embed Dependencies */,
+				B083413D1CCAF364928251D4 /* Record Git revision */,
 			);
 			buildRules = (
 			);
@@ -391,6 +396,7 @@
 				C832018517F7CDC444234D93 /* Resources */,
 				2F64460BDC3EBE9FDC0FE532 /* Frameworks */,
 				2A2322B7B75AD56565BE2DBF /* Embed Foundation Extensions */,
+				841B95F113560CF2F81B7CD5 /* Record Git revision */,
 			);
 			buildRules = (
 			);
@@ -566,6 +572,51 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		841B95F113560CF2F81B7CD5 /* Record Git revision */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(PROJECT_TEMP_DIR)/Revision.txt",
+			);
+			name = "Record Git revision";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Revision.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "cp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+		B083413D1CCAF364928251D4 /* Record Git revision */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(PROJECT_TEMP_DIR)/Revision.txt",
+			);
+			name = "Record Git revision";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Revision.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "cp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		5D5D5BE8052FA421366BC04B /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -599,6 +650,7 @@
 				A99E289D07CBA2D33D4D7249 /* AccessGuide.swift in Sources */,
 				0C0B8A5D288A61FFAF74B5A7 /* Actions.swift in Sources */,
 				0200D0B1CF96172B68D7E603 /* Bridge.swift in Sources */,
+				545DA105BBB82CBE18C043F2 /* BuildIdentity.swift in Sources */,
 				7C5D8B0842671C1BB05B7DEE /* Device.swift in Sources */,
 				ECD2B2EC4CA89D705EF4F8B9 /* Inputs.swift in Sources */,
 				F4E6A0E4391123B5443872D0 /* KeyboardSpeech.swift in Sources */,
@@ -643,6 +695,7 @@
 			files = (
 				09D5D92544CEC730A4074D29 /* AccessGuide.swift in Sources */,
 				E260D5CF4330FB6A661E83CC /* Actions.swift in Sources */,
+				A9240F478E67E98125944FB7 /* BuildIdentity.swift in Sources */,
 				51DFBC2DE3D903ADA9F7B637 /* Device.swift in Sources */,
 				05ADC51EAB35AC0A603409C0 /* Inputs.swift in Sources */,
 				969542F5C520A8568EC9A079 /* Library.swift in Sources */,

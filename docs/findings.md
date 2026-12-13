@@ -159,3 +159,9 @@ Scope: iOS and iPadOS voice keyboard, 2026-12-13. The Mac app already has a hard
 - **Provider wire mapping:** Cleanup receives XML-delimited `<cursor_context>` and `<dictation>` blocks with a guardrail instruction to return only the insertion text. OpenAI Live/Batch and Custom batch receive a short collapsed `prompt`. Deepgram (`nova-3` / `nova-3-general` only, avoiding `nova-2` incompatibility) and xAI Grok receive repeated `keyterm` parameters. Gemini Live/Batch receive `customVocabulary` / `custom_vocabulary`. Apple On-device merges extracted terms into `SFSpeechRecognitionRequest.contextualStrings` (main app) and `AnalysisContext.contextualStrings[.general]` for `DictationTranscriber` on iOS 26.
 - **Built-in app name:** Every real dictation request (excluding silent connection checks) and default cleanup instructions include `Yapperly` via `CursorContext.builtInVocabulary` so mentions of the app transcribe accurately across providers even with cursor context off.
 - **UI discovery:** A single cross-platform opt-in toggle (**Include cursor context**) lives in Settings → Text on both macOS (pure AppKit with a `.transient` `NSPopover`) and iOS (SwiftUI sheet), paired with an `ⓘ` info button listing provider support and a subtle per-provider indicator in Voice Settings and first-run setup.
+
+## Build identification
+
+[Spotify's version guide](https://community.spotify.com/forum/en/kb/articles/912-check-your-spotify-app-version) places version information in About on Mac. A [reported desktop build](https://community.spotify.com/forum/en/discussion/6155248/unable-to-change-the-playback-speed-of-podcasts-on-desktop) uses four numeric components and a g-prefixed suffix. Yapperly uses its existing three-component marketing version and a six-character Git prefix.
+
+The shared Xcode schemes resolve HEAD before the sandboxed resource step. The Mac release script supplies YAPPER_REVISION because git archive omits the repository metadata.

@@ -22,7 +22,7 @@ cd "$out/src"
 swift test
 xcodebuild -quiet -project Yapperly.xcodeproj -scheme YapperlyMac -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$out/build" \
-  -archivePath "$out/Mac.xcarchive" DEVELOPMENT_TEAM="$team" -allowProvisioningUpdates archive
+  -archivePath "$out/Mac.xcarchive" DEVELOPMENT_TEAM="$team" YAPPER_REVISION="$commit" -allowProvisioningUpdates archive
 cd "$out"
 app=Yapperly.app
 info="Mac.xcarchive/Products/Applications/$app/Contents/Info.plist"

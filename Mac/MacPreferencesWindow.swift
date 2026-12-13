@@ -427,7 +427,9 @@
       saveButton.target = self
       saveButton.action = #selector(saveTapped)
       saveButton.keyEquivalent = "\r"
-      let footer = NSStackView(views: [cancelButton, NSView(), saveButton])
+      let versionLabel = makeMacLabel(
+        BuildIdentity.label, font: .systemFont(ofSize: 10), color: .tertiaryLabelColor)
+      let footer = NSStackView(views: [versionLabel, NSView(), cancelButton, NSView(), saveButton])
       footer.orientation = .horizontal
       footer.translatesAutoresizingMaskIntoConstraints = false
 

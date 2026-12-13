@@ -365,6 +365,10 @@
       let quitItem = NSMenuItem(
         title: "Quit Yapperly", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
       menu.addItem(quitItem)
+      menu.addItem(.separator())
+      let versionItem = NSMenuItem(title: BuildIdentity.label, action: nil, keyEquivalent: "")
+      versionItem.isEnabled = false
+      menu.addItem(versionItem)
     }
 
     // MARK: - Studio Window Lifecycle

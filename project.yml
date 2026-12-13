@@ -21,6 +21,15 @@ targetTemplates:
   Client:
     type: application
     productName: Yapperly
+    postBuildScripts:
+      - name: Record Git revision
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(PROJECT_TEMP_DIR)/Revision.txt
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Revision.txt
+        script: |
+          cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
     dependencies:
       - package: YapperCore
     settings:
@@ -72,6 +81,7 @@ targets:
       - path: Mac/Resources/Songbird.png
         buildPhase: resources
       - Shared/WaveformRenderer.swift
+      - App/BuildIdentity.swift
       - App/Recorder.swift
       - App/Device.swift
       - App/MacAccess.swift
@@ -206,15 +216,34 @@ targets:
 schemes:
   YapperlyMac:
     build:
+      preActions:
+        - name: Resolve Git revision
+          settingsTarget: YapperlyMac
+          script: &resolveRevision |
+            set -e
+            mkdir -p "$PROJECT_TEMP_DIR"
+            revision="$YAPPER_REVISION"
+            if [ -z "$revision" ] && [ -e "$SRCROOT/.git" ]; then
+              revision=$(git -C "$SRCROOT" rev-parse --verify HEAD)
+            fi
+            printf '%s\n' "$revision" > "$PROJECT_TEMP_DIR/Revision.txt"
       targets:
         YapperlyMac: all
   YapperlyPhone:
     build:
+      preActions:
+        - name: Resolve Git revision
+          settingsTarget: YapperlyPhone
+          script: *resolveRevision
       targets:
         YapperlyPhone: all
 
   Onboarding:
     build:
+      preActions:
+        - name: Resolve Git revision
+          settingsTarget: YapperlyPhone
+          script: *resolveRevision
       targets:
         YapperlyPhone: all
         YapperlyOnboardingTests: [test]

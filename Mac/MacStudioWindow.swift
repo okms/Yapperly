@@ -411,6 +411,9 @@
     private let sepLayer = CALayer()
 
     // Header
+    private let versionLayer = MacStudioContentView.makeTextLayer(
+      BuildIdentity.label, font: .monospacedSystemFont(ofSize: 10, weight: .regular),
+      color: NSColor.secondaryLabelColor.cgColor)
     private let titleLayer = MacStudioContentView.makeTextLayer(
       "Yapperly", font: .systemFont(ofSize: 24, weight: .bold), color: MacTheme.labelColor(dark: false).cgColor)
     private var toolsButton: MacClickButton!
@@ -552,6 +555,7 @@
       cardLayer.backgroundColor = MacTheme.cardCG(dark: dark)
       sepLayer.backgroundColor = MacTheme.separatorCG(dark: dark)
       titleLayer.foregroundColor = primaryCG
+      versionLayer.foregroundColor = secondaryCG
       transcriptTitleLayer.foregroundColor = primaryCG
       routeFooterLayer.foregroundColor = secondaryCG
       cleanupFooterLayer?.foregroundColor = secondaryCG
@@ -599,6 +603,7 @@
 
       // Pure CATextLayers (zero NSTextFieldCell / AppKit text machinery at launch)
       rootLayer.addSublayer(titleLayer)
+      rootLayer.addSublayer(versionLayer)
       rootLayer.addSublayer(statusLayer)
       rootLayer.addSublayer(timerLayer)
       rootLayer.addSublayer(guidanceLayer)
@@ -740,6 +745,9 @@
         height: titleSz.height)
       settingsButton.frame = CGRect(x: w - pad - 38, y: y, width: 38, height: 38)
       toolsButton.frame = CGRect(x: settingsButton.frame.minX - 10 - 36, y: y + 1, width: 36, height: 36)
+      let versionX = titleLayer.frame.minX + titleSz.width + 10
+      versionLayer.frame = CGRect(
+        x: versionX, y: y + 13, width: max(0, toolsButton.frame.minX - versionX - 6), height: 14)
       y += 38 + 16
 
       // 2. Blue Deck

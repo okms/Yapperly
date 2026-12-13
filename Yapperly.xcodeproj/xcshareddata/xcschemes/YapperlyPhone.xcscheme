@@ -7,6 +7,24 @@
       buildImplicitDependencies = "YES"
       buildArchitectures = "Automatic"
       runPostActionsOnFailure = "NO">
+      <PreActions>
+         <ExecutionAction
+            ActionType = "Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
+            <ActionContent
+               title = "Resolve Git revision"
+               scriptText = "set -e&#10;mkdir -p &quot;$PROJECT_TEMP_DIR&quot;&#10;revision=&quot;$YAPPER_REVISION&quot;&#10;if [ -z &quot;$revision&quot; ] &amp;&amp; [ -e &quot;$SRCROOT/.git&quot; ]; then&#10;  revision=$(git -C &quot;$SRCROOT&quot; rev-parse --verify HEAD)&#10;fi&#10;printf &apos;%s\n&apos; &quot;$revision&quot; &gt; &quot;$PROJECT_TEMP_DIR/Revision.txt&quot;&#10;">
+               <EnvironmentBuildable>
+                  <BuildableReference
+                     BuildableIdentifier = "primary"
+                     BlueprintIdentifier = "3083B712446CBDE1CB0C191F"
+                     BuildableName = "Yapperly.app"
+                     BlueprintName = "YapperlyPhone"
+                     ReferencedContainer = "container:Yapperly.xcodeproj">
+                  </BuildableReference>
+               </EnvironmentBuildable>
+            </ActionContent>
+         </ExecutionAction>
+      </PreActions>
       <BuildActionEntries>
          <BuildActionEntry
             buildForTesting = "YES"

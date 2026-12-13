@@ -407,6 +407,10 @@ struct Studio: View {
           Text("Switch to the Yapperly keyboard to finish. Limit 90 seconds.").font(.footnote)
         }
       #endif
+      Text(BuildIdentity.label)
+        .font(.caption2.monospaced())
+        .foregroundStyle(.tertiary)
+        .accessibilityLabel("Version \(BuildIdentity.label)")
     }
     .padding(20)
     .background(scheme == .dark ? Color(white: 0.09) : Color(red: 0.967, green: 0.966, blue: 0.944))
