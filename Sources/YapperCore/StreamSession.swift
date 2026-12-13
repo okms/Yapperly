@@ -57,8 +57,18 @@ public actor StreamSession {
   public func open(_ options: Options, update: @escaping @Sendable (Transcript) -> Void = { _ in })
     async throws
   {
+    try await open(options, context: nil, update: update)
+  }
+
+  public func open(
+    _ options: Options, context: CursorContext?,
+    update: @escaping @Sendable (Transcript) -> Void = { _ in }
+  ) async throws {
     guard options.route == .live else { throw Problem("Select a Live route.") }
-    let setup = try Wire.setup(options.model, languages: options.languageChoices)
+    let activeContext = options.cursorContext ? context : nil
+    let vocabulary = CursorContext.speechKeyterms(for: activeContext)
+    let setup = try Wire.setup(
+      options.model, languages: options.languageChoices, customVocabulary: vocabulary)
     guard phase == .new else { throw Problem("Create a new Live session.") }
     phase = .connecting
     let deadline = Task { [channel] in

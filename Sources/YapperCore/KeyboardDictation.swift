@@ -126,6 +126,7 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
     speech.route = settings.route
     speech.model = settings.model
     speech.languageChoices = settings.languageChoices
+    speech.cursorContext = settings.cursorContext
     if speech.route == .compatible { speech.base = try settings.compatibleAccount }
     try speech.validate()
     self.key = speech.route.isLocal ? "" : key.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -133,14 +134,16 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
     options = speech
   }
 
-  public func stream(_ frames: AsyncThrowingStream<Data, Error>, using socket: any LiveTransport,
-    update: @escaping @Sendable (Transcript) -> Void)
-    async throws -> String
-  {
+  public func stream(
+    _ frames: AsyncThrowingStream<Data, Error>, using socket: any LiveTransport,
+    context: CursorContext? = nil,
+    update: @escaping @Sendable (Transcript) -> Void
+  ) async throws -> String {
     try await withTaskCancellationHandler {
       do {
         try Task.checkCancellation()
-        try await socket.open(options, update: update)
+        let activeContext = options.cursorContext ? context : nil
+        try await socket.open(options, context: activeContext, update: update)
         var filter = PauseFilter()
         for try await frame in frames {
           try Task.checkCancellation()
@@ -170,9 +173,8 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
   public func batch(
     _ pcm: Data,
     trimSilence: Bool = true,
-    send: @escaping @Sendable (Options, String, Data) async throws -> String = {
-      try await Client.batch($0, key: $1, pcm: $2)
-    }
+    context: CursorContext? = nil,
+    send: @escaping @Sendable (Options, String, Data) async throws -> String
   ) async throws -> String {
     guard !requiresSpeechAssets, !options.route.isLive, !pcm.isEmpty, pcm.count.isMultiple(of: 2)
     else { throw KeyboardNotice.audio }
@@ -212,5 +214,16 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
       }
     }
     return results.joined(separator: " ")
+  }
+
+  public func batch(
+    _ pcm: Data,
+    trimSilence: Bool = true,
+    context: CursorContext? = nil
+  ) async throws -> String {
+    let activeContext = options.cursorContext ? context : nil
+    return try await batch(pcm, trimSilence: trimSilence, context: activeContext) {
+      try await Client.batch($0, key: $1, pcm: $2, context: activeContext)
+    }
   }
 }

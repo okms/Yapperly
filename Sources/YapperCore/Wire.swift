@@ -24,9 +24,14 @@ public enum Wire {
     try setup(model, languages: language.isEmpty ? [] : [language])
   }
 
-  static func setup(_ model: String, languages: [String]) throws -> String {
+  static func setup(
+    _ model: String, languages: [String], customVocabulary: [String] = []
+  ) throws -> String {
     let id = try Route.live.resolve(model)
-    let settings: Object = ["mode": "SMART", "languageCodes": languages]
+    var settings: Object = ["mode": "SMART", "languageCodes": languages]
+    if !customVocabulary.isEmpty {
+      settings["customVocabulary"] = customVocabulary
+    }
     return try json([
       "setup": [
         "model": "models/" + id, "generationConfig": ["responseModalities": ["TEXT"]],
@@ -187,12 +192,26 @@ public enum Wire {
       + languageHints(languages).map { URLQueryItem(name: "language_hint", value: $0) }
   }
 
+  static func supportsDeepgramKeyterms(model: String) -> Bool {
+    model == "nova-3" || model == "nova-3-general"
+  }
+
   static func recording(
     _ route: Route, model: String, base: String, languages: [String], pcm: Data,
+    context: CursorContext? = nil,
+    includeBuiltIn: Bool = false,
     encode: ((Data) -> EncodedAudio?)? = nil
   ) throws -> URLRequest {
     let id = try route.resolve(model)
     guard !route.isLocal else { throw Problem("Apple speech runs on this device.") }
+    let keyterms: [String] =
+      includeBuiltIn
+      ? CursorContext.speechKeyterms(for: context)
+      : (context?.keyterms() ?? [])
+    let promptText: String =
+      includeBuiltIn
+      ? CursorContext.speechPrompt(for: context)
+      : (context?.speechPrompt ?? "")
     switch route {
     case .apple: throw Problem("Apple speech runs on this device.")
     case .live, .openAILive, .deepgramLive, .xaiLive: throw Problem("Live requires a WebSocket.")
@@ -203,12 +222,14 @@ public enum Wire {
       suffix.append(contentsOf: #""}],"model":"#.utf8)
       suffix.append(modelJSON)
       suffix.append(contentsOf: #","store":false"#.utf8)
-      if !languages.isEmpty {
+      if !languages.isEmpty || !keyterms.isEmpty {
+        var config: Object = [:]
+        if !languages.isEmpty { config["language_codes"] = languages }
+        if !keyterms.isEmpty { config["custom_vocabulary"] = keyterms }
+        suffix.append(contentsOf: #","generation_config":{"transcription_config":"#.utf8)
         suffix.append(
-          contentsOf: #","generation_config":{"transcription_config":{"language_codes":"#.utf8)
-        suffix.append(
-          try JSONSerialization.data(withJSONObject: languages, options: .withoutEscapingSlashes))
-        suffix.append(contentsOf: "}}".utf8)
+          try JSONSerialization.data(withJSONObject: config, options: .withoutEscapingSlashes))
+        suffix.append(contentsOf: "}".utf8)
       }
       suffix.append(0x7d)  // '}'
       let wavCount = 44 + pcm.count
@@ -262,6 +283,9 @@ public enum Wire {
       } else {
         items.append(URLQueryItem(name: "detect_language", value: "true"))
       }
+      if supportsDeepgramKeyterms(model: id) {
+        items += keyterms.map { URLQueryItem(name: "keyterm", value: $0) }
+      }
       var request = URLRequest(
         url: URL(string: "https://api.deepgram.com/v1/listen")!.appending(queryItems: items))
       request.httpMethod = "POST"
@@ -305,6 +329,11 @@ public enum Wire {
         field("language", String(languages[0].prefix(while: { $0 != "-" })))
       } else if route == .openAIBatch && id == "gpt-transcribe" {
         for hint in languageHints(languages) { field("languages[]", hint) }
+      }
+      if route == .xaiBatch {
+        for term in keyterms { field("keyterm", term) }
+      } else if !promptText.isEmpty {
+        field("prompt", promptText)
       }
       preamble +=
         "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n"

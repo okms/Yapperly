@@ -43,6 +43,13 @@ extension Options {
       detail +=
         " \(editor == .google ? "Google" : host) receives your transcript and cleanup instructions."
     }
+    if cursorContext {
+      if route.isLocal && !polish {
+        detail += " Cursor context stays on this device."
+      } else {
+        detail += " Surrounding text around your cursor is included where supported."
+      }
+    }
     return detail
   }
 }

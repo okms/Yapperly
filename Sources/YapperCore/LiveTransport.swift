@@ -2,9 +2,20 @@ import Foundation
 
 public protocol LiveTransport: Actor {
   func open(_ options: Options, update: @escaping @Sendable (Transcript) -> Void) async throws
+  func open(
+    _ options: Options, context: CursorContext?, update: @escaping @Sendable (Transcript) -> Void
+  ) async throws
   func write(_ pcm: Data) async throws
   func finish() async throws -> String
   func close() async
+}
+
+public extension LiveTransport {
+  func open(
+    _ options: Options, context: CursorContext?, update: @escaping @Sendable (Transcript) -> Void
+  ) async throws {
+    try await open(options, update: update)
+  }
 }
 
 extension StreamSession: LiveTransport {}
