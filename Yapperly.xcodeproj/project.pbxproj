@@ -152,6 +152,7 @@
 		844C014D42236759946E6459 /* Actions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Actions.swift; sourceTree = "<group>"; };
 		8A6D9DE8762398AB98F2C180 /* YapperlyActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YapperlyActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		8C2FE5EE8FF51130F928D7A0 /* MacExtrasLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacExtrasLoader.swift; sourceTree = "<group>"; };
+		905204212CA75AC669D88DBF /* Yapperly */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Yapperly; path = .; sourceTree = SOURCE_ROOT; };
 		987B473BB7EB78332C8BA8D4 /* KeyboardSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardSpeech.swift; sourceTree = "<group>"; };
 		AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessGuide.swift; sourceTree = "<group>"; };
 		AB4594B8F996C6E5E8BAAD17 /* Library.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Library.swift; sourceTree = "<group>"; };
@@ -160,7 +161,6 @@
 		C0176B588421F830A3BF5207 /* ListeningActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningActivity.swift; sourceTree = "<group>"; };
 		C302948337597DF0732EE797 /* MacAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacAccess.swift; sourceTree = "<group>"; };
 		C77484803DD5DF09F2BC116E /* LocalSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSpeech.swift; sourceTree = "<group>"; };
-		CF674E6BD2A6289C6426955C /* Yapperly-perf */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Yapperly-perf"; path = .; sourceTree = SOURCE_ROOT; };
 		D48120EA48FC623EAA43B9B9 /* YapperlyOnboardingTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = YapperlyOnboardingTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D4D2DCD5E4BBEE56BF17E2F2 /* MacNearby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNearby.swift; sourceTree = "<group>"; };
 		E138260520C94E0F8BE64E6D /* MacDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDesign.swift; sourceTree = "<group>"; };
@@ -211,7 +211,7 @@
 		1FCB0BE58FB42F46DC931DCA /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				CF674E6BD2A6289C6426955C /* Yapperly-perf */,
+				905204212CA75AC669D88DBF /* Yapperly */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
