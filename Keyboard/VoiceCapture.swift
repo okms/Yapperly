@@ -18,6 +18,9 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
     stop()
     let config = WKWebViewConfiguration()
     config.allowsInlineMediaPlayback = true
+    config.allowsPictureInPictureMediaPlayback = false
+    config.allowsAirPlayForMediaPlayback = false
+    config.suppressesIncrementalRendering = true
     config.websiteDataStore = .nonPersistent()
     config.mediaTypesRequiringUserActionForPlayback = []
     config.userContentController.add(self, name: "pcm")
@@ -141,7 +144,7 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
     window.addEventListener("pagehide", window.finish);
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) return interrupt("!unsupported");
-      mic = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}});
+      mic = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: false}});
       if (closed) return window.finish();
       const track = mic.getAudioTracks()[0];
       if (!track || track.readyState === "ended") return interrupt("!ended");
@@ -152,13 +155,26 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
       if (closed) return;
       const source = audio.createMediaStreamSource(mic);
       processor = audio.createScriptProcessor(1024, 1, 1);
+      let buf, int16, bytes;
       processor.onaudioprocess = event => {
         // WebKit can briefly mute a live track. The native watchdog bounds the wait.
         if (closed || track.muted || track.readyState === "ended") return;
         const samples = event.inputBuffer.getChannelData(0);
-        const data = new DataView(new ArrayBuffer(2 * samples.length));
-        samples.forEach((x, i) => data.setInt16(2 * i, Math.max(-32768, Math.min(32767, x * 32768)), true));
-        send(btoa(String.fromCharCode(...new Uint8Array(data.buffer))));
+        const len = samples.length;
+        if (!int16 || int16.length !== len) {
+          buf = new ArrayBuffer(2 * len);
+          int16 = new Int16Array(buf);
+          bytes = new Uint8Array(buf);
+        }
+        for (let i = 0; i < len; i++) {
+          let s = samples[i] * 32768;
+          if (s > 32767) s = 32767;
+          else if (s < -32768) s = -32768;
+          int16[i] = s;
+        }
+        let raw = "";
+        for (let i = 0; i < bytes.length; i++) raw += String.fromCharCode(bytes[i]);
+        send(btoa(raw));
       };
       source.connect(processor);
       // The output buffer stays silent. Connecting it keeps the input graph running.

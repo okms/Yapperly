@@ -264,9 +264,12 @@ struct Studio: View {
     }
     .onChange(of: lifecycle) { _, state in
       if state == .active {
-        recorder.refreshAccess()
+        recorder.refreshAccessIfNeeded()
         if let take = recorder.failed, !take.permits(take.options) { recorder.failed = nil }
       }
+    }
+    .task {
+      recorder.refreshAccessIfNeeded()
     }
     .sheet(isPresented: $recorder.showingExtras, onDismiss: { recorder.refreshAccess() }) {
       NavigationStack {
@@ -327,7 +330,10 @@ struct Studio: View {
       .background(
         scheme == .dark ? Color(white: 0.09) : Color(red: 0.967, green: 0.966, blue: 0.944)
       )
-      .onAppear { _ = Bridge.read() }
+      .task {
+        // Reap any expired App Group handoff off the first-frame render path.
+        if Bridge.hasHandoffFile { _ = Bridge.read() }
+      }
     #else
       content
     #endif
@@ -467,9 +473,9 @@ struct Studio: View {
         Text(guidance).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
           .fixedSize(horizontal: false, vertical: true)
       } else if phase == .recording {
-        MicrophoneWaveform(history: recorder.microphoneHistory).frame(height: 50)
+        LiveWaveform(meter: recorder.meter).frame(height: 50)
       } else {
-        MicrophoneWaveform(history: MicrophoneHistory()).frame(height: 50)
+        MicrophoneWaveform(history: MicrophoneWaveform.empty).frame(height: 50)
       }
       HStack(spacing: 12) {
         if recorder.flow.canCancel {
@@ -566,9 +572,16 @@ struct Studio: View {
           Image(systemName: "wand.and.stars").accessibilityLabel("Cleanup enabled")
         }
         Spacer()
-        Text("\(recorder.text.split(whereSeparator: \.isWhitespace).count) words")
+        Text("\(recorder.wordCount) words")
       }.font(.caption).foregroundStyle(.secondary)
     }.padding(16).background(
       scheme == .dark ? Color(white: 0.14) : Color.white, in: RoundedRectangle(cornerRadius: 20))
+  }
+}
+
+private struct LiveWaveform: View {
+  let meter: MeterState
+  var body: some View {
+    MicrophoneWaveform(history: meter.history)
   }
 }

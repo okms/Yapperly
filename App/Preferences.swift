@@ -297,19 +297,24 @@ struct Preferences: View {
         try TransactionalCommit.run(operations: operations, rollback: rollback)
       #else
         let oldOptions = recorder.options
-        let oldKeys = try Dictionary(uniqueKeysWithValues: accounts.map { ($0, try Vault.read($0)) })
-        var operations: [() throws -> Void] = [{ try recorder.save(options) }]
-        var rollback: [() throws -> Void] = [{ try recorder.save(oldOptions) }]
-        for account in accounts {
+        let editedAccounts = accounts.filter { !(keys[$0] ?? "").isEmpty }
+        let oldKeys = try Dictionary(uniqueKeysWithValues: editedAccounts.map { ($0, try Vault.read($0)) })
+        var operations: [() throws -> Void] = []
+        var rollback: [() throws -> Void] = []
+        for account in editedAccounts {
           guard let value = keys[account], !value.isEmpty else { continue }
           let previous = oldKeys[account] ?? ""
           operations.append { try Vault.save(value, for: account) }
           rollback.append { try Vault.save(previous, for: account) }
         }
+        operations.append { try recorder.save(options) }
+        rollback.append { try recorder.save(oldOptions) }
         try TransactionalCommit.run(operations: operations, rollback: rollback)
       #endif
       recorder.notice = ""
-      recorder.refreshAccess()
+      #if os(macOS)
+        recorder.refreshAccess()
+      #endif
       dismiss()
     } catch {
       failed = true
@@ -322,24 +327,33 @@ struct Preferences: View {
     defer { checking = false }
     do {
       try options.validate()
-      for check in options.connectionChecks {
-        switch check {
-        case .localSpeech:
-          try await LocalSpeech.preflight(language: options.localLanguage)
-        case .live:
-          let connection = try Client.live(options.route, key: key(options.account))
-          do { try await connection.open(options) { _ in } } catch {
-            await connection.close()
-            throw error
+      let checks = options.connectionChecks
+      let currentOptions = options
+      let speechKey = currentOptions.route.isLocal ? "" : try key(currentOptions.account)
+      let editorKey = currentOptions.polish ? try key(currentOptions.editorAccount) : ""
+      try await withThrowingTaskGroup(of: Void.self) { group in
+        for check in checks {
+          group.addTask {
+            switch check {
+            case .localSpeech:
+              try await LocalSpeech.preflight(language: currentOptions.localLanguage)
+            case .live:
+              let connection = try Client.live(currentOptions.route, key: speechKey)
+              do { try await connection.open(currentOptions) { _ in } } catch {
+                await connection.close()
+                throw error
+              }
+              await connection.close()
+            case .batch:
+              _ = try await Client.batch(
+                currentOptions, key: speechKey, pcm: Data(repeating: 0, count: 32000), check: true)
+            case .cleanup:
+              _ = try await Client.polish(
+                "Testing one two three.", options: currentOptions, key: editorKey)
+            }
           }
-          await connection.close()
-        case .batch:
-          _ = try await Client.batch(
-            options, key: key(options.account), pcm: Data(repeating: 0, count: 32000), check: true)
-        case .cleanup:
-          _ = try await Client.polish(
-            "Testing one two three.", options: options, key: key(options.editorAccount))
         }
+        try await group.waitForAll()
       }
       failed = false
       message = options.route.isLocal && !options.polish
@@ -399,6 +413,7 @@ private struct LanguageList: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.locale) private var locale
   @State private var search = ""
+  @State private var catalog: [(code: String, label: String)] = []
 
   private let pinned = ["nb-NO", "en-US"]
   private var visibleChoices: [String] {
@@ -420,11 +435,12 @@ private struct LanguageList: View {
   )
 
   private var others: [String] {
-    Self.locales.subtracting(featured)
-      .map { (code: $0, label: name($0)) }
-      .filter { search.isEmpty || $0.label.localizedCaseInsensitiveContains(search) }
-      .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
-      .map(\.code)
+    let excluded = Set(featured)
+    return catalog.compactMap { entry in
+      guard !excluded.contains(entry.code) else { return nil }
+      if !search.isEmpty && !entry.label.localizedCaseInsensitiveContains(search) { return nil }
+      return entry.code
+    }
   }
 
   var body: some View {
@@ -450,6 +466,13 @@ private struct LanguageList: View {
       .searchable(text: $search, prompt: "Find a language")
       .toolbar {
         ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+      }
+      .onAppear {
+        if catalog.isEmpty {
+          catalog = Self.locales
+            .map { (code: $0, label: name($0)) }
+            .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+        }
       }
     }
     #if os(macOS)

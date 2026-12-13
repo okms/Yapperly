@@ -3,21 +3,42 @@ import SwiftUI
 import YapperCore
 
 @MainActor @Observable final class TakeLibrary {
-  let store = TakeStore(folder: URL.applicationSupportDirectory
+  @ObservationIgnored lazy var store = TakeStore(folder: URL.applicationSupportDirectory
     .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Yapperly")
     .appendingPathComponent("Recordings"))
   var mode = Retention(rawValue: UserDefaults.standard.string(forKey: "retention") ?? "") ?? .off {
     didSet { UserDefaults.standard.set(mode.rawValue, forKey: "retention") }
   }
   var player: AVAudioPlayer?
+  @ObservationIgnored private var playerDelegate: PlayerDelegate?
   func archive(text: String, pcm: Data) throws {
+    guard mode != .off else { return }
     try store.save(text, audio: pcm, mode: mode)
   }
+  func archiveInBackground(text: String, pcm: Data, onError: @escaping @MainActor () -> Void) {
+    let currentMode = mode
+    guard currentMode != .off else { return }
+    let targetStore = store
+    Task.detached(priority: .utility) {
+      do {
+        try targetStore.save(text, audio: pcm, mode: currentMode)
+      } catch {
+        await onError()
+      }
+    }
+  }
   func stop() {
+    let hadPlayer = player != nil
+    player?.delegate = nil
     player?.stop()
     player = nil
+    playerDelegate = nil
     #if os(iOS)
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      if hadPlayer {
+        DispatchQueue.global(qos: .utility).async {
+          try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+      }
     #endif
   }
   func play(_ item: Take) throws {
@@ -26,8 +47,25 @@ import YapperCore
       try AVAudioSession.sharedInstance().setCategory(.playback)
       try AVAudioSession.sharedInstance().setActive(true)
     #endif
-    player = try AVAudioPlayer(data: Wire.wav(store.audio(item)))
-    guard player?.play() == true else { throw Problem("Audio playback unavailable.") }
+    let created = try AVAudioPlayer(data: Wire.wav(store.audio(item)))
+    let delegate = PlayerDelegate { [weak self] in
+      Task { @MainActor [weak self] in self?.stop() }
+    }
+    created.delegate = delegate
+    playerDelegate = delegate
+    player = created
+    guard created.play() else {
+      stop()
+      throw Problem("Audio playback unavailable.")
+    }
+  }
+}
+
+private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate, @unchecked Sendable {
+  private let onFinish: @Sendable () -> Void
+  init(onFinish: @escaping @Sendable () -> Void) { self.onFinish = onFinish }
+  func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    onFinish()
   }
 }
 

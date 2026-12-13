@@ -6,7 +6,7 @@ import YapperCore
   import AudioToolbox
 #endif
 
-struct AudioInput: Identifiable {
+struct AudioInput: Identifiable, Sendable {
   let id: String
   let name: String
   #if os(macOS)
@@ -90,13 +90,20 @@ struct InputsSheet: View {
           }
           Button("Refresh microphones") {
             #if os(iOS)
-              do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
-                try session.setActive(true)
-                devices = AudioInput.list()
-                try session.setActive(false, options: .notifyOthersOnDeactivation)
-              } catch { message = error.localizedDescription }
+              Task {
+                do {
+                  let refreshed = try await Task.detached(priority: .userInitiated) {
+                    let session = AVAudioSession.sharedInstance()
+                    try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
+                    try session.setActive(true)
+                    let found = AudioInput.list()
+                    try session.setActive(false, options: .notifyOthersOnDeactivation)
+                    return found
+                  }.value
+                  devices = refreshed
+                  message = ""
+                } catch { message = error.localizedDescription }
+              }
             #else
               devices = AudioInput.list()
             #endif

@@ -94,6 +94,7 @@ enum KeyboardSpeech {
     private let pcm: Data
     private let source: AVAudioFormat
     private let converter: AVAudioConverter?
+    private var scratch: AVAudioPCMBuffer?
     private var offset = 0
     private static let failure = Problem("Could not convert keyboard audio.")
 
@@ -118,7 +119,7 @@ enum KeyboardSpeech {
       var error: NSError?
       let status = converter.convert(to: chunk, error: &error) { [self] count, state in
         guard offset < pcm.count else { state.pointee = .endOfStream; return nil }
-        guard let samples = read(count) else { state.pointee = .noDataNow; return nil }
+        guard let samples = read(count, reuse: true) else { state.pointee = .noDataNow; return nil }
         state.pointee = .haveData
         return samples
       }
@@ -128,11 +129,19 @@ enum KeyboardSpeech {
       return AnalyzerInput(buffer: chunk)
     }
 
-    private func read(_ requested: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+    private func read(_ requested: AVAudioFrameCount, reuse: Bool = false) -> AVAudioPCMBuffer? {
       let frames = min(Int(requested), (pcm.count - offset) / 2)
-      guard frames > 0,
-        let block = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(frames)),
-        let samples = block.int16ChannelData?[0] else { return nil }
+      guard frames > 0 else { return nil }
+      let block: AVAudioPCMBuffer
+      if reuse, let existing = scratch, existing.frameCapacity >= AVAudioFrameCount(frames) {
+        block = existing
+      } else {
+        guard let created = AVAudioPCMBuffer(
+          pcmFormat: source, frameCapacity: AVAudioFrameCount(frames)) else { return nil }
+        if reuse { scratch = created }
+        block = created
+      }
+      guard let samples = block.int16ChannelData?[0] else { return nil }
       let start = pcm.startIndex + offset
       pcm.copyBytes(to: UnsafeMutableRawBufferPointer(start: samples, count: frames * 2),
         from: start..<(start + frames * 2))

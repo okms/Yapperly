@@ -145,6 +145,8 @@ struct Welcome: View {
     .onAppear { checkKeychain() }
     .onChange(of: draft.options) {
       error = nil
+    }
+    .onChange(of: try? draft.options.account) {
       checkKeychain()
     }
     .onChange(of: draft.secret) { error = nil }

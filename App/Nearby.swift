@@ -276,7 +276,9 @@ final class NearbyLink: NSObject, ObservableObject {
       switch try incoming.receive(data) {
       case .style: status = "Writing settings are ready. Review and accept them to save."
       case .recording: status = "Recording received. Confirm before sending it for transcription."
-      case .receivingRecording: status = "Receiving nearby recording…"
+      case .receivingRecording:
+        let next = "Receiving nearby recording…"
+        if status != next { status = next }
       case nil: break
       }
     } catch {
