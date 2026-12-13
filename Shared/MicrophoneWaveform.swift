@@ -2,12 +2,12 @@ import SwiftUI
 import YapperCore
 
 struct MicrophoneWaveform: View {
+  static let empty = MicrophoneHistory()
   let history: MicrophoneHistory
 
   var body: some View {
     Canvas { graphics, size in
       graphics.withCGContext { context in
-        context.setFillColor(gray: 1, alpha: 1)
         WaveformRenderer.draw(history, in: context, size: size)
       }
     }

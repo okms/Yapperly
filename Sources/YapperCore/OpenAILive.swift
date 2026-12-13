@@ -40,8 +40,8 @@ actor OpenAILive: LiveTransport {
   private var phase: Phase = .new
   private var update: @Sendable (Transcript) -> Void = { _ in }
   private var resampler = StreamingUpsampler24()
-  private var finishWaiter: CheckedContinuation<Void, Never>?
-  private var finishTimer: Task<Void, Never>?
+  private var finishWaiter: CheckedContinuation<String, Error>?
+  private var finishTimeout: Task<Void, Never>?
   private enum Phase { case new, connecting, active, finishing, closed }
 
   init(key: String) throws { channel = try OpenAIWebSocket(key: key) }
@@ -100,6 +100,7 @@ actor OpenAILive: LiveTransport {
     if let failure { throw failure }
     guard phase == .active else { throw Problem("OpenAI Live connection unavailable.") }
     let audio = resampler.convert(pcm)
+    guard !audio.isEmpty else { return }
     let append =
       #"{"type":"input_audio_buffer.append","audio":""# + audio.base64EncodedString() + #""}"#
     try await channel.send(append)
@@ -110,61 +111,54 @@ actor OpenAILive: LiveTransport {
     if let failure { throw failure }
     phase = .finishing
     try await channel.send(#"{"type":"input_audio_buffer.commit"}"#)
-    let deadline = ContinuousClock.now + .seconds(12)
-    while true {
-      guard phase == .finishing else { throw CancellationError() }
-      if let failure { throw failure }
-      if !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        return transcript.text
+    if let failure { throw failure }
+    if !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return transcript.text
+    }
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        if phase != .finishing {
+          continuation.resume(throwing: CancellationError())
+          return
+        }
+        if let failure {
+          continuation.resume(throwing: failure)
+          return
+        }
+        if !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          continuation.resume(returning: transcript.text)
+          return
+        }
+        finishWaiter = continuation
+        finishTimeout = Task { [weak self] in
+          do { try await Task.sleep(for: .seconds(12)) } catch { return }
+          await self?.resolveFinish(
+            .failure(
+              Problem(
+                "No final OpenAI transcription arrived. Check the connection and retry.",
+                reason: .finalTimeout)))
+        }
       }
-      if ContinuousClock.now >= deadline {
-        throw Problem(
-          "No final OpenAI transcription arrived. Check the connection and retry.",
-          reason: .finalTimeout)
-      }
-      try await waitForSignal(until: deadline)
+    } onCancel: {
+      Task { await self.resolveFinish(.failure(CancellationError())) }
     }
   }
 
   func close() async {
     guard phase != .closed else { return }
     phase = .closed
+    resolveFinish(.failure(CancellationError()))
     reader?.cancel()
     reader = nil
-    wakeFinish()
     await channel.close()
   }
 
-  private func wakeFinish() {
-    finishTimer?.cancel()
-    finishTimer = nil
-    finishWaiter?.resume()
+  private func resolveFinish(_ result: Result<String, Error>) {
+    finishTimeout?.cancel()
+    finishTimeout = nil
+    guard let waiter = finishWaiter else { return }
     finishWaiter = nil
-  }
-
-  private func waitForSignal(until wakeTime: ContinuousClock.Instant) async throws {
-    try Task.checkCancellation()
-    defer {
-      finishTimer?.cancel()
-      finishTimer = nil
-    }
-    await withTaskCancellationHandler {
-      await withCheckedContinuation { continuation in
-        if Task.isCancelled || phase != .finishing {
-          continuation.resume()
-          return
-        }
-        finishWaiter = continuation
-        finishTimer = Task { [weak self] in
-          try? await Task.sleep(until: wakeTime, clock: .continuous)
-          guard !Task.isCancelled else { return }
-          await self?.wakeFinish()
-        }
-      }
-    } onCancel: {
-      Task { await self.wakeFinish() }
-    }
-    try Task.checkCancellation()
+    waiter.resume(with: result)
   }
 
   private func receiveWithTimeout() async throws -> String {
@@ -199,8 +193,9 @@ actor OpenAILive: LiveTransport {
       let object = try Self.object(text)
       let type = object["type"] as? String ?? ""
       if type == "error" || object["error"] != nil {
-        failure = Problem("OpenAI transcription failed. Check the API key, model and connection.")
-        wakeFinish()
+        let error = Problem("OpenAI transcription failed. Check the API key, model and connection.")
+        failure = error
+        resolveFinish(.failure(error))
         return
       }
       switch type {
@@ -213,23 +208,26 @@ actor OpenAILive: LiveTransport {
         let final = object["transcript"] as? String ?? ""
         transcript.accept(.final(final))
         update(transcript)
-        wakeFinish()
+        if phase == .finishing && !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          resolveFinish(.success(transcript.text))
+        }
       case "conversation.item.input_audio_transcription.failed":
-        failure = Problem(
+        let error = Problem(
           "OpenAI could not transcribe the audio. Check the selected model and retry.")
-        wakeFinish()
+        failure = error
+        resolveFinish(.failure(error))
       default: break
       }
     } catch {
       failure = error
-      wakeFinish()
+      resolveFinish(.failure(error))
     }
   }
 
   private func failed(_ error: Error) {
     if phase == .active || phase == .finishing {
       failure = error
-      wakeFinish()
+      resolveFinish(.failure(error))
     }
   }
 

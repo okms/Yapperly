@@ -4,25 +4,124 @@
   import YapperCore
 
   enum Bridge {
-    private static var preferences: UserDefaults? {
-      guard let group = Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String else {
-        return nil
+    private static let sharedGroup: String? =
+      Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String
+    private nonisolated(unsafe) static let preferences: UserDefaults? =
+      sharedGroup.flatMap { UserDefaults(suiteName: $0) }
+    private static let containerURL: URL? =
+      sharedGroup.flatMap {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
       }
-      return UserDefaults(suiteName: group)
+    private static let handoffNotification: CFNotificationName? =
+      sharedGroup.map { CFNotificationName(($0 + ".handoff") as CFString) }
+
+    /// Lightweight cross-process observer for App Group handoff updates (zero payload).
+    final class HandoffObserver: @unchecked Sendable {
+      private let onChange: @Sendable () -> Void
+      private let active: Bool
+
+      init(onChange: @escaping @Sendable () -> Void) {
+        self.onChange = onChange
+        if let name = Bridge.handoffNotification {
+          active = true
+          let center = CFNotificationCenterGetDarwinNotifyCenter()
+          CFNotificationCenterAddObserver(
+            center,
+            Unmanaged.passUnretained(self).toOpaque(),
+            { _, observer, _, _, _ in
+              guard let observer else { return }
+              let box = Unmanaged<HandoffObserver>.fromOpaque(observer).takeUnretainedValue()
+              box.onChange()
+            },
+            name.rawValue,
+            nil,
+            .deliverImmediately
+          )
+        } else {
+          active = false
+        }
+      }
+
+      deinit {
+        guard active else { return }
+        CFNotificationCenterRemoveObserver(
+          CFNotificationCenterGetDarwinNotifyCenter(),
+          Unmanaged.passUnretained(self).toOpaque(),
+          nil,
+          nil
+        )
+      }
     }
+
+    private final class MenuCache: @unchecked Sendable {
+      private let lock = NSLock()
+      private var selectionBytes: Data?
+      private var overrideBytes: Data?
+      private var decoded: KeyboardMenu?
+
+      func menu(selection: Data, override: Data?) -> KeyboardMenu? {
+        lock.lock()
+        if selectionBytes == selection && overrideBytes == override {
+          let cached = decoded
+          lock.unlock()
+          return cached
+        }
+        lock.unlock()
+
+        let decoder = JSONDecoder()
+        guard let base = try? decoder.decode(KeyboardMenu.self, from: selection) else {
+          return nil
+        }
+        let resolved: KeyboardMenu
+        if let override,
+          let picked = try? decoder.decode(KeyboardMenu.self, from: override),
+          picked.publication == base.publication, picked.choices == base.choices
+        {
+          resolved = picked
+        } else {
+          resolved = base
+        }
+
+        lock.lock()
+        selectionBytes = selection
+        overrideBytes = override
+        decoded = resolved
+        lock.unlock()
+        return resolved
+      }
+
+      func invalidate() {
+        lock.lock()
+        selectionBytes = nil
+        overrideBytes = nil
+        decoded = nil
+        lock.unlock()
+      }
+    }
+
+    private static let menuCache = MenuCache()
+
+    static func notifyHandoff() {
+      guard let name = handoffNotification else { return }
+      CFNotificationCenterPostNotification(
+        CFNotificationCenterGetDarwinNotifyCenter(), name, nil, nil, true)
+    }
+
     static var microphoneAllowed: Bool? {
       get { preferences?.object(forKey: "microphoneAllowed") as? Bool }
-      set { preferences?.set(newValue, forKey: "microphoneAllowed") }
+      set {
+        if preferences?.object(forKey: "microphoneAllowed") as? Bool == newValue { return }
+        preferences?.set(newValue, forKey: "microphoneAllowed")
+      }
     }
+
     // The app publishes labels only. Keep the keyboard override separate so a
     // delayed tap can never overwrite a newer catalog or restore a revoked key.
     static var keyboardMenu: KeyboardMenu? {
-      guard let preferences, let data = preferences.data(forKey: "keyboardSelection"),
-        let menu = try? JSONDecoder().decode(KeyboardMenu.self, from: data) else { return nil }
-      guard let override = preferences.data(forKey: "keyboardOverride"),
-        let picked = try? JSONDecoder().decode(KeyboardMenu.self, from: override),
-        picked.publication == menu.publication, picked.choices == menu.choices else { return menu }
-      return picked
+      guard let preferences, let data = preferences.data(forKey: "keyboardSelection") else {
+        return nil
+      }
+      return menuCache.menu(selection: data, override: preferences.data(forKey: "keyboardOverride"))
     }
     static var keyboardRoute: Route? { keyboardMenu?.route }
     static var keyboardRevision: UUID? { keyboardMenu?.revision }
@@ -33,17 +132,18 @@
       guard let preferences, var menu = keyboardMenu else { throw KeyboardNotice.setup }
       try menu.select(route, revision: revision)
       preferences.set(try JSONEncoder().encode(menu), forKey: "keyboardOverride")
+      menuCache.invalidate()
       keyboardNotice = nil
     }
 
     private static func providerQuery() throws -> [String: Any] {
-      guard let group = Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String else {
+      guard let group = sharedGroup else {
         throw KeyboardNotice.setup
       }
       return [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrAccessGroup as String: group,
-        kSecAttrService as String: group + ".keyboard.speech"
+        kSecAttrService as String: group + ".keyboard.speech",
       ]
     }
 
@@ -70,6 +170,7 @@
       guard result == errSecSuccess || result == errSecItemNotFound else { throw KeyboardNotice.setup }
       preferences?.removeObject(forKey: "keyboardSelection")
       preferences?.removeObject(forKey: "keyboardOverride")
+      menuCache.invalidate()
     }
 
     static func publish(_ providers: [KeyboardProvider]) throws {
@@ -84,37 +185,40 @@
       query[kSecValueData as String] = try JSONEncoder().encode(providers)
       guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw KeyboardNotice.setup }
       preferences.set(try JSONEncoder().encode(menu), forKey: "keyboardSelection")
+      menuCache.invalidate()
       keyboardNotice = nil
     }
 
-    static var file: URL? {
-      guard let group = Bundle.main.object(forInfoDictionaryKey: "SharedGroup") as? String else {
-        return nil
-      }
-      return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
-        .appending(path: "handoff.json")
+    static let file: URL? = containerURL?.appending(path: "handoff.json")
+    private static let statusFile: URL? = containerURL?.appending(path: "keyboard-status")
+    private static let previewFile: URL? = containerURL?.appending(path: "preview.json")
+
+    static var hasHandoffFile: Bool {
+      guard let file else { return false }
+      return FileManager.default.fileExists(atPath: file.path)
     }
+
     static var keyboardNotice: KeyboardNotice? {
       get {
-        guard let url = file?.deletingLastPathComponent().appending(path: "keyboard-status") else { return nil }
-        return KeyboardNotice.read(url)
+        guard let statusFile else { return nil }
+        return KeyboardNotice.read(statusFile)
       }
       set {
-        guard let url = file?.deletingLastPathComponent().appending(path: "keyboard-status") else { return }
-        KeyboardNotice.save(newValue, to: url)
+        guard let statusFile else { return }
+        KeyboardNotice.save(newValue, to: statusFile)
       }
     }
-    private static var previewFile: URL? {
-      file?.deletingLastPathComponent().appending(path: "preview.json")
-    }
+
     private struct Preview: Codable {
       let id: UUID
       let stamp: Date
       let text: String
     }
+
     private static func claimFile(_ id: UUID) -> URL? {
-      file?.deletingLastPathComponent().appending(path: "claim-\(id.uuidString).json")
+      containerURL?.appending(path: "claim-\(id.uuidString).json")
     }
+
     static func read() -> Handoff? {
       guard let file, let data = try? Data(contentsOf: file),
         let job = try? JSONDecoder().decode(Handoff.self, from: data)
@@ -125,6 +229,7 @@
       }
       return job
     }
+
     static func send(_ job: Handoff) throws {
       guard let file else { throw Problem("Enable the shared app group to use keyboard mode.") }
       guard job.valid() else { throw Problem("This keyboard request is invalid or expired.") }
@@ -133,7 +238,9 @@
       var values = URLResourceValues()
       values.isExcludedFromBackup = true
       try? url.setResourceValues(values)
+      notifyHandoff()
     }
+
     static func preview(_ id: UUID, text: String) {
       guard let previewFile, text.utf8.count <= 4096 else { return }
       let value = Preview(id: id, stamp: Date(), text: text)
@@ -143,13 +250,16 @@
       values.isExcludedFromBackup = true
       var location = previewFile
       try? location.setResourceValues(values)
+      notifyHandoff()
     }
+
     static func invalidatePreview(_ id: UUID) {
       guard let previewFile, let data = try? Data(contentsOf: previewFile),
         let value = try? JSONDecoder().decode(Preview.self, from: data), value.id == id
       else { return }
       try? FileManager.default.removeItem(at: previewFile)
     }
+
     static func readPreview(_ id: UUID) -> String? {
       guard let previewFile, let data = try? Data(contentsOf: previewFile),
         let value = try? JSONDecoder().decode(Preview.self, from: data),
@@ -157,10 +267,10 @@
       else { return nil }
       return value.text
     }
+
     static func invalidateDelivery(_ id: UUID) {
-      guard let file else { return }
-      let claim = file.deletingLastPathComponent().appending(
-        path: "invalidate-\(id.uuidString).json")
+      guard let file, let containerURL else { return }
+      let claim = containerURL.appending(path: "invalidate-\(id.uuidString).json")
       do { try FileManager.default.moveItem(at: file, to: claim) } catch { return }
       defer { try? FileManager.default.removeItem(at: claim) }
       guard let data = try? Data(contentsOf: claim),
@@ -178,7 +288,9 @@
         }
         return
       }
+      notifyHandoff()
     }
+
     // Moving the shared file is a single-winner operation across the app and extension processes.
     // Delete the claim before insertion so a retry cannot insert the same transcript twice.
     static func claimDelivery(_ id: UUID) -> Handoff? {
@@ -193,17 +305,26 @@
       else { return nil }
       return claimed
     }
+
     static func clear() {
-      guard let file else { return }
-      try? FileManager.default.removeItem(at: file)
-      if let previewFile { try? FileManager.default.removeItem(at: previewFile) }
-      let directory = file.deletingLastPathComponent()
+      guard let file, let directory = containerURL else { return }
+      var changed = false
+      if FileManager.default.fileExists(atPath: file.path) {
+        try? FileManager.default.removeItem(at: file)
+        changed = true
+      }
+      if let previewFile, FileManager.default.fileExists(atPath: previewFile.path) {
+        try? FileManager.default.removeItem(at: previewFile)
+        changed = true
+      }
       for claim
         in (try? FileManager.default.contentsOfDirectory(
           at: directory, includingPropertiesForKeys: nil)) ?? []
       where claim.lastPathComponent.hasPrefix("claim-") && claim.pathExtension == "json" {
         try? FileManager.default.removeItem(at: claim)
+        changed = true
       }
+      if changed { notifyHandoff() }
     }
   }
 #endif

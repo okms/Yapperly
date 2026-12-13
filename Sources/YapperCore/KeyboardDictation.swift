@@ -32,12 +32,15 @@ public struct KeyboardTake: Sendable {
     return token
   }
 
-  public mutating func append(_ frame: Data, id: UUID) throws {
+  public mutating func append(_ frame: Data, id: UUID, filtered: Data? = nil) throws {
     guard self.id == id, phase == .starting || phase == .listening else { return }
     guard !frame.isEmpty, frame.count.isMultiple(of: 2),
       frame.count <= Self.maximumBytes - byteCount else { throw Problem("Invalid or oversized recording.") }
     byteCount += frame.count
-    if !streaming { audio.append(frame) }
+    if !streaming {
+      let stored = filtered ?? frame
+      if !stored.isEmpty { audio.append(stored) }
+    }
     phase = .listening
   }
 
@@ -138,12 +141,20 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
       do {
         try Task.checkCancellation()
         try await socket.open(options, update: update)
+        var filter = PauseFilter()
         for try await frame in frames {
           try Task.checkCancellation()
-          try await socket.write(frame)
+          let audio = filter.consume(frame)
+          guard !audio.isEmpty else { continue }
+          try await socket.write(audio)
         }
         try Task.checkCancellation()
-        try await socket.write(Data(repeating: 0, count: 12_800))
+        guard filter.sentBytes > 0 else {
+          throw KeyboardNotice.noSpeech
+        }
+        if options.route.needsTrailingSilence, filter.trailingSilenceNeeded > 0 {
+          try await socket.write(Data(repeating: 0, count: filter.trailingSilenceNeeded))
+        }
         let text = try await socket.finish()
         await socket.close()
         return text
@@ -156,16 +167,50 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
     }
   }
 
-  public func batch(_ pcm: Data, send: @Sendable (Options, String, Data) async throws -> String = {
-    try await Client.batch($0, key: $1, pcm: $2)
-  }) async throws -> String {
+  public func batch(
+    _ pcm: Data,
+    trimSilence: Bool = true,
+    send: @escaping @Sendable (Options, String, Data) async throws -> String = {
+      try await Client.batch($0, key: $1, pcm: $2)
+    }
+  ) async throws -> String {
     guard !requiresSpeechAssets, !options.route.isLive, !pcm.isEmpty, pcm.count.isMultiple(of: 2)
     else { throw KeyboardNotice.audio }
-    var parts = [String]()
-    for range in AudioSegments.ranges(in: pcm, seconds: 60) {
+    let payload = trimSilence ? PauseFilter.trim(pcm) : pcm
+    guard !payload.isEmpty else { throw KeyboardNotice.noSpeech }
+    let ranges = AudioSegments.ranges(in: payload, seconds: 300)
+    if ranges.count == 1 {
       try Task.checkCancellation()
-      parts.append(try await send(options, key, pcm.subdata(in: range)))
+      return try await send(options, key, payload[ranges[0]])
     }
-    return parts.joined(separator: " ")
+    let maxConcurrent = 3
+    let options = self.options
+    let key = self.key
+    var results = Array(repeating: "", count: ranges.count)
+    try await withThrowingTaskGroup(of: (Int, String).self) { group in
+      var nextIndex = 0
+      for _ in 0..<min(maxConcurrent, ranges.count) {
+        let index = nextIndex
+        let slice = payload[ranges[index]]
+        nextIndex += 1
+        group.addTask {
+          try Task.checkCancellation()
+          return (index, try await send(options, key, slice))
+        }
+      }
+      while let (index, text) = try await group.next() {
+        results[index] = text
+        if nextIndex < ranges.count {
+          let index = nextIndex
+          let slice = payload[ranges[index]]
+          nextIndex += 1
+          group.addTask {
+            try Task.checkCancellation()
+            return (index, try await send(options, key, slice))
+          }
+        }
+      }
+    }
+    return results.joined(separator: " ")
   }
 }

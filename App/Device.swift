@@ -86,6 +86,7 @@ enum Vault {
     let data = value.trimmingCharacters(in: .whitespacesAndNewlines)
     #if os(iOS)
       // Revoke the entire keyboard bundle, including older single-profile formats.
+      UserDefaults.standard.removeObject(forKey: "publishedKeyboardSignature")
       if Bridge.hasPublishedKeyboard {
         try Bridge.clearProvider()
       }
@@ -162,6 +163,12 @@ enum Vault {
     private var queue: AudioQueueRef?
     private var contextRef: Unmanaged<AudioQueueContext>?
     private var pipe: AsyncThrowingStream<Frame, Error>.Continuation?
+
+    func startAsync(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) async throws
+      -> AsyncThrowingStream<Frame, Error>
+    {
+      try start(onLevel: onLevel)
+    }
 
     func start(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) throws
       -> AsyncThrowingStream<Frame, Error>
@@ -259,33 +266,91 @@ enum Vault {
   final class Microphone {
     private var engine: AVAudioEngine?
     private var pipe: AsyncThrowingStream<Frame, Error>.Continuation?
+    private nonisolated static let audioQueue = DispatchQueue(
+      label: "yapperly.audio.session", qos: .userInteractive)
+    private struct StartedEngine: @unchecked Sendable {
+      let engine: AVAudioEngine
+      let frames: AsyncThrowingStream<Frame, Error>
+      let sink: AsyncThrowingStream<Frame, Error>.Continuation
+    }
+
     func start(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) throws
       -> AsyncThrowingStream<Frame, Error>
     {
+      let preferredOrder = AudioInput.order
+      let (engine, frames, sink) = try Self.makeEngine(
+        preferredOrder: preferredOrder, onLevel: onLevel)
+      self.engine = engine
+      pipe = sink
+      return frames
+    }
+
+    /// Configures AVAudioSession and starts AVAudioEngine off the main thread on iOS so UI
+    /// animations stay fluid and Live WebSocket handshakes can overlap with microphone startup.
+    func startAsync(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) async throws
+      -> AsyncThrowingStream<Frame, Error>
+    {
+      let preferredOrder = AudioInput.order
+      let started: StartedEngine =
+        try await withCheckedThrowingContinuation { continuation in
+          Self.audioQueue.async {
+            do {
+              let (engine, frames, sink) = try Self.makeEngine(
+                preferredOrder: preferredOrder, onLevel: onLevel)
+              continuation.resume(
+                returning: StartedEngine(engine: engine, frames: frames, sink: sink))
+            } catch {
+              continuation.resume(throwing: error)
+            }
+          }
+        }
+      if Task.isCancelled {
+        Self.teardown(engine: started.engine, sink: started.sink)
+        throw CancellationError()
+      }
+      self.engine = started.engine
+      self.pipe = started.sink
+      return started.frames
+    }
+
+    private nonisolated static func makeEngine(
+      preferredOrder: [String], onLevel: @escaping @Sendable (Float) -> Void
+    ) throws -> (
+      AVAudioEngine, AsyncThrowingStream<Frame, Error>,
+      AsyncThrowingStream<Frame, Error>.Continuation
+    ) {
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
+      // Set preferred input and IO buffer duration BEFORE setActive(true) to avoid a second route reconfiguration.
+      if !preferredOrder.isEmpty, let inputs = session.availableInputs,
+        let uid = InputPriority.first(preferredOrder, available: Set(inputs.map(\.uid))),
+        let match = inputs.first(where: { $0.uid == uid })
+      {
+        try session.setPreferredInput(match)
+      } else {
+        try session.setPreferredInput(nil)
+      }
+      try? session.setPreferredIOBufferDuration(0.04)
       try session.setActive(true)
-      try session.setPreferredInput(nil)
       let engine = AVAudioEngine()
       let input = engine.inputNode
-      try AudioInput.configure(input)
       let format = input.outputFormat(forBus: 0)
       let resampler = try Resampler(format)
       let (frames, sink) = AsyncThrowingStream<Frame, Error>.makeStream(
         bufferingPolicy: .bufferingOldest(400))
-      self.engine = engine
-      pipe = sink
       Self.attach(input, format, resampler, sink, onLevel)
       engine.prepare()
       try engine.start()
-      return frames
+      return (engine, frames, sink)
     }
+
     private nonisolated static func attach(
       _ input: AVAudioInputNode, _ format: AVAudioFormat, _ resampler: Resampler,
       _ sink: AsyncThrowingStream<Frame, Error>.Continuation,
       _ onLevel: @escaping @Sendable (Float) -> Void
     ) {
-      input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+      // 2048 samples (~42.7 ms at 48 kHz) halves first-frame capture latency compared to 4096.
+      input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
         do {
           let frame = try resampler.convert(buffer)
           if !frame.pcm.isEmpty { onLevel(frame.level) }
@@ -295,13 +360,25 @@ enum Vault {
         } catch { sink.finish(throwing: error) }
       }
     }
-    func stop() {
+
+    private nonisolated static func teardown(
+      engine: AVAudioEngine?, sink: AsyncThrowingStream<Frame, Error>.Continuation?
+    ) {
       engine?.stop()
       engine?.inputNode.removeTap(onBus: 0)
+      sink?.finish()
+      Self.audioQueue.async {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      }
+    }
+
+    func stop() {
+      let activeEngine = engine
+      let activeSink = pipe
       engine = nil
-      pipe?.finish()
       pipe = nil
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      guard activeEngine != nil || activeSink != nil else { return }
+      Self.teardown(engine: activeEngine, sink: activeSink)
     }
   }
 #endif

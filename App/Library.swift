@@ -23,15 +23,36 @@ import YapperCore
   }
   #if os(iOS)
     var player: AVAudioPlayer?
+    @ObservationIgnored private var playerDelegate: PlayerDelegate?
   #endif
   func archive(text: String, pcm: Data) throws {
+    guard mode != .off else { return }
     try store.save(text, audio: pcm, mode: mode)
+  }
+  func archiveInBackground(text: String, pcm: Data, onError: @escaping @MainActor () -> Void) {
+    let currentMode = mode
+    guard currentMode != .off else { return }
+    let targetStore = store
+    Task.detached(priority: .utility) {
+      do {
+        try targetStore.save(text, audio: pcm, mode: currentMode)
+      } catch {
+        await onError()
+      }
+    }
   }
   func stop() {
     #if os(iOS)
+      let hadPlayer = player != nil
+      player?.delegate = nil
       player?.stop()
       player = nil
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      playerDelegate = nil
+      if hadPlayer {
+        DispatchQueue.global(qos: .utility).async {
+          try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+      }
     #else
       MacExtrasLoader.ifLoaded?.stopAudio()
     #endif
@@ -41,14 +62,33 @@ import YapperCore
     #if os(iOS)
       try AVAudioSession.sharedInstance().setCategory(.playback)
       try AVAudioSession.sharedInstance().setActive(true)
-      player = try AVAudioPlayer(data: Wire.wav(store.audio(item)))
-      guard player?.play() == true else { throw Problem("Audio playback unavailable.") }
+      let created = try AVAudioPlayer(data: Wire.wav(store.audio(item)))
+      let delegate = PlayerDelegate { [weak self] in
+        Task { @MainActor [weak self] in self?.stop() }
+      }
+      created.delegate = delegate
+      playerDelegate = delegate
+      player = created
+      guard created.play() else {
+        stop()
+        throw Problem("Audio playback unavailable.")
+      }
     #else
       let wav = try Wire.wav(store.audio(item))
       try MacExtrasLoader.load().playAudio(wavData: wav)
     #endif
   }
 }
+
+#if os(iOS)
+  private final class PlayerDelegate: NSObject, AVAudioPlayerDelegate, @unchecked Sendable {
+    private let onFinish: @Sendable () -> Void
+    init(onFinish: @escaping @Sendable () -> Void) { self.onFinish = onFinish }
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+      onFinish()
+    }
+  }
+#endif
 
 #if os(iOS)
   struct HistorySheet: View {

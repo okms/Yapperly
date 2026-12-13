@@ -188,7 +188,8 @@ public enum Wire {
   }
 
   static func recording(
-    _ route: Route, model: String, base: String, languages: [String], pcm: Data
+    _ route: Route, model: String, base: String, languages: [String], pcm: Data,
+    encode: ((Data) -> EncodedAudio?)? = nil
   ) throws -> URLRequest {
     let id = try route.resolve(model)
     guard !route.isLocal else { throw Problem("Apple speech runs on this device.") }
@@ -275,11 +276,25 @@ public enum Wire {
         url = try endpoint(route == .openAIBatch ? "https://api.openai.com/v1" : base).appending(
           path: "audio/transcriptions")
       }
+      let compressed: EncodedAudio?
+      if route == .openAIBatch {
+        let encoder = encode ?? AudioEncoder.compressedForOpenAI
+        if let candidate = encoder(pcm), candidate.data.count < 44 + pcm.count {
+          compressed = candidate
+        } else {
+          compressed = nil
+        }
+      } else {
+        compressed = nil
+      }
       var request = URLRequest(url: url)
       request.httpMethod = "POST"
       let boundary = UUID().uuidString
       request.setValue(
         "multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
+      let filename = compressed?.filename ?? "voice.wav"
+      let mimeType = compressed?.mimeType ?? "audio/wav"
+      let audioSize = compressed?.data.count ?? (44 + pcm.count)
       var preamble = ""
       func field(_ name: String, _ value: String) {
         preamble +=
@@ -292,12 +307,16 @@ public enum Wire {
         for hint in languageHints(languages) { field("languages[]", hint) }
       }
       preamble +=
-        "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+        "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n"
       let footer = "\r\n--\(boundary)--\r\n"
-      var body = Data(capacity: preamble.utf8.count + 44 + pcm.count + footer.utf8.count)
+      var body = Data(capacity: preamble.utf8.count + audioSize + footer.utf8.count)
       body.append(contentsOf: preamble.utf8)
-      appendWavHeader(into: &body, pcmByteCount: pcm.count)
-      body.append(pcm)
+      if let compressed {
+        body.append(compressed.data)
+      } else {
+        appendWavHeader(into: &body, pcmByteCount: pcm.count)
+        body.append(pcm)
+      }
       body.append(contentsOf: footer.utf8)
       request.httpBody = body
       return request

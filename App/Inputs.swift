@@ -8,7 +8,7 @@
 #endif
 import YapperCore
 
-struct AudioInput: Identifiable {
+struct AudioInput: Identifiable, Sendable {
   let id: String
   let name: String
   #if os(macOS)
@@ -113,13 +113,20 @@ struct AudioInput: Identifiable {
               Button(item.name, systemImage: "plus.circle") { order.append(item.id) }
             }
             Button("Refresh microphones") {
-              do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
-                try session.setActive(true)
-                devices = AudioInput.list()
-                try session.setActive(false, options: .notifyOthersOnDeactivation)
-              } catch { message = error.localizedDescription }
+              Task {
+                do {
+                  let refreshed = try await Task.detached(priority: .userInitiated) {
+                    let session = AVAudioSession.sharedInstance()
+                    try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
+                    try session.setActive(true)
+                    let found = AudioInput.list()
+                    try session.setActive(false, options: .notifyOthersOnDeactivation)
+                    return found
+                  }.value
+                  devices = refreshed
+                  message = ""
+                } catch { message = error.localizedDescription }
+              }
             }
             if !message.isEmpty { Text(message) }
           }

@@ -22,30 +22,40 @@ struct DictateIntent: AudioRecordingIntent {
     }
     #if os(iOS)
       guard recorder.activity == nil else { throw Problem("A recording is already starting.") }
-      let activity = try await ListeningActivityController.start()
-      guard !recorder.busy else {
-        await ListeningActivityController.end(activity)
-        throw Problem("Yapperly is already busy.")
-      }
-      recorder.activity = activity
+      async let startedActivity = ListeningActivityController.start()
       recorder.start(keyboard: true, copy: true)
+      guard let id = recorder.flow.id else {
+        if let activity = try? await startedActivity {
+          await ListeningActivityController.end(activity)
+        }
+        throw Problem("Open Yapperly to finish setup.")
+      }
+      await recorder.waitUntilStarted(id)
+      let activity: String
+      do {
+        activity = try await startedActivity
+      } catch {
+        recorder.cancel()
+        throw error
+      }
+      if recorder.flow.id == id && recorder.flow.phase == .recording {
+        recorder.activity = activity
+      } else {
+        await ListeningActivityController.end(activity)
+        throw Problem("Recording could not start. Check Yapperly for details.")
+      }
+      return .result(dialog: "Listening.")
     #else
       recorder.start(copy: true)
+      guard let id = recorder.flow.id else {
+        throw Problem("Open Yapperly to finish setup.")
+      }
+      await recorder.waitUntilStarted(id)
+      guard recorder.flow.id == id, recorder.flow.phase == .recording else {
+        throw Problem("Recording could not start. Check Yapperly for details.")
+      }
+      return .result(dialog: "Listening.")
     #endif
-    guard let id = recorder.flow.id else {
-      #if os(iOS)
-        recorder.activity = nil
-        await ListeningActivityController.end(activity)
-      #endif
-      throw Problem("Open Yapperly to finish setup.")
-    }
-    while recorder.flow.id == id && recorder.flow.phase == .preparing {
-      try await Task.sleep(for: .milliseconds(50))
-    }
-    guard recorder.flow.id == id, recorder.flow.phase == .recording else {
-      throw Problem("Recording could not start. Check Yapperly for details.")
-    }
-    return .result(dialog: "Listening.")
   }
 }
 

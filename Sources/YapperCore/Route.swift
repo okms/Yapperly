@@ -4,6 +4,8 @@ public enum Route: String, Codable, CaseIterable, Sendable {
   case live, batch, openAILive, openAIBatch, xaiLive, xaiBatch, deepgramLive, deepgramBatch,
     compatible, apple
   public var isLive: Bool { [.live, .openAILive, .xaiLive, .deepgramLive].contains(self) }
+  /// OpenAI Realtime uses manual commit without VAD, so trailing zero-audio padding wastes tokens.
+  public var needsTrailingSilence: Bool { isLive && self != .openAILive }
   public var isLocal: Bool { self == .apple }
   public var provider: String {
     switch self {

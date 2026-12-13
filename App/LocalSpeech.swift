@@ -29,18 +29,29 @@ enum LocalSpeech {
         commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)
     else { throw Problem("On-device speech could not read this recording.") }
     let frames = pcm.count / 2
-    guard frames <= Int(AVAudioFrameCount.max),
-      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
-      let destination = buffer.int16ChannelData?[0]
-    else { throw Problem("The recording is too large for on-device speech recognition.") }
-    pcm.copyBytes(to: UnsafeMutableRawBufferPointer(
-      start: destination, count: pcm.count))
-    buffer.frameLength = AVAudioFrameCount(frames)
-
+    guard frames <= Int(AVAudioFrameCount.max) else {
+      throw Problem("The recording is too large for on-device speech recognition.")
+    }
     let request = SFSpeechAudioBufferRecognitionRequest()
     request.requiresOnDeviceRecognition = true
     if !terms.isEmpty { request.contextualStrings = Array(terms.prefix(100)) }
-    request.append(buffer)
+    // Stream 1-second chunks instead of allocating one monolithic AVAudioPCMBuffer for the whole take.
+    let chunkFrames = 16_000
+    var offset = 0
+    while offset < frames {
+      let count = min(chunkFrames, frames - offset)
+      guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+        let destination = buffer.int16ChannelData?[0]
+      else { throw Problem("The recording is too large for on-device speech recognition.") }
+      let byteStart = pcm.startIndex + offset * 2
+      let byteCount = count * 2
+      pcm.copyBytes(
+        to: UnsafeMutableRawBufferPointer(start: destination, count: byteCount),
+        from: byteStart..<(byteStart + byteCount))
+      buffer.frameLength = AVAudioFrameCount(count)
+      request.append(buffer)
+      offset += count
+    }
     request.endAudio()
     let duration = Double(frames) / 16_000
     let timeout = Duration.seconds(min(7_200, max(120, duration * 3 + 60)))
@@ -72,6 +83,10 @@ enum LocalSpeech {
       throw Problem(reader.error?.localizedDescription ?? "Could not read this media file.")
     }
     var pcm = Data()
+    if let duration = try? await asset.load(.duration), duration.isNumeric, duration.seconds > 0 {
+      let estimated = min(230_400_000, Int(duration.seconds * 32_000) + 32_000)
+      if estimated > 0 { pcm.reserveCapacity(estimated) }
+    }
     while let sample = output.copyNextSampleBuffer() {
       try Task.checkCancellation()
       guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }

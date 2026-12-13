@@ -45,12 +45,15 @@ enum ModelDiscovery {
     return components.url!
   }
 
-  static func googleNextPage(_ data: Data) throws -> String? {
-    try jsonObject(data)["nextPageToken"] as? String
+  static func googleNextPage(_ object: [String: Any]) -> String? {
+    object["nextPageToken"] as? String
   }
 
-  static func google(_ data: Data, live: Bool) throws -> [String] {
-    let object = try jsonObject(data)
+  static func googleNextPage(_ data: Data) throws -> String? {
+    googleNextPage(try jsonObject(data))
+  }
+
+  static func google(_ object: [String: Any], live: Bool) throws -> [String] {
     guard let models = object["models"] as? [[String: Any]] else {
       throw Problem("Google returned an invalid model catalog.")
     }
@@ -69,8 +72,11 @@ enum ModelDiscovery {
       })
   }
 
-  static func openAI(_ data: Data, live: Bool) throws -> [String] {
-    let object = try jsonObject(data)
+  static func google(_ data: Data, live: Bool) throws -> [String] {
+    try google(try jsonObject(data), live: live)
+  }
+
+  static func openAI(_ object: [String: Any], live: Bool) throws -> [String] {
     guard let data = object["data"] as? [[String: Any]] else {
       throw Problem("Provider returned an invalid model catalog.")
     }
@@ -90,8 +96,11 @@ enum ModelDiscovery {
       })
   }
 
-  static func xAI(_ data: Data) throws -> [String] {
-    let object = try jsonObject(data)
+  static func openAI(_ data: Data, live: Bool) throws -> [String] {
+    try openAI(try jsonObject(data), live: live)
+  }
+
+  static func xAI(_ object: [String: Any]) throws -> [String] {
     guard let data = object["data"] as? [[String: Any]] else {
       throw Problem("xAI returned an invalid model catalog.")
     }
@@ -104,8 +113,11 @@ enum ModelDiscovery {
       })
   }
 
-  static func deepgram(_ data: Data, live: Bool) throws -> [String] {
-    let object = try jsonObject(data)
+  static func xAI(_ data: Data) throws -> [String] {
+    try xAI(try jsonObject(data))
+  }
+
+  static func deepgram(_ object: [String: Any], live: Bool) throws -> [String] {
     guard let models = object["stt"] as? [[String: Any]] else {
       throw Problem("Deepgram returned an invalid speech model catalog.")
     }
@@ -117,12 +129,19 @@ enum ModelDiscovery {
       })
   }
 
-  static func compatible(_ data: Data) throws -> [String] {
-    let object = try jsonObject(data)
+  static func deepgram(_ data: Data, live: Bool) throws -> [String] {
+    try deepgram(try jsonObject(data), live: live)
+  }
+
+  static func compatible(_ object: [String: Any]) throws -> [String] {
     guard let data = object["data"] as? [[String: Any]] else {
       throw Problem("Provider returned an invalid model catalog.")
     }
     return sortedUnique(data.compactMap { $0["id"] as? String })
+  }
+
+  static func compatible(_ data: Data) throws -> [String] {
+    try compatible(try jsonObject(data))
   }
 
   static func jsonObject(_ data: Data) throws -> [String: Any] {
@@ -149,12 +168,15 @@ public struct SpeechCatalog: Sendable {
   public let route: Route
   public let all: [String]
   public let compatible: [String]
+  private let compatibleSet: Set<String>
 
   public init(route: Route) { self.init(route: route, all: [], compatible: []) }
   fileprivate init(route: Route, all: [String], compatible: [String]) {
     self.route = route
     self.all = ModelDiscovery.sortedUnique(all)
-    self.compatible = ModelDiscovery.sortedUnique(compatible)
+    let uniqueCompatible = ModelDiscovery.sortedUnique(compatible)
+    self.compatible = uniqueCompatible
+    self.compatibleSet = Set(uniqueCompatible)
   }
 
   public func matches(_ view: CatalogView, query: String) -> [String] {
@@ -171,7 +193,7 @@ public struct SpeechCatalog: Sendable {
   public func warning(_ id: String) -> String? {
     do { _ = try route.resolve(id) } catch { return error.localizedDescription }
     if matches(.recommended, query: "").contains(id) { return nil }
-    if !compatible.contains(id) {
+    if !compatibleSet.contains(id) {
       return "No matching transcription capability listed for this mode."
     }
     if route == .live && !id.lowercased().contains("transcrib") {
@@ -185,34 +207,37 @@ public struct SpeechCatalog: Sendable {
 }
 
 extension ModelDiscovery {
-  static func catalog(_ data: Data, route: Route) throws -> SpeechCatalog {
+  static func catalog(_ object: [String: Any], route: Route) throws -> SpeechCatalog {
     let all: [String]
     let candidates: [String]
     switch route {
     case .apple: throw Problem("On-device speech does not use a model catalog.")
     case .live, .batch:
-      candidates = try google(data, live: route.isLive)
-      let entries = try jsonObject(data)["models"] as? [Wire.Object] ?? []
+      candidates = try google(object, live: route.isLive)
+      let entries = object["models"] as? [Wire.Object] ?? []
       all = entries.compactMap { entry in
         guard let name = entry["name"] as? String else { return nil }
         return name.hasPrefix("models/") ? String(name.dropFirst(7)) : name
       }
     case .deepgramLive, .deepgramBatch:
-      candidates = try deepgram(data, live: route.isLive)
-      let object = try jsonObject(data)
+      candidates = try deepgram(object, live: route.isLive)
       all = ["stt", "tts"].flatMap { kind in
         (object[kind] as? [Wire.Object] ?? []).compactMap {
           $0["canonical_name"] as? String ?? $0["name"] as? String
         }
       }
     case .xaiLive, .xaiBatch:
-      all = try compatible(data)
-      candidates = try xAI(data)
+      all = try compatible(object)
+      candidates = try xAI(object)
     case .openAILive, .openAIBatch, .compatible:
-      all = try compatible(data)
-      candidates = try openAI(data, live: route.isLive)
+      all = try compatible(object)
+      candidates = try openAI(object, live: route.isLive)
     }
     return SpeechCatalog(route: route, all: all, compatible: candidates)
+  }
+
+  static func catalog(_ data: Data, route: Route) throws -> SpeechCatalog {
+    try catalog(try jsonObject(data), route: route)
   }
 }
 
@@ -232,10 +257,11 @@ extension Client {
     while true {
       try Task.checkCancellation()
       let data = try await fetch(request)
-      let page = try ModelDiscovery.catalog(data, route: route)
+      let object = try ModelDiscovery.jsonObject(data)
+      let page = try ModelDiscovery.catalog(object, route: route)
       ids += page.all
       candidates += page.compatible
-      guard route == .live || route == .batch, let next = try ModelDiscovery.googleNextPage(data),
+      guard route == .live || route == .batch, let next = ModelDiscovery.googleNextPage(object),
         !next.isEmpty
       else { break }
       guard tokens.insert(next).inserted, tokens.count < 100 else {

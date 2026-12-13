@@ -94,6 +94,8 @@ public enum NearbyTransfer {
           resetIncoming()
           incomingID = packet.id
           incomingCount = packet.count
+          incomingPCM.reserveCapacity(
+            min(NearbyTransfer.maximumRecordingBytes, packet.count * NearbyTransfer.chunkBytes))
         }
         guard incomingCount == packet.count, packet.index == incomingNext,
           incomingPCM.count <= maximumRecordingBytes - packet.data.count else {

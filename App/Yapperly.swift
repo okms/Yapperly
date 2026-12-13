@@ -213,6 +213,10 @@ struct Studio: View {
   @State private var selectedFile: URL?
   @State private var copied = false
   @State private var confirmClear = false
+  #if os(iOS)
+    @State private var editingTranscript = false
+    @FocusState private var transcriptFocused: Bool
+  #endif
   private var phase: Flow.Phase { recorder.flow.phase }
   private var status: String {
     switch phase {
@@ -265,9 +269,12 @@ struct Studio: View {
     }
     .onChange(of: lifecycle) { _, state in
       if state == .active {
-        recorder.refreshAccess()
+        recorder.refreshAccessIfNeeded()
         if let take = recorder.failed, !take.permits(take.options) { recorder.failed = nil }
       }
+    }
+    .task {
+      recorder.refreshAccessIfNeeded()
     }
     .sheet(isPresented: $recorder.showingExtras, onDismiss: { recorder.refreshAccess() }) {
       NavigationStack {
@@ -328,7 +335,10 @@ struct Studio: View {
       .background(
         scheme == .dark ? Color(white: 0.09) : Color(red: 0.967, green: 0.966, blue: 0.944)
       )
-      .onAppear { _ = Bridge.read() }
+      .task {
+        // Reap any expired App Group handoff off the first-frame render path.
+        if Bridge.hasHandoffFile { _ = Bridge.read() }
+      }
     #else
       content
     #endif
@@ -443,6 +453,8 @@ struct Studio: View {
         recorder.text = ""
         recorder.original = ""
         #if os(iOS)
+          editingTranscript = false
+          transcriptFocused = false
           Bridge.clear()
         #endif
       }
@@ -468,9 +480,9 @@ struct Studio: View {
         Text(guidance).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
           .fixedSize(horizontal: false, vertical: true)
       } else if phase == .recording {
-        MicrophoneWaveform(history: recorder.microphoneHistory).frame(height: 50)
+        LiveWaveform(meter: recorder.meter).frame(height: 50)
       } else {
-        MicrophoneWaveform(history: MicrophoneHistory()).frame(height: 50)
+        MicrophoneWaveform(history: MicrophoneWaveform.empty).frame(height: 50)
       }
       HStack(spacing: 12) {
         if recorder.flow.canCancel {
@@ -549,14 +561,45 @@ struct Studio: View {
           }
         }.disabled(recorder.busy || recorder.text.isEmpty)
       }.buttonStyle(.borderless)
-      ZStack(alignment: .topLeading) {
-        TextEditor(text: $recorder.text).scrollContentBackground(.hidden).font(.body).disabled(
-          recorder.busy)
-        if recorder.text.isEmpty {
-          Text("Your words will appear here.").foregroundStyle(.secondary).padding(.horizontal, 5)
-            .padding(.vertical, 8).allowsHitTesting(false)
-        }
-      }.frame(minHeight: 110)
+      #if os(iOS)
+        Group {
+          if !recorder.text.isEmpty || editingTranscript {
+            ZStack(alignment: .topLeading) {
+              TextEditor(text: $recorder.text)
+                .scrollContentBackground(.hidden)
+                .font(.body)
+                .disabled(recorder.busy)
+                .focused($transcriptFocused)
+              if recorder.text.isEmpty {
+                Text("Your words will appear here.").foregroundStyle(.secondary)
+                  .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
+              }
+            }
+          } else {
+            // Defer UITextView / TextKit 2 initialization on cold launch until tapped or populated.
+            Text("Your words will appear here.")
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 5)
+              .padding(.vertical, 8)
+              .frame(maxWidth: .infinity, minHeight: 110, alignment: .topLeading)
+              .contentShape(Rectangle())
+              .onTapGesture {
+                guard !recorder.busy else { return }
+                editingTranscript = true
+                transcriptFocused = true
+              }
+          }
+        }.frame(minHeight: 110)
+      #else
+        ZStack(alignment: .topLeading) {
+          TextEditor(text: $recorder.text).scrollContentBackground(.hidden).font(.body).disabled(
+            recorder.busy)
+          if recorder.text.isEmpty {
+            Text("Your words will appear here.").foregroundStyle(.secondary).padding(.horizontal, 5)
+              .padding(.vertical, 8).allowsHitTesting(false)
+          }
+        }.frame(minHeight: 110)
+      #endif
       if !recorder.draft.isEmpty {
         Text(recorder.draft).italic().foregroundStyle(.secondary).lineLimit(3)
       }
@@ -567,10 +610,16 @@ struct Studio: View {
           Image(systemName: "wand.and.stars").accessibilityLabel("Cleanup enabled")
         }
         Spacer()
-        Text("\(recorder.text.split(whereSeparator: \.isWhitespace).count) words")
+        Text("\(recorder.wordCount) words")
       }.font(.caption).foregroundStyle(.secondary)
     }.padding(16).background(
       scheme == .dark ? Color(white: 0.14) : Color.white, in: RoundedRectangle(cornerRadius: 20))
+  }
+}
+private struct LiveWaveform: View {
+  let meter: MeterState
+  var body: some View {
+    MicrophoneWaveform(history: meter.history)
   }
 }
 #endif

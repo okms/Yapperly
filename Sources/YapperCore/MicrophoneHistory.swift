@@ -30,7 +30,7 @@ public struct MicrophoneHistory: Sendable {
   }
 
   /// Signed little-endian 16-bit mono audio, including unaligned Data slices.
-  static func rms(_ pcm: Data) -> Float {
+  public static func rms(_ pcm: Data) -> Float {
     let sampleCount = pcm.count / 2
     guard sampleCount > 0 else { return 0 }
     return pcm.withUnsafeBytes { bytes in
@@ -108,24 +108,32 @@ public struct MicrophoneHistory: Sendable {
 
 /// Streaming 16 kHz mono PCM16. Retain the onset of quiet words and natural phrase breaks.
 public struct PauseFilter: Sendable {
-  private static let ringCapacity = 6_400  // 200 ms before signal
-  private var ring = [UInt8](repeating: 0, count: ringCapacity)
+  public static let preRollBytes = 6_400     // 200 ms before signal
+  public static let hangoverBytes = 12_800   // 400 ms after signal
+  private var ring = [UInt8](repeating: 0, count: preRollBytes)
   private var head = 0
   private var count = 0
   private var tail = 0
+  public private(set) var sentBytes = 0
 
   public init() {}
+
+  /// Remaining trailing silence needed to complete a 400 ms endpointing tail after active speech.
+  public var trailingSilenceNeeded: Int { sentBytes > 0 ? tail : 0 }
 
   public mutating func consume(_ frame: Data, rms: Float? = nil) -> Data {
     guard !frame.isEmpty else { return Data() }
     let level = rms ?? MicrophoneHistory.rms(frame)
     if level > 0.002 {
-      tail = 12_800  // 400 ms after signal
-      guard count > 0 else { return frame }
+      tail = Self.hangoverBytes
+      guard count > 0 else {
+        sentBytes += frame.count
+        return frame
+      }
       var output = Data(count: count + frame.count)
       output.withUnsafeMutableBytes { dstRaw in
         guard let dst = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-        let firstPart = min(count, Self.ringCapacity - head)
+        let firstPart = min(count, Self.preRollBytes - head)
         ring.withUnsafeBufferPointer { ringBuf in
           guard let src = ringBuf.baseAddress else { return }
           memcpy(dst, src + head, firstPart)
@@ -142,6 +150,7 @@ public struct PauseFilter: Sendable {
       }
       head = 0
       count = 0
+      sentBytes += output.count
       return output
     }
     let keep = min(frame.count, tail)
@@ -150,7 +159,9 @@ public struct PauseFilter: Sendable {
     if dropCount > 0 {
       appendToRing(frame, offset: keep, length: dropCount)
     }
-    return keep > 0 ? frame.prefix(keep) : Data()
+    guard keep > 0 else { return Data() }
+    sentBytes += keep
+    return Data(frame.prefix(keep))
   }
 
   private mutating func appendToRing(_ frame: Data, offset: Int, length: Int) {
@@ -158,18 +169,18 @@ public struct PauseFilter: Sendable {
       guard let frameBase = frameRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
         return
       }
-      if length >= Self.ringCapacity {
-        let srcOffset = offset + length - Self.ringCapacity
+      if length >= Self.preRollBytes {
+        let srcOffset = offset + length - Self.preRollBytes
         ring.withUnsafeMutableBufferPointer { ringBuf in
           guard let dst = ringBuf.baseAddress else { return }
-          memcpy(dst, frameBase + srcOffset, Self.ringCapacity)
+          memcpy(dst, frameBase + srcOffset, Self.preRollBytes)
         }
         head = 0
-        count = Self.ringCapacity
+        count = Self.preRollBytes
         return
       }
-      let writePos = (head + count) % Self.ringCapacity
-      let first = min(length, Self.ringCapacity - writePos)
+      let writePos = (head + count) % Self.preRollBytes
+      let first = min(length, Self.preRollBytes - writePos)
       let second = length - first
       ring.withUnsafeMutableBufferPointer { ringBuf in
         guard let dst = ringBuf.baseAddress else { return }
@@ -179,12 +190,29 @@ public struct PauseFilter: Sendable {
         }
       }
       let total = count + length
-      if total <= Self.ringCapacity {
+      if total <= Self.preRollBytes {
         count = total
       } else {
-        head = (head + (total - Self.ringCapacity)) % Self.ringCapacity
-        count = Self.ringCapacity
+        head = (head + (total - Self.preRollBytes)) % Self.preRollBytes
+        count = Self.preRollBytes
       }
     }
+  }
+
+  /// Trims quiet sections from an entire 16 kHz mono PCM16 buffer in 100 ms frames.
+  public static func trim(_ pcm: Data, frameBytes: Int = 3_200) -> Data {
+    guard !pcm.isEmpty else { return Data() }
+    let step = max(2, frameBytes - (frameBytes % 2))
+    var filter = PauseFilter()
+    var output = Data()
+    output.reserveCapacity(pcm.count)
+    var offset = pcm.startIndex
+    while offset < pcm.endIndex {
+      let end = min(offset + step, pcm.endIndex)
+      let chunk = filter.consume(pcm[offset..<end])
+      if !chunk.isEmpty { output.append(chunk) }
+      offset = end
+    }
+    return output
   }
 }

@@ -112,7 +112,7 @@ enum AccessGuide {
     var showSpeech = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var microphone = AccessGuide.microphone
-    @State private var speech = AccessGuide.speechAuthorized
+    @State private var speech = false
     @State private var notice: KeyboardNotice?
 
     var body: some View {
@@ -239,7 +239,7 @@ enum AccessGuide {
 
     private func refreshAccess() {
       microphone = AccessGuide.microphone
-      speech = AccessGuide.speechAuthorized
+      if showSpeech { speech = AccessGuide.speechAuthorized }
       notice = Bridge.keyboardNotice
     }
   }

@@ -38,7 +38,7 @@ public final class Resampler: @unchecked Sendable {
       cached.frameLength = 0
       output = cached
     } else {
-      guard let fresh = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: size) else {
+      guard let fresh = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: max(size, 1024)) else {
         throw Problem("Audio buffer unavailable.")
       }
       outputBuffer = fresh

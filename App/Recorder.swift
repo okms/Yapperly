@@ -7,6 +7,45 @@ import Observation
 #endif
 import YapperCore
 
+/// Isolates high-frequency audio level updates so recording views don't re-render the full screen.
+@MainActor @Observable
+final class MeterState {
+  var history = MicrophoneHistory()
+}
+
+/// Coalesces real-time audio tap RMS callbacks without spawning a Swift Task per frame.
+private final class LevelCoalescer: @unchecked Sendable {
+  private let lock = NSLock()
+  private var latest: Float = 0
+  private var scheduled = false
+  private let deliver: @MainActor @Sendable (Float) -> Void
+
+  init(deliver: @escaping @MainActor @Sendable (Float) -> Void) {
+    self.deliver = deliver
+  }
+
+  private func drain() -> Float {
+    lock.lock()
+    let value = latest
+    scheduled = false
+    lock.unlock()
+    return value
+  }
+
+  func push(_ rms: Float) {
+    lock.lock()
+    latest = rms
+    let shouldSchedule = !scheduled
+    scheduled = true
+    lock.unlock()
+    guard shouldSchedule else { return }
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      self.deliver(self.drain())
+    }
+  }
+}
+
 @MainActor @Observable
 final class Recorder {
   static let shared = Recorder()
@@ -81,6 +120,8 @@ final class Recorder {
       withMutation(keyPath: \.style) {
         _style = newValue
       }
+      cachedRulesSource = nil
+      cachedRules = nil
       notifyState()
     }
   }
@@ -92,6 +133,8 @@ final class Recorder {
     _library = created
     return created
   }
+  let meter = MeterState()
+  var microphoneHistory: MicrophoneHistory { meter.history }
   var failed: FailedTake? {
     didSet { notifyState() }
   }
@@ -101,24 +144,23 @@ final class Recorder {
   #if os(iOS)
     var activity: String?
     private var publishedSettings: Options?
+    @ObservationIgnored private var publishTask: Task<Void, Never>?
+    @ObservationIgnored private var handoffObserver: Bridge.HandoffObserver?
+    @ObservationIgnored private var lastAccessRefresh: ContinuousClock.Instant?
+    @ObservationIgnored private var lastPreviewWrite: ContinuousClock.Instant?
   #endif
 
   func saveStyle(_ value: StudioStyle) throws {
     let value = try value.validated()
     let compiled = try WritingRules(value.rules)
     UserDefaults.standard.set(try JSONEncoder().encode(value), forKey: "studioStyle")
+    style = value
     cachedRulesSource = value.rules
     cachedRules = compiled
-    style = value
     failed = nil
   }
 
-  var options: Options = {
-    guard let data = UserDefaults.standard.data(forKey: "options"),
-      let saved = try? JSONDecoder().decode(Options.self, from: data)
-    else { return Options() }
-    return saved
-  }() {
+  var options: Options {
     didSet { notifyState() }
   }
   var modal = false
@@ -133,56 +175,144 @@ final class Recorder {
   }
 
   init() {
+    let savedData = UserDefaults.standard.data(forKey: "options")
+    let decodedOptions =
+      savedData.flatMap { try? JSONDecoder().decode(Options.self, from: $0) } ?? Options()
+    self.options = decodedOptions
+    let previouslySeen = UserDefaults.standard.bool(forKey: "welcomeSeen")
+    let hasSavedOptions = savedData != nil
     #if os(macOS)
       // Avoid synchronous Keychain and AVCaptureDevice IPC on the launch path.
-      let welcomeSeen = UserDefaults.standard.bool(forKey: "welcomeSeen")
-      let savedOptions = UserDefaults.standard.data(forKey: "options") != nil
-      if !welcomeSeen && !savedOptions {
-        consent = Consent(hasKey: options.route.isLocal, microphone: .unknown)
+      if !previouslySeen && !hasSavedOptions {
+        consent = Consent(hasKey: decodedOptions.route.isLocal, microphone: .unknown)
         showingSetup = consent.showWelcome(previouslySeen: false, savedOptions: false)
       } else {
         let hasKey: Bool
-        if options.route.isLocal {
+        if decodedOptions.route.isLocal {
           hasKey = true
-        } else if let account = try? options.account, let cached = Vault.cachedContains(account) {
+        } else if let account = try? decodedOptions.account, let cached = Vault.cachedContains(account) {
           hasKey = cached
         } else {
-          hasKey = savedOptions
+          hasKey = hasSavedOptions
         }
         consent = Consent(hasKey: hasKey, microphone: AccessGuide.cachedLaunchMicrophone)
         showingSetup = false
       }
+    #elseif os(iOS)
+      // Avoid synchronous Keychain & App Group IPC on cold launch after first setup.
+      let microphone = AccessGuide.microphone
+      if previouslySeen || hasSavedOptions {
+        let hintedKey = decodedOptions.route.isLocal || UserDefaults.standard.bool(forKey: "lastHasKey")
+        consent = Consent(hasKey: hintedKey, microphone: microphone)
+        showingSetup = false
+      } else {
+        let hasKey = decodedOptions.route.isLocal
+          || ((try? decodedOptions.account).map(Vault.contains) ?? false)
+        UserDefaults.standard.set(hasKey, forKey: "lastHasKey")
+        consent = Consent(hasKey: hasKey, microphone: microphone)
+        showingSetup = consent.showWelcome(previouslySeen: false, savedOptions: false)
+      }
     #else
       refreshAccess()
       showingSetup = consent.showWelcome(
-        previouslySeen: UserDefaults.standard.bool(forKey: "welcomeSeen"),
-        savedOptions: UserDefaults.standard.data(forKey: "options") != nil)
+        previouslySeen: previouslySeen,
+        savedOptions: hasSavedOptions)
     #endif
+  }
+
+  func refreshAccessIfNeeded() {
+    #if os(iOS)
+      if let last = lastAccessRefresh, last.duration(to: .now) < .milliseconds(500) { return }
+    #endif
+    refreshAccess()
   }
 
   func refreshAccess() {
     let hasKey = options.route.isLocal || ((try? options.account).map(Vault.contains) ?? false)
     let microphone = AccessGuide.microphone
     #if os(iOS)
+      lastAccessRefresh = .now
+      UserDefaults.standard.set(hasKey, forKey: "lastHasKey")
       Bridge.microphoneAllowed = microphone == .allowed
       if #available(iOS 26.0, *) {
-        do {
-          if !hasKey {
-            if Bridge.hasPublishedKeyboard { try Bridge.clearProvider() }
-            publishedSettings = nil
-          } else if publishedSettings != options || Bridge.keyboardRoute == nil {
-            try Bridge.publish(options.keyboardProfiles(key: Vault.read))
-            publishedSettings = options
-          }
-        } catch {
-          publishedSettings = nil
-          try? Bridge.clearProvider()
-          notice = "Keyboard setup unavailable. Unlock your phone and reopen Yapperly."
-        }
+        syncKeyboardProfiles(hasKey: hasKey)
       }
     #endif
     consent = Consent(hasKey: hasKey, microphone: microphone)
   }
+
+  #if os(iOS)
+    private struct KeyboardSignature: Codable, Equatable {
+      let route: Route
+      let model: String
+      let base: String
+      let languages: [String]
+      let shortcuts: [Route]
+
+      init(_ options: Options) {
+        route = options.route
+        model = options.model
+        base = options.route == .compatible ? options.base : ""
+        languages = options.languageChoices
+        shortcuts = options.optionalKeyboardRoutes.filter { options.hasKeyboardShortcut($0) }
+      }
+    }
+
+    @available(iOS 26.0, *)
+    private func syncKeyboardProfiles(hasKey: Bool) {
+      if !hasKey {
+        publishTask?.cancel()
+        publishTask = nil
+        publishedSettings = nil
+        UserDefaults.standard.removeObject(forKey: "publishedKeyboardSignature")
+        if Bridge.hasPublishedKeyboard {
+          do { try Bridge.clearProvider() }
+          catch { notice = "Keyboard setup unavailable. Unlock your phone and reopen Yapperly." }
+        }
+        return
+      }
+      let sigValue = KeyboardSignature(options)
+      if let publishedSettings, KeyboardSignature(publishedSettings) == sigValue,
+        Bridge.hasPublishedKeyboard
+      {
+        return
+      }
+      let snapshot = options
+      let signature = try? JSONEncoder().encode(sigValue)
+      if let signature,
+        Bridge.hasPublishedKeyboard,
+        UserDefaults.standard.data(forKey: "publishedKeyboardSignature") == signature
+      {
+        publishedSettings = snapshot
+        return
+      }
+      publishTask?.cancel()
+      publishTask = Task.detached(priority: .utility) { [weak self] in
+        do {
+          let profiles = try snapshot.keyboardProfiles(key: Vault.read)
+          try Task.checkCancellation()
+          try Bridge.publish(profiles)
+          await MainActor.run {
+            guard let self, KeyboardSignature(self.options) == sigValue else { return }
+            self.publishedSettings = snapshot
+            if let signature {
+              UserDefaults.standard.set(signature, forKey: "publishedKeyboardSignature")
+            }
+          }
+        } catch is CancellationError {
+          return
+        } catch {
+          try? Bridge.clearProvider()
+          await MainActor.run {
+            guard let self else { return }
+            self.publishedSettings = nil
+            UserDefaults.standard.removeObject(forKey: "publishedKeyboardSignature")
+            self.notice = "Keyboard setup unavailable. Unlock your phone and reopen Yapperly."
+          }
+        }
+      }
+    }
+  #endif
 
   func exitSetup() {
     UserDefaults.standard.set(true, forKey: "welcomeSeen")
@@ -207,15 +337,19 @@ final class Recorder {
   }
   var text = "" {
     didSet {
-      #if os(iOS)
-        if oldValue != text, let pendingDelivery {
-          Bridge.invalidateDelivery(pendingDelivery)
-          self.pendingDelivery = nil
-        }
-      #endif
-      if oldValue != text { notifyState() }
+      if oldValue != text {
+        wordCount = text.split(whereSeparator: \.isWhitespace).count
+        #if os(iOS)
+          if let pendingDelivery {
+            Bridge.invalidateDelivery(pendingDelivery)
+            self.pendingDelivery = nil
+          }
+        #endif
+        notifyState()
+      }
     }
   }
+  private(set) var wordCount = 0
   var original = "" {
     didSet { if oldValue != original { notifyState() } }
   }
@@ -225,9 +359,6 @@ final class Recorder {
   var notice = "" {
     didSet { if oldValue != notice { notifyState() } }
   }
-  private(set) var microphoneHistory = MicrophoneHistory() {
-    didSet { notifyWaveform() }
-  }
   var seconds = 0 {
     didSet { if oldValue != seconds { notifyState() } }
   }
@@ -236,6 +367,7 @@ final class Recorder {
   private var work: Task<Void, Never>?
   private var stream: (any LiveTransport)?
   private var clock: Task<Void, Never>?
+  @ObservationIgnored private var startWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
   private(set) var keyboard = false
   #if os(iOS)
     private var background = UIBackgroundTaskIdentifier.invalid
@@ -261,10 +393,43 @@ final class Recorder {
     }
   #endif
 
+  func waitUntilStarted(_ id: UUID) async {
+    guard flow.id == id && flow.phase == .preparing else { return }
+    await withCheckedContinuation { continuation in
+      if flow.id != id || flow.phase != .preparing {
+        continuation.resume()
+        return
+      }
+      startWaiters.append((id, continuation))
+    }
+  }
+
+  private func signalStartWaiters(for id: UUID? = nil) {
+    guard !startWaiters.isEmpty else { return }
+    let remaining: [(id: UUID, continuation: CheckedContinuation<Void, Never>)]
+    if let id {
+      var keep = [(id: UUID, continuation: CheckedContinuation<Void, Never>)]()
+      for entry in startWaiters {
+        if entry.id == id { entry.continuation.resume() } else { keep.append(entry) }
+      }
+      remaining = keep
+    } else {
+      for entry in startWaiters { entry.continuation.resume() }
+      remaining = []
+    }
+    startWaiters = remaining
+  }
+
   func save(_ value: Options) throws {
     let value = try value.forStorage()
     UserDefaults.standard.set(try JSONEncoder().encode(value), forKey: "options")
-    if value != options { failed = nil }
+    if value != options {
+      failed = nil
+      #if os(iOS)
+        publishedSettings = nil
+        UserDefaults.standard.removeObject(forKey: "publishedKeyboardSignature")
+      #endif
+    }
     options = value
     refreshAccess()
   }
@@ -306,6 +471,10 @@ final class Recorder {
 
   private enum Source {
     case microphone, audio(Data), file(URL)
+    var isMicrophone: Bool {
+      if case .microphone = self { return true }
+      return false
+    }
   }
 
   func importPCM(_ pcm: Data) { process(.audio(pcm), using: style.configured(options)) }
@@ -330,21 +499,23 @@ final class Recorder {
 
   private func record(_ id: UUID, _ config: Options, source: Source) async {
     var current: (any LiveTransport)?
+    var pendingLive: Task<any LiveTransport, Error>?
     var pcm = Data()
     var consumed = 0
     #if os(macOS)
-      let filterPauses = destination != nil && !config.route.isLocal
+      let filterPauses = destination != nil && source.isMicrophone && !config.route.isLocal
     #else
-      let filterPauses = false
+      let filterPauses = source.isMicrophone && !config.route.isLocal
     #endif
-    let keepRawPCM = !filterPauses || library.mode == .audio
+    // Avoid retaining a second unfiltered copy of PCM unless audio history is enabled.
+    let retainOriginalPCM = !filterPauses || library.mode == .audio
     var filter = PauseFilter()
     var filtered = Data()
     func collect(_ frame: Frame) -> Data {
-      if keepRawPCM { pcm.append(frame.pcm) }
+      if retainOriginalPCM { pcm.append(frame.pcm) }
       guard filterPauses else { return frame.pcm }
       let audio = filter.consume(frame.pcm, rms: frame.level)
-      filtered.append(audio)
+      if !audio.isEmpty { filtered.append(audio) }
       return audio
     }
     var capture: AsyncThrowingStream<Frame, Error>?
@@ -377,24 +548,65 @@ final class Recorder {
         #endif
       }
       try Task.checkCancellation()
-      switch source {
-      case .microphone:
-        let access = await AccessGuide.requestMicrophone()
-        try Task.checkCancellation()
-        if consent.microphone != access { refreshAccess() }
-        guard access == .allowed else { throw Problem("Allow microphone access in Settings.") }
-        // The tap queues samples while the Live service negotiates. Nothing is sent before setup.
-        microphoneHistory.reset()
-        // Meter at capture time, even while a Live handshake or network write is pending.
-        capture = try mic.start { [weak self] rms in
-          Task { @MainActor [weak self] in
-            guard let self, flow.id == id, flow.phase == .recording else { return }
-            microphoneHistory.append(rms: rms)
+      #if os(iOS)
+        lastPreviewWrite = nil
+      #endif
+      func openLive() async throws -> any LiveTransport {
+        let socket = try Client.live(config.route, key: key)
+        stream = socket
+        try await socket.open(config) { [weak self] result in
+          Task { @MainActor in
+            guard let self, self.flow.id == id, self.original.isEmpty else { return }
+            self.text = result.text
+            self.draft = result.draft
+            #if os(iOS)
+              if self.keyboard && self.flow.phase == .recording {
+                let now = ContinuousClock.now
+                if self.lastPreviewWrite == nil || self.lastPreviewWrite!.duration(to: now) >= .milliseconds(200) {
+                  self.lastPreviewWrite = now
+                  let snippet = String((result.text + " " + result.draft).suffix(200))
+                  Task.detached(priority: .utility) { Bridge.preview(id, text: snippet) }
+                }
+              }
+            #endif
           }
         }
-        guard flow.started(id) else { return }
+        return socket
+      }
+
+      switch source {
+      case .microphone:
+        let priorAccess = AccessGuide.microphone
+        let access = priorAccess == .allowed ? .allowed : await AccessGuide.requestMicrophone()
+        try Task.checkCancellation()
+        if priorAccess != access { refreshAccess() }
+        guard access == .allowed else { throw Problem("Allow microphone access in Settings.") }
         #if os(iOS)
-          Bridge.clear()
+          // Overlap Live TLS/WebSocket handshake with AVAudioSession + AVAudioEngine startup.
+          if config.route.isLive {
+            pendingLive = Task { try await openLive() }
+          }
+        #endif
+        meter.history.reset()
+        notifyWaveform()
+        // Meter at capture time, even while a Live handshake or network write is pending.
+        let meterState = meter
+        let coalescer = LevelCoalescer { [weak self] rms in
+          guard let self, self.flow.id == id, self.flow.phase == .recording else { return }
+          meterState.history.append(rms: rms)
+          self.notifyWaveform()
+        }
+        capture = try await mic.startAsync { rms in
+          coalescer.push(rms)
+        }
+        guard flow.started(id) else {
+          pendingLive?.cancel()
+          signalStartWaiters(for: id)
+          return
+        }
+        signalStartWaiters(for: id)
+        #if os(iOS)
+          if keyboard || Bridge.hasHandoffFile { Bridge.clear() }
           if keyboard { try Bridge.send(Handoff(id: id, action: .recording)) }
         #else
           shortcutStarted = .now
@@ -417,82 +629,134 @@ final class Recorder {
         guard !pcm.isEmpty, pcm.count.isMultiple(of: 2), pcm.count <= 230_400_000 else {
           throw Problem("Choose a valid recording up to two hours long.")
         }
-        guard flow.started(id), flow.stop() else { return }
+        guard flow.started(id), flow.stop() else {
+          signalStartWaiters(for: id)
+          return
+        }
+        signalStartWaiters(for: id)
         seconds = pcm.count / 32000
       }
       text = ""
       draft = ""
       original = ""
-      func openLive() async throws {
-        let socket = try Client.live(config.route, key: key)
-        stream = socket
-        current = socket
-        try await socket.open(config) { [weak self] result in
-          Task { @MainActor in
-            guard let self, self.flow.id == id, self.original.isEmpty else { return }
-            self.text = result.text
-            self.draft = result.draft
-            #if os(iOS)
-              if self.keyboard && self.flow.phase == .recording {
-                Bridge.preview(id, text: String((result.text + " " + result.draft).suffix(200)))
-              }
-            #endif
-          }
+
+      func activeLive() async throws -> any LiveTransport {
+        if let current { return current }
+        if let pendingLive {
+          let socket = try await pendingLive.value
+          current = socket
+          return socket
         }
+        let socket = try await openLive()
+        current = socket
+        return socket
       }
-      if config.route.isLive && !filterPauses { try await openLive() }
+
+      if config.route.isLive && !filterPauses && pendingLive == nil {
+        _ = try await activeLive()
+      }
       if let capture {
         for try await frame in capture {
           try Task.checkCancellation()
           let audio = collect(frame)
           guard !audio.isEmpty else { continue }
-          if config.route.isLive && current == nil { try await openLive() }
-          try Task.checkCancellation()
-          if let current { try await current.write(audio) }
+          if config.route.isLive {
+            let socket = try await activeLive()
+            try Task.checkCancellation()
+            try await socket.write(audio)
+          }
         }
-      } else if let current {
+      } else if config.route.isLive {
+        let socket = try await activeLive()
         while consumed < pcm.count {
           try Task.checkCancellation()
-          let end = min(consumed + 6400, pcm.count)
-          try await current.write(pcm.subdata(in: consumed..<end))
+          let end = min(consumed + 32_000, pcm.count)
+          try await socket.write(pcm[consumed..<end])
           consumed = end
         }
       }
       try Task.checkCancellation()
       guard flow.phase == .finishing else { throw Problem("Recording stopped unexpectedly.") }
       let upload = filterPauses ? filtered : pcm
-      if filterPauses && upload.isEmpty { throw Problem("No speech detected.", reason: .noSpeech) }
+      if filterPauses && upload.isEmpty {
+        pendingLive?.cancel()
+        if let socket = current ?? stream {
+          await socket.close()
+          stream = nil
+          current = nil
+        }
+        throw Problem("No speech detected.", reason: .noSpeech)
+      }
       let raw: String
       if let current {
-        try await current.write(Self.liveEndPadding)
+        let padBytes = config.route.needsTrailingSilence
+          ? (filterPauses ? filter.trailingSilenceNeeded : Self.liveEndPadding.count) : 0
+        if padBytes > 0 {
+          let padding = padBytes == Self.liveEndPadding.count
+            ? Self.liveEndPadding : Data(repeating: 0, count: padBytes)
+          try await current.write(padding)
+        }
         raw = try await current.finish()
         let closing = current
         Task { await closing.close() }
       } else {
-        let terms = style.vocabulary.split(whereSeparator: \.isNewline).map(String.init)
-        var parts = [String]()
+        let terms = config.route.isLocal
+          ? style.vocabulary.split(whereSeparator: \.isNewline).map(String.init) : []
         let ranges = AudioSegments.ranges(in: upload, seconds: config.route.isLocal ? 45 : 300)
         guard !ranges.isEmpty else { throw Problem("No audio captured.") }
-        for range in ranges {
-          try Task.checkCancellation()
-          let segment = upload.subdata(in: range)
-          if config.route.isLocal {
-            #if os(macOS)
-              parts.append(
-                try await MacExtrasLoader.transcribeSpeech(
-                  segment, language: config.localLanguage, terms: terms))
-            #else
-              parts.append(
-                try await LocalSpeech.transcribe(
-                  segment, language: config.localLanguage, terms: terms))
-            #endif
-          } else {
-            parts.append(try await Client.batch(config, key: key, pcm: segment))
+        if config.route.isLocal || ranges.count == 1 {
+          var parts = [String]()
+          for range in ranges {
+            try Task.checkCancellation()
+            let segment = upload[range]
+            if config.route.isLocal {
+              #if os(macOS)
+                parts.append(
+                  try await MacExtrasLoader.transcribeSpeech(
+                    Data(segment), language: config.localLanguage, terms: terms))
+              #else
+                parts.append(
+                  try await LocalSpeech.transcribe(
+                    segment, language: config.localLanguage, terms: terms))
+              #endif
+            } else {
+              parts.append(try await Client.batch(config, key: key, pcm: segment))
+            }
+            try Task.checkCancellation()
+            if ranges.count > 1 { text = parts.joined(separator: " ") }
           }
-          try Task.checkCancellation()
-          if ranges.count > 1 { text = parts.joined(separator: " ") }
+          raw = parts.joined(separator: " ")
+        } else {
+          // Upload independent cloud batch segments with bounded concurrency (max 3 in flight).
+          let maxConcurrent = 3
+          var parts = Array(repeating: "", count: ranges.count)
+          try await withThrowingTaskGroup(of: (Int, String).self) { group in
+            var nextIndex = 0
+            for _ in 0..<min(maxConcurrent, ranges.count) {
+              let idx = nextIndex
+              let segment = upload[ranges[idx]]
+              nextIndex += 1
+              group.addTask {
+                try Task.checkCancellation()
+                return (idx, try await Client.batch(config, key: key, pcm: segment))
+              }
+            }
+            while let (idx, piece) = try await group.next() {
+              parts[idx] = piece
+              text = parts.filter { !$0.isEmpty }.joined(separator: " ")
+              if nextIndex < ranges.count {
+                let idx = nextIndex
+                let segment = upload[ranges[idx]]
+                nextIndex += 1
+                group.addTask {
+                  try Task.checkCancellation()
+                  return (idx, try await Client.batch(config, key: key, pcm: segment))
+                }
+              }
+            }
+          }
+          raw = parts.joined(separator: " ")
         }
-        raw = parts.joined(separator: " ")
       }
       try Task.checkCancellation()
       #if os(macOS)
@@ -524,21 +788,12 @@ final class Recorder {
       #endif
       guard flow.complete(id) else { return }
       stream = nil
-      let archiveMode = library.mode
-      if archiveMode != .off {
-        let store = library.store
-        let archiveText = text
-        let archivePCM = pcm
-        Task.detached(priority: .utility) {
-          do {
-            try store.save(archiveText, audio: archivePCM, mode: archiveMode)
-          } catch {
-            await MainActor.run { [weak self] in
-              self?.notice = "Couldn’t save history. Your transcript is still here."
-            }
-          }
-        }
+      let archiveAudio = library.mode == .audio ? (retainOriginalPCM ? pcm : filtered) : Data()
+      library.archiveInBackground(text: text, pcm: archiveAudio) { [weak self] in
+        self?.notice = "Couldn’t save history. Your transcript is still here."
       }
+      pcm.removeAll(keepingCapacity: false)
+      filtered.removeAll(keepingCapacity: false)
       if copyOnFinish { copyText(text) }
       #if os(macOS)
         MacAccess.play("Tink")
@@ -567,6 +822,8 @@ final class Recorder {
         deliver(id)
       #endif
     } catch {
+      pendingLive?.cancel()
+      signalStartWaiters(for: id)
       guard flow.id == id else { return }
       // Drain queued audio even if the server rejected setup before the first write.
       if let capture {
@@ -620,28 +877,44 @@ final class Recorder {
     }
   }
 
+  #if os(iOS)
+    private func checkKeyboardHandoff(_ id: UUID) -> Bool {
+      guard keyboard, flow.id == id, flow.phase == .recording,
+        let request = Bridge.read(), request.id == id else { return false }
+      if request.action == .cancel {
+        cancel()
+        return true
+      }
+      if request.action == .stop {
+        stop()
+        return true
+      }
+      return false
+    }
+  #endif
+
   private func startClock(_ id: UUID) {
+    #if os(iOS)
+      handoffObserver = nil
+      if keyboard {
+        handoffObserver = Bridge.HandoffObserver { [weak self] in
+          Task { @MainActor [weak self] in _ = self?.checkKeyboardHandoff(id) }
+        }
+      }
+    #endif
     clock = Task {
-      let start = Date()
+      let start = ContinuousClock.now
       while flow.id == id && flow.phase == .recording && !Task.isCancelled {
-        seconds = Int(Date().timeIntervalSince(start))
+        let elapsed = Int((ContinuousClock.now - start).components.seconds)
+        if elapsed != seconds { seconds = elapsed }
         #if os(iOS)
-          if keyboard, let request = Bridge.read(), request.id == id {
-            if request.action == .cancel {
-              cancel()
-              return
-            }
-            if request.action == .stop {
-              stop()
-              return
-            }
-          }
+          if checkKeyboardHandoff(id) { return }
         #endif
-        if seconds >= (keyboard ? 90 : 600) {
+        if elapsed >= (keyboard ? 90 : 600) {
           stop()
           return
         }
-        try? await Task.sleep(for: .milliseconds(200))
+        try? await Task.sleep(for: .milliseconds(500))
       }
     }
   }
@@ -649,16 +922,17 @@ final class Recorder {
   func stop() {
     guard flow.stop() else { return }
     #if os(macOS)
-      if destination != nil,
-        microphoneHistory.shouldDiscardShortcut(
-          elapsed: ContinuousClock.now - shortcutStarted, hasPreview: hasPreview)
+      if destination != nil, meter.history.shouldDiscardShortcut(
+        elapsed: ContinuousClock.now - shortcutStarted, hasPreview: hasPreview)
       {
         endEmptyShortcut()
         return
       }
     #endif
-    microphoneHistory.reset()
+    meter.history.reset()
+    notifyWaveform()
     #if os(iOS)
+      handoffObserver = nil
       if let activity { Task { await ListeningActivityController.transcribing(activity) } }
       guard let id = flow.id else { return }
       background = UIApplication.shared.beginBackgroundTask { [weak self] in
@@ -676,8 +950,11 @@ final class Recorder {
 
   func cancel() {
     guard flow.canCancel else { return }
+    let cancelledID = flow.id
     flow.cancel()
-    microphoneHistory.reset()
+    signalStartWaiters(for: cancelledID)
+    meter.history.reset()
+    notifyWaveform()
     clock?.cancel()
     work?.cancel()
     if let stream { Task { await stream.close() } }
@@ -685,6 +962,7 @@ final class Recorder {
     mic.stop()
     draft = ""
     #if os(iOS)
+      handoffObserver = nil
       if keyboard { Bridge.clear() }
       endBackground()
     #else
