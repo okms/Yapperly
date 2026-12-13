@@ -28,6 +28,8 @@ public struct MeetingTurn: Equatable, Sendable {
     self.speaker = speaker
     self.frames = frames
   }
+  /// Names this turn in the progress kept beside an unfinished meeting's audio.
+  public var key: String { "\(speaker.rawValue):\(frames.lowerBound)-\(frames.upperBound)" }
 }
 
 public enum MeetingAudio {
@@ -218,6 +220,55 @@ public enum MeetingTurns {
   }
 }
 
+public enum MeetingTranscriber {
+  /// Transcribes turns a few at a time and returns them in order. Every finished turn is reported
+  /// with the number done so far, so a failed meeting can resume without paying for it again.
+  public static func run(
+    _ turns: [MeetingTurn],
+    known: [String: String] = [:],
+    concurrent: Int = 3,
+    attempts: Int = 3,
+    pause: @escaping @Sendable (Int) async throws -> Void = {
+      try await Task.sleep(for: .seconds(2 * $0 * $0))
+    },
+    finished: @escaping @Sendable (MeetingTurn, String, Int) async -> Void = { _, _, _ in },
+    transcribe: @escaping @Sendable (MeetingTurn) async throws -> String
+  ) async throws -> [(MeetingTurn, String)] {
+    var texts = turns.map { known[$0.key] }
+    var done = texts.filter { $0 != nil }.count
+    var waiting = turns.indices.filter { texts[$0] == nil }.makeIterator()
+    try await withThrowingTaskGroup(of: (Int, String).self) { group in
+      func add() {
+        guard let index = waiting.next() else { return }
+        let turn = turns[index]
+        group.addTask {
+          var attempt = 1
+          while true {
+            try Task.checkCancellation()
+            do {
+              return (index, try await transcribe(turn))
+            } catch is CancellationError {
+              throw CancellationError()
+            } catch {
+              guard attempt < attempts else { throw error }
+              try await pause(attempt)
+              attempt += 1
+            }
+          }
+        }
+      }
+      for _ in 0..<max(1, concurrent) { add() }
+      while let (index, text) = try await group.next() {
+        texts[index] = text
+        done += 1
+        await finished(turns[index], text, done)
+        add()
+      }
+    }
+    return turns.indices.map { (turns[$0], texts[$0] ?? "") }
+  }
+}
+
 public struct MeetingLine: Equatable, Sendable {
   public let speaker: MeetingSpeaker
   public let seconds: Int
@@ -271,6 +322,22 @@ public enum MeetingTranscript {
     sections.append("## Transcript")
     sections += lines.map { "**\($0.speaker.rawValue)** · \(clock($0.seconds))\n\($0.text)" }
     return sections.joined(separator: "\n\n") + "\n"
+  }
+
+  public static func title(app: String?) -> String {
+    guard let app, !app.isEmpty, app != "Browser" else { return "Meeting" }
+    return app + " meeting"
+  }
+
+  /// A file name that sorts by start time, such as `2026-12-13 14.30 Teams.md`.
+  public static func fileName(started: Date, app: String?, zone: TimeZone = .current) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = zone
+    formatter.dateFormat = "yyyy-MM-dd HH.mm"
+    let words = (app ?? "").split { !($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    let name = words.isEmpty ? "Meeting" : words.joined(separator: " ")
+    return formatter.string(from: started) + " " + String(name.prefix(40)) + ".md"
   }
 
   /// Sent to the text provider only when the user turned meeting summaries on.
@@ -331,6 +398,19 @@ public struct MeetingStore: Sendable {
       else { return nil }
       return record
     }.sorted { $0.started > $1.started }
+  }
+
+  /// Text of the turns transcribed so far, by `MeetingTurn.key`. It is removed with the audio.
+  public func progress(for record: MeetingRecord) -> [String: String] {
+    guard
+      let data = try? Data(contentsOf: folder(record).appendingPathComponent("progress.json"))
+    else { return [:] }
+    return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+  }
+
+  public func saveProgress(_ texts: [String: String], for record: MeetingRecord) throws {
+    try JSONEncoder().encode(texts).write(
+      to: folder(record).appendingPathComponent("progress.json"), options: .atomic)
   }
 
   public func remove(_ record: MeetingRecord) throws {

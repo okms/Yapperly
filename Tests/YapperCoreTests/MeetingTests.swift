@@ -234,3 +234,117 @@ private func seconds(_ turn: MeetingTurn) -> ClosedRange<Double> {
   #expect(CallWatch.call(for: "us.zoom.xos")?.name == "Zoom")
   #expect(CallWatch.call(for: "com.apple.Notes") == nil)
 }
+
+private actor MeetingCalls {
+  private(set) var running = 0
+  private(set) var peak = 0
+  private(set) var asked: [MeetingTurn] = []
+  private(set) var reported: [String] = []
+  func begin(_ turn: MeetingTurn) -> Int {
+    running += 1
+    peak = max(peak, running)
+    asked.append(turn)
+    return asked.filter { $0 == turn }.count
+  }
+  func end() { running -= 1 }
+  func report(_ text: String) { reported.append(text) }
+}
+
+private func meetingTurns(_ count: Int) -> [MeetingTurn] {
+  (0..<count).map {
+    MeetingTurn(speaker: $0 % 2 == 0 ? .me : .them, frames: ($0 * 100)..<($0 * 100 + 50))
+  }
+}
+
+@Test func meetingTurnsAreTranscribedInOrderWithBoundedUploads() async throws {
+  let turns = meetingTurns(8)
+  let calls = MeetingCalls()
+  let parts = try await MeetingTranscriber.run(turns, concurrent: 3) { turn in
+    _ = await calls.begin(turn)
+    try await Task.sleep(for: .milliseconds(10))
+    await calls.end()
+    return "t\(turn.frames.lowerBound)"
+  }
+  #expect(parts.map(\.0) == turns)
+  #expect(parts.map(\.1) == turns.map { "t\($0.frames.lowerBound)" })
+  #expect(await calls.peak <= 3)
+  #expect(await calls.peak > 1)
+}
+
+@Test func aRetriedMeetingSkipsTurnsThatAlreadyHaveText() async throws {
+  let turns = meetingTurns(3)
+  let calls = MeetingCalls()
+  let parts = try await MeetingTranscriber.run(
+    turns, known: [turns[0].key: "kept", turns[2].key: ""]
+  ) { turn in
+    _ = await calls.begin(turn)
+    await calls.end()
+    return "new"
+  }
+  #expect(parts.map(\.1) == ["kept", "new", ""])
+  #expect(await calls.asked == [turns[1]])
+  #expect(turns[0].key != turns[1].key)
+  #expect(MeetingTurn(speaker: .me, frames: 0..<50).key == turns[0].key)
+}
+
+@Test func aFailingMeetingUploadIsRetriedBeforeTheMeetingFails() async throws {
+  let turns = meetingTurns(2)
+  let calls = MeetingCalls()
+  let parts = try await MeetingTranscriber.run(
+    turns, concurrent: 1, attempts: 3, pause: { _ in },
+    finished: { _, text, done in await calls.report("\(done):\(text)") }
+  ) { turn in
+    let attempt = await calls.begin(turn)
+    await calls.end()
+    if turn == turns[0], attempt < 3 { throw Problem("Provider quota or rate limit reached.") }
+    return "ok"
+  }
+  #expect(parts.map(\.1) == ["ok", "ok"])
+  #expect(await calls.asked.count == 4)
+  #expect(await calls.reported == ["1:ok", "2:ok"])
+
+  let stubborn = MeetingCalls()
+  await #expect(throws: Problem.self) {
+    _ = try await MeetingTranscriber.run(
+      turns, concurrent: 1, attempts: 2, pause: { _ in },
+      finished: { _, text, _ in await stubborn.report(text) }
+    ) { turn in
+      _ = await stubborn.begin(turn)
+      await stubborn.end()
+      if turn == turns[1] { throw Problem("Provider returned HTTP 500.") }
+      return "first"
+    }
+  }
+  // The finished turn was reported, so a retry does not pay for it again.
+  #expect(await stubborn.reported == ["first"])
+  #expect(await stubborn.asked.count == 3)
+}
+
+@Test func transcribedTurnsOfAnInterruptedMeetingAreKeptWithItsAudio() throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = MeetingStore(folder: root)
+  let record = try store.create(app: "Teams")
+  #expect(store.progress(for: record).isEmpty)
+  try store.saveProgress(["Me:0-50": "Hello", "Them:60-90": ""], for: record)
+  #expect(store.progress(for: record) == ["Me:0-50": "Hello", "Them:60-90": ""])
+  try store.remove(record)
+  #expect(store.progress(for: record).isEmpty)
+}
+
+@Test func meetingTranscriptFilesAreNamedByStartTimeAndApp() throws {
+  let zone = try #require(TimeZone(identifier: "Europe/Oslo"))
+  let started = Date(timeIntervalSince1970: 1_797_168_600)  // 2026-12-13 14:30 in Oslo
+  #expect(
+    MeetingTranscript.fileName(started: started, app: "Teams", zone: zone)
+      == "2026-12-13 14.30 Teams.md")
+  #expect(
+    MeetingTranscript.fileName(started: started, app: nil, zone: zone)
+      == "2026-12-13 14.30 Meeting.md")
+  #expect(
+    MeetingTranscript.fileName(started: started, app: "A/B: C", zone: zone)
+      == "2026-12-13 14.30 A B C.md")
+  #expect(MeetingTranscript.title(app: "Teams") == "Teams meeting")
+  #expect(MeetingTranscript.title(app: "Browser") == "Meeting")
+  #expect(MeetingTranscript.title(app: nil) == "Meeting")
+}
