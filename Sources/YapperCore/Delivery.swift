@@ -22,6 +22,9 @@ public enum Delivery: Sendable {
   case insert, insertedAndCopied, clipboard, copiedUnconfirmed, review
   public static let defaultPasteFallback = true
 
+  /// Only a clean confirmed insertion leaves nothing for the user to read on the panel.
+  public var dismissesPanelImmediately: Bool { self == .insert }
+
   public static func choose(
     sameApp: Bool, sameField: Bool, secure: Bool, original: CursorState?, current: CursorState?
   ) -> Delivery {

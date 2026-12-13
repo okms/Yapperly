@@ -280,3 +280,11 @@ private final class PasteAwareEditor: CursorDestination {
   #expect(await Delivery.insert.perform("compat", to: legacy, allowPaste: true) == .insert)
   #expect(legacy.attempts == ["insert", "prepare", "paste", "verify", "restore"])
 }
+
+@Test func onlyCleanConfirmedInsertionDismissesThePanelImmediately() {
+  #expect(Delivery.insert.dismissesPanelImmediately)
+  #expect(!Delivery.insertedAndCopied.dismissesPanelImmediately)
+  #expect(!Delivery.clipboard.dismissesPanelImmediately)
+  #expect(!Delivery.copiedUnconfirmed.dismissesPanelImmediately)
+  #expect(!Delivery.review.dismissesPanelImmediately)
+}

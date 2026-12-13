@@ -786,6 +786,14 @@ final class Recorder {
         if destination != nil, !flow.beginDelivery(id) { return }
         let delivery = await destination?.deliver(text)
       #endif
+      #if os(macOS)
+        // Hide the strip before completion can flash "Cancelled" or "Inserted" on it.
+        if delivery?.dismissesPanelImmediately == true,
+          flow.id == id, flow.phase == .delivering
+        {
+          CapturePanel.finish(immediately: true)
+        }
+      #endif
       guard flow.complete(id) else { return }
       stream = nil
       let archiveAudio = library.mode == .audio ? (retainOriginalPCM ? pcm : filtered) : Data()
@@ -801,7 +809,7 @@ final class Recorder {
           destination = nil
           switch delivery {
           case .insert:
-            shortcutResult = "Inserted"
+            shortcutResult = ""
           case .insertedAndCopied:
             shortcutResult = "Inserted and copied to clipboard"
           case .clipboard:
@@ -815,7 +823,7 @@ final class Recorder {
             shortcutResult = "Copy from Yapperly"
             notice = "Couldn’t confirm delivery. Your transcript is here."
           }
-          CapturePanel.finish()
+          if !delivery.dismissesPanelImmediately { CapturePanel.finish() }
         }
         MacMemory.relievePressure()
       #else

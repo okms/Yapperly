@@ -629,8 +629,22 @@
       panel.invalidateShadow()
     }
 
-    static func finish() {
+    static func finish(immediately: Bool = false) {
       dismiss?.cancel()
+      dismiss = nil
+      if immediately {
+        // A zero-duration animator write replaces any fade still in flight.
+        NSAnimationContext.runAnimationGroup { ctx in
+          ctx.duration = 0
+          panel.animator().alphaValue = 1
+        }
+        (panel.contentView as? CaptureStripView)?.detach()
+        panel.orderOut(nil)
+        panel.contentView = nil
+        panel.alphaValue = 1
+        MacMemory.relievePressure()
+        return
+      }
       dismiss = Task {
         do { try await Task.sleep(for: .seconds(4)) } catch { return }
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
