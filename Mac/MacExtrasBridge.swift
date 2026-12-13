@@ -34,6 +34,7 @@
       providerName: String,
       polishEnabled: Bool,
       requestMicrophone: @escaping @Sendable (@escaping @Sendable (Bool) -> Void) -> Void,
+      onMicrophoneEnd: @escaping @MainActor @Sendable () -> Void,
       onImportPCM: @escaping @Sendable (Data) -> Void,
       onDismiss: @escaping @Sendable () -> Void
     )

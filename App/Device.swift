@@ -167,13 +167,11 @@ enum Vault {
     func startAsync(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) async throws
       -> AsyncThrowingStream<Frame, Error>
     {
-      try start(onLevel: onLevel)
-    }
-
-    func start(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) throws
-      -> AsyncThrowingStream<Frame, Error>
-    {
       stop()
+      let uid = AudioInput.preferredUID()
+      await AudioInput.prepareStereo(.dictation, uid: uid)
+      try Task.checkCancellation()
+      defer { if queue == nil { BtfoClient.shared.end(.dictation) } }
       var format = AudioStreamBasicDescription(
         mSampleRate: 16_000,
         mFormatID: kAudioFormatLinearPCM,
@@ -198,7 +196,7 @@ enum Vault {
         throw Problem("Select an available microphone.")
       }
 
-      if let uid = AudioInput.preferredUID() {
+      if let uid {
         let cfUID = uid as CFString
         let propStatus = withExtendedLifetime(cfUID) {
           var rawRef = Unmanaged.passUnretained(cfUID).toOpaque()
@@ -259,6 +257,7 @@ enum Vault {
       }
       pipe?.finish()
       pipe = nil
+      BtfoClient.shared.end(.dictation)
     }
   }
 #else

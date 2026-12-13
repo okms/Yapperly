@@ -8,7 +8,13 @@ import YapperCore
 /// The screen stream has no video output, so no screen frames are written to disk.
 @MainActor
 final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
-  private(set) var isRecording = false { didSet { onChange?() } }
+  var onMicrophoneEnd: (@MainActor @Sendable () -> Void)?
+  private(set) var isRecording = false {
+    didSet {
+      if oldValue && !isRecording { onMicrophoneEnd?() }
+      onChange?()
+    }
+  }
   private(set) var failure: String? { didSet { onChange?() } }
   var onChange: (@MainActor () -> Void)?
 
@@ -262,11 +268,13 @@ final class MeetingSheetController: NSWindowController {
     providerName: String,
     polishEnabled: Bool,
     requestMicrophone: @escaping @Sendable (@escaping @Sendable (Bool) -> Void) -> Void,
+    onMicrophoneEnd: @escaping @MainActor @Sendable () -> Void,
     onImportPCM: @escaping @Sendable (Data) -> Void
   ) {
     self.providerName = providerName
     self.polishEnabled = polishEnabled
     self.requestMicrophone = requestMicrophone
+    capture.onMicrophoneEnd = onMicrophoneEnd
     self.onImportPCM = onImportPCM
     let sheet = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 490, height: 300),
@@ -443,6 +451,7 @@ final class MeetingSheetController: NSWindowController {
           refresh()
         }
       } catch {
+        capture.onMicrophoneEnd?()
         errorMessage = error.localizedDescription
       }
     }

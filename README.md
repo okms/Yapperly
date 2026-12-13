@@ -40,6 +40,12 @@ Stay at the original cursor until insertion finishes. If you switch apps, change
 
 **Allow automatic paste** is on by default. Yapperly uses ⌘V first in Electron editors such as T3 Code and when other editors reject direct insertion. It only pastes in the original unprotected text field. After a confirmed paste it restores readable clipboard contents if you haven’t copied anything else. If Yapperly can’t verify an edit, check the field before pasting again.
 
+#### AirPods stereo on Mac
+
+For stereo playback between short dictations, run [btfo 0.2.0 or newer](https://github.com/damsleth/btfo/releases) with `btfo serve`, then enable **48 kHz Stereo HFP for AirPods** under **Microphones** and save. Yapperly contacts the helper only when a recording uses a recognized AirPods microphone. Dictation follows your preferred inputs. Meetings use the system input.
+
+Wait for **Listening** before speaking. Opening the link can briefly interrupt music and delay recording by up to 2.7 seconds. If the helper is missing or unavailable, recording proceeds normally. AirPods use more battery while the link is open. The helper releases it after 1–60 idle minutes (default 5). Changes to the idle time apply from the next recording. For continuous stereo, leave the option off and run standalone `btfo` with AirPods as the system input.
+
 ### iPhone
 
 The optional Yapperly keyboard has one large dictation button. Use the globe to return to Apple’s keyboard for typing. Secure fields and some apps block third-party keyboards.

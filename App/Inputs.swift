@@ -56,6 +56,42 @@ struct AudioInput: Identifiable, Sendable {
       }
     }
 
+    static var stereoMinutes: Int {
+      let saved = UserDefaults.standard.integer(forKey: "stereoHFPMinutes")
+      return (1...60).contains(saved) ? saved : 5
+    }
+
+    @MainActor static func prepareStereo(_ capture: BtfoClient.Capture, uid: String? = nil) async {
+      guard UserDefaults.standard.bool(forKey: "stereoHFP") else { return }
+      let input: Self?
+      if let uid {
+        input = list().first { $0.id == uid }
+      } else {
+        var address = property(kAudioHardwarePropertyDefaultInputDevice)
+        var device: AudioDeviceID = 0
+        var size = UInt32(MemoryLayout.size(ofValue: device))
+        guard AudioObjectGetPropertyData(
+          AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device
+        ) == noErr else { return }
+        input = list().first { $0.device == device }
+      }
+      guard let input, input.isAirPods else { return }
+      await BtfoClient.shared.begin(capture, input: input.device, minutes: stereoMinutes)
+    }
+
+    private var isAirPods: Bool {
+      var address = Self.property(kAudioDevicePropertyTransportType)
+      var transport: UInt32 = 0
+      var size = UInt32(MemoryLayout.size(ofValue: transport))
+      guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport) == noErr,
+        transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+      else { return false }
+      let model = [kAudioObjectPropertyModelName, kAudioDevicePropertyModelUID]
+        .compactMap { Self.string($0, on: device) }.joined(separator: " ")
+      let maker = Self.string(kAudioObjectPropertyManufacturer, on: device) ?? ""
+      return BtfoClient.isAirPods(model: model, manufacturer: maker, name: name)
+    }
+
     static func preferredUID() -> String? {
       let saved = order
       guard !saved.isEmpty else { return nil }

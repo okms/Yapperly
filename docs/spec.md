@@ -45,3 +45,7 @@ Keep App Intent descriptions device-neutral. The dictation shortcut describes th
 On Mac, stopping cursor dictation before 150 ms or without any signal above the meter floor cancels the take unless a preview exists. Empty takes do not paste, archive or offer a retry. Distinguish missing final responses from confirmed no-speech results and retain retry audio for timeouts.
 
 Mac cursor dictation and iOS/iPadOS cloud microphone dictation (in both the main app and voice keyboard) filter quiet frames before cloud upload. Frames at or below 0.002 RMS are quiet. Keep 200 ms before and 400 ms after signal, preserving gaps up to 600 ms. Successful local history uses original audio if audio history is enabled; otherwise only filtered audio is retained in memory. Retry uses the filtered audio. Imported files, Mac studio recordings and on-device recognition bypass this upload filter. OpenAI batch uploads compress audio to in-memory M4A/AAC when smaller than WAV and fall back to WAV for short clips. OpenAI Live uses manual commit without appending extra trailing silence.
+
+## AirPods stereo on Mac
+
+On macOS, optionally ask an already running `btfo serve` to prepare a recognized Bluetooth AirPods input before dictation or meeting capture. The setting defaults off. Send only the selected input device number and idle minutes over a same-user Unix socket. Send `end` after the last matching capture stops, fails or is cancelled. Closing the socket releases the hold. The helper owns profile changes and idle expiry. Yapperly neither launches it nor polls between takes.

@@ -288,6 +288,11 @@
 
     private let preferredStack = NSStackView()
     private let availableStack = NSStackView()
+    private let stereo = NSButton(
+      checkboxWithTitle: "48 kHz Stereo HFP for AirPods", target: nil, action: nil)
+    private let idle = NSSlider(value: 5, minValue: 1, maxValue: 60, target: nil, action: nil)
+    private let minutes = makeMacLabel()
+
     private let defaultButton = NSButton(title: "Use system default", target: nil, action: nil)
 
     init() {
@@ -358,6 +363,26 @@
       defaultButton.target = self
       defaultButton.action = #selector(useDefault)
       stack.addArrangedSubview(defaultButton)
+
+      stereo.state = UserDefaults.standard.bool(forKey: "stereoHFP") ? .on : .off
+      stereo.target = self
+      stereo.action = #selector(updateStereo)
+      stack.addArrangedSubview(stereo)
+      let help = makeMacLabel(
+        "Run btfo serve separately. The first recording may take a moment. Keeping stereo active uses more battery.",
+        font: .systemFont(ofSize: 12), color: .secondaryLabelColor, wrapping: true)
+      stack.addArrangedSubview(help)
+      help.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+      idle.setAccessibilityLabel("Idle time in minutes")
+      idle.integerValue = AudioInput.stereoMinutes
+      idle.target = self
+      idle.action = #selector(updateStereo)
+      let row = NSStackView(views: [makeMacLabel("Idle time"), idle, minutes])
+      row.orientation = .horizontal
+      minutes.widthAnchor.constraint(equalToConstant: 52).isActive = true
+      stack.addArrangedSubview(row)
+      row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+      updateStereo()
 
       let sep = NSBox()
       sep.boxType = .separator
@@ -474,8 +499,18 @@
       hostWindow?.endSheet(sheet)
     }
 
+    @objc private func updateStereo() {
+      idle.isEnabled = stereo.state == .on
+      minutes.stringValue = "\(Int(idle.doubleValue.rounded())) min"
+      minutes.textColor = idle.isEnabled ? .labelColor : .disabledControlTextColor
+    }
+
     @objc private func saveTapped() {
-      UserDefaults.standard.set(order, forKey: "microphoneOrder")
+      let defaults = UserDefaults.standard
+      if stereo.state == .off || order != AudioInput.order { BtfoClient.shared.close() }
+      defaults.set(order, forKey: "microphoneOrder")
+      defaults.set(stereo.state == .on, forKey: "stereoHFP")
+      defaults.set(Int(idle.doubleValue.rounded()), forKey: "stereoHFPMinutes")
       guard let sheet = window else { return }
       hostWindow?.endSheet(sheet)
     }

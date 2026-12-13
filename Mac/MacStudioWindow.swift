@@ -276,9 +276,11 @@
           requestMicrophone: { completion in
             Task { @MainActor in
               let access = await AccessGuide.requestMicrophone()
+              if access == .allowed { await AudioInput.prepareStereo(.meeting) }
               completion(access == .allowed)
             }
           },
+          onMicrophoneEnd: { BtfoClient.shared.end(.meeting) },
           onImportPCM: { [weak self] pcm in
             Task { @MainActor in self?.recorder.importPCM(pcm) }
           },
