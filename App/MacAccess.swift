@@ -53,6 +53,8 @@
     private static var selected: DictationKey?
     private static var generation: UInt32 = 0
     private static var soundIDs: [String: SystemSoundID] = [:]
+    private static var sendCommandLatched = false
+    private static var selectedModifierDown = false
 
     static var launchAtLogin: Bool { SMAppService.mainApp.status == .enabled }
     static var panelStyle: MacPanelStyle {
@@ -132,6 +134,8 @@
       global = nil
       mode = newMode
       selected = key
+      sendCommandLatched = false
+      selectedModifierDown = false
       if key.modifier != nil {
         let mask: NSEvent.EventTypeMask = [
           .flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown,
@@ -152,11 +156,35 @@
 
     private static func observe(_ input: NSEvent) {
       guard let (code, flag) = selected?.modifier else { return }
-      guard input.type == .flagsChanged, input.keyCode == UInt16(code) else {
+      guard input.type == .flagsChanged else {
         event(.interrupt)
         return
       }
       let flags = input.modifierFlags.intersection([.command, .option, .control, .shift, .function])
+      let isSelectedModifier = input.keyCode == UInt16(code)
+
+      if sendCommandLatched {
+        if isSelectedModifier {
+          sendCommandLatched = false
+          selectedModifierDown = flags.contains(flag)
+        }
+        return
+      }
+
+      if isSelectedModifier {
+        selectedModifierDown = flags.contains(flag)
+      }
+
+      if selected == .command, selectedModifierDown, flags == [.command, .shift] {
+        sendCommandLatched = true
+        event(.send)
+        return
+      }
+
+      guard isSelectedModifier else {
+        event(.interrupt)
+        return
+      }
       if flags == flag {
         event(.down)
       } else if flags.isEmpty {
@@ -540,6 +568,18 @@
       down.flags = .maskCommand
       up.flags = .maskCommand
       guard ownsCopy(text) else { return false }
+      down.postToPid(pid)
+      up.postToPid(pid)
+      return true
+    }
+
+    func pressReturn() -> Bool {
+      guard let pid, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+        let down = CGEvent(
+          keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: true),
+        let up = CGEvent(
+          keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Return), keyDown: false)
+      else { return false }
       down.postToPid(pid)
       up.postToPid(pid)
       return true

@@ -30,6 +30,8 @@ The published Mac download is [0.3.1 (4)](https://github.com/okms/Yapperly/relea
 
 Leave Yapperly running and place the cursor where you want to write. Tap **Right Command** to start, then tap again to finish. You can also hold it for at least a quarter second, wait for **Listening**, speak and release. Releasing while it connects cancels the recording.
 
+While dictating with Right Command, press **Shift + Right Command** to insert the result and send it with Enter. This works only after Yapperly confirms a direct insertion or paste.
+
 Allow Yapperly in **System Settings → Privacy & Security → Accessibility** for single modifier shortcuts and cursor insertion. For clipboard delivery without that permission, choose **Control–Option–Space** under **Settings → Dictation shortcut** or use **Dictate at cursor** in the menu bar.
 
 **Switch models** from Yapperly’s menu bar icon between recordings. The icon is a monochrome singing songbird and shows a recording dot while busy. Under **Speech model**, choose a saved provider’s Live or Batch model, or On-device. The checkmark shows your current choice. Use **Settings** to save another key or change the model ID for a mode. The choice applies to the Mac app and its shortcut. Language and cleanup settings stay in effect.

@@ -45,6 +45,9 @@
     private let modifierHintLabel = makeMacLabel(
       "For a single modifier in other apps, allow Accessibility under Access below. Or choose ⌃⌥Space to use the clipboard without permission.",
       font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
+    private let sendHintLabel = makeMacLabel(
+      "While dictating, press Shift + Right Command to paste and send with Enter.",
+      font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
     private let panelPopup = NSPopUpButton()
     private let panelHintLabel = makeMacLabel(
       "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
@@ -215,6 +218,7 @@
       stack.addArrangedSubview(tapHintLabel)
       stack.addArrangedSubview(holdHintLabel)
       stack.addArrangedSubview(modifierHintLabel)
+      stack.addArrangedSubview(sendHintLabel)
 
       panelPopup.addItems(withTitles: MacPanelStyle.allCases.map(\.rawValue))
       panelPopup.target = self
@@ -524,6 +528,7 @@
       tapHintLabel.isHidden = shortcutMode == .push
       holdHintLabel.isHidden = shortcutMode == .toggle
       modifierHintLabel.isHidden = shortcutKey.modifier == nil
+      sendHintLabel.isHidden = shortcutKey != .command
       if let idx = MacPanelStyle.allCases.firstIndex(of: panelStyle) {
         panelPopup.selectItem(at: idx)
       }

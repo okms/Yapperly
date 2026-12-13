@@ -33,3 +33,13 @@ import Testing
   #expect(gesture.handle(.interrupt, mode: .push) == .cancel)
   #expect(gesture.handle(.up, mode: .push) == .none)
 }
+
+@Test func sendGestureStopsAndClearsPendingToggleState() {
+  var gesture = DictationGesture()
+  _ = gesture.handle(.down, mode: .both)
+  #expect(gesture.handle(.send, mode: .both) == .send)
+  #expect(gesture.handle(.up, mode: .both) == .none)
+  _ = gesture.handle(.down, mode: .toggle)
+  #expect(gesture.handle(.send, mode: .toggle) == .send)
+  #expect(gesture.handle(.threshold, mode: .toggle) == .none)
+}

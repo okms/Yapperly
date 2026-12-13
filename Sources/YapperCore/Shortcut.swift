@@ -6,13 +6,16 @@ public enum DictationMode: String, CaseIterable, Sendable {
 
 /// Delay modifier-only holds so ordinary keyboard chords never trigger on key down.
 public struct DictationGesture: Sendable {
-  public enum Input: Sendable { case down, threshold, up, interrupt }
-  public enum Action: Sendable { case none, arm, begin, end, toggle, cancel }
+  public enum Input: Sendable { case down, threshold, up, interrupt, send }
+  public enum Action: Sendable { case none, arm, begin, end, toggle, cancel, send }
   private enum State: Sendable { case idle, pending, holding }
   private var state = State.idle
   public init() {}
   public mutating func handle(_ input: Input, mode: DictationMode) -> Action {
     switch (state, input) {
+    case (_, .send):
+      state = .idle
+      return .send
     case (.idle, .down):
       state = .pending
       return mode == .toggle ? .none : .arm

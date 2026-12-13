@@ -141,6 +141,7 @@ final class Recorder {
   private var retrySettings: Options?
   private var pendingDelivery: UUID?
   private var copyOnFinish = false
+  private var sendAfterFinish = false
   #if os(iOS)
     var activity: String?
     private var publishedSettings: Options?
@@ -828,12 +829,19 @@ final class Recorder {
       #if os(macOS)
         MacAccess.play("Tink")
         if let delivery {
+          let deliveredTo = destination
           destination = nil
           switch delivery {
           case .insert:
             shortcutResult = ""
+            if sendAfterFinish, deliveredTo?.pressReturn() != true {
+              notice = "Inserted, but couldn’t send Enter in the original app."
+            }
           case .insertedAndCopied:
             shortcutResult = "Inserted and copied to clipboard"
+            if sendAfterFinish, deliveredTo?.pressReturn() != true {
+              notice = "Inserted, but couldn’t send Enter in the original app."
+            }
           case .clipboard:
             shortcutResult = "Copied to clipboard · ⌘V to paste"
             notice = "Copied to clipboard. Press ⌘V to paste your dictation."
@@ -845,6 +853,7 @@ final class Recorder {
             shortcutResult = "Copy from Yapperly"
             notice = "Couldn’t confirm delivery. Your transcript is here."
           }
+          sendAfterFinish = false
           if !delivery.dismissesPanelImmediately { CapturePanel.finish() }
         }
         MacMemory.relievePressure()
@@ -949,8 +958,9 @@ final class Recorder {
     }
   }
 
-  func stop() {
+  func stop(sendAfter: Bool = false) {
     guard flow.stop() else { return }
+    sendAfterFinish = sendAfter
     #if os(macOS)
       if destination != nil, meter.history.shouldDiscardShortcut(
         elapsed: ContinuousClock.now - shortcutStarted, hasPreview: hasPreview)
@@ -980,6 +990,7 @@ final class Recorder {
 
   func cancel() {
     guard flow.canCancel else { return }
+    sendAfterFinish = false
     let cancelledID = flow.id
     flow.cancel()
     signalStartWaiters(for: cancelledID)

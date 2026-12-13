@@ -451,6 +451,14 @@
         return
       }
       switch action {
+      case .send:
+        guard recorder.flow.phase == .recording || recorder.flow.phase == .preparing
+        else { return }
+        if recorder.flow.phase == .preparing {
+          recorder.cancel()
+        } else {
+          recorder.stop(sendAfter: true)
+        }
       case .toggle:
         if recorder.flow.phase == .preparing { recorder.cancel() } else { toggleFromShortcut() }
       case .begin:

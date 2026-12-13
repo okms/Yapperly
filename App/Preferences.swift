@@ -65,6 +65,10 @@ struct Preferences: View {
                 "For a single modifier in other apps, allow Accessibility under Access below. Or choose ⌃⌥Space to use the clipboard without permission."
               ).font(.caption)
             }
+            if shortcutKey == .command {
+              Text("While Right Command dictation is active, press Shift + Right Command to paste and send with Enter.")
+                .font(.caption)
+            }
             Toggle("Allow automatic paste", isOn: $pasteFallback)
             Text("Uses ⌘V in the original text field for web and Electron editors such as Teams and T3 Code, or when other apps reject direct insertion. After a confirmed paste, Yapperly restores the previous clipboard when it can read it and you haven’t copied something else.")
               .font(.caption)
