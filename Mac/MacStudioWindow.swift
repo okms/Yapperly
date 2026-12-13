@@ -132,6 +132,9 @@
       activeInputs = nil
       activeHistory = nil
       activeWriting = nil
+      activeModalCount = 0
+      recorder.modal = false
+      recorder.showingExtras = false
       if let win = window as? MacStudioWindow {
         win.customCloseButton = nil
       }
@@ -204,9 +207,9 @@
       guard let win = window, !recorder.busy, !recorder.showingSetup, !recorder.showingExtras,
         activePreferences == nil
       else { return }
-      activeModalCount += 1
       let sheet = MacPreferencesSheetController(recorder: recorder)
       activePreferences = sheet
+      activeModalCount += 1
       sheet.present(on: win) { [weak self] in
         guard let self else { return }
         self.activePreferences = nil
@@ -230,9 +233,9 @@
 
     func presentInputs() {
       guard let win = window, activeInputs == nil else { return }
-      activeModalCount += 1
       let sheet = MacInputsSheetController()
       activeInputs = sheet
+      activeModalCount += 1
       sheet.present(on: win) { [weak self] in
         guard let self else { return }
         self.activeInputs = nil
@@ -242,9 +245,9 @@
 
     func presentHistory() {
       guard let win = window, activeHistory == nil else { return }
-      activeModalCount += 1
       let sheet = MacHistorySheetController(recorder: recorder)
       activeHistory = sheet
+      activeModalCount += 1
       sheet.present(on: win) { [weak self] in
         guard let self else { return }
         self.activeHistory = nil
@@ -254,9 +257,9 @@
 
     func presentWriting() {
       guard let win = window, activeWriting == nil else { return }
-      activeModalCount += 1
       let sheet = MacWritingSheetController(recorder: recorder)
       activeWriting = sheet
+      activeModalCount += 1
       sheet.present(on: win) { [weak self] in
         guard let self else { return }
         self.activeWriting = nil

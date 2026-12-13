@@ -2,6 +2,11 @@
   import AppKit
   import YapperCore
 
+  /// Top-anchored scroll document so Settings opens scrolled to the top.
+  private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+  }
+
   /// Pure AppKit Settings sheet matching `App/Preferences.swift` with transactional save & rollback.
   @MainActor
   final class MacPreferencesSheetController: NSWindowController, NSTextFieldDelegate {
@@ -169,7 +174,7 @@
       scroll.drawsBackground = false
       scroll.translatesAutoresizingMaskIntoConstraints = false
 
-      let doc = NSView()
+      let doc = FlippedView()
       doc.translatesAutoresizingMaskIntoConstraints = false
       let stack = NSStackView()
       stack.orientation = .vertical
@@ -191,12 +196,11 @@
       for key in DictationKey.allCases { keyPopup.addItem(withTitle: key.rawValue) }
       keyPopup.target = self
       keyPopup.action = #selector(shortcutChanged)
-      stack.addArrangedSubview(labeledRow("Key", control: keyPopup, widthAnchor: stack.widthAnchor))
+      addLabeledRow("Key", control: keyPopup, to: stack)
 
       modeControl.target = self
       modeControl.action = #selector(shortcutChanged)
-      stack.addArrangedSubview(
-        labeledRow("Activation", control: modeControl, widthAnchor: stack.widthAnchor))
+      addLabeledRow("Activation", control: modeControl, to: stack)
       stack.addArrangedSubview(tapHintLabel)
       stack.addArrangedSubview(holdHintLabel)
       stack.addArrangedSubview(modifierHintLabel)
@@ -204,8 +208,7 @@
       panelPopup.addItems(withTitles: MacPanelStyle.allCases.map(\.rawValue))
       panelPopup.target = self
       panelPopup.action = #selector(panelStyleChanged)
-      stack.addArrangedSubview(
-        labeledRow("Dictation panel", control: panelPopup, widthAnchor: stack.widthAnchor))
+      addLabeledRow("Dictation panel", control: panelPopup, to: stack)
       stack.addArrangedSubview(panelHintLabel)
 
       pasteCheck.target = self
@@ -224,15 +227,14 @@
       launchCheck.action = #selector(checkboxChanged)
       stack.addArrangedSubview(launchCheck)
 
-      stack.addArrangedSubview(separator(widthAnchor: stack.widthAnchor))
+      addSeparator(to: stack)
 
       // Section: Voice
       stack.addArrangedSubview(sectionHeader("Voice"))
       for route in Route.allCases { providerPopup.addItem(withTitle: route.label) }
       providerPopup.target = self
       providerPopup.action = #selector(providerChanged)
-      stack.addArrangedSubview(
-        labeledRow("Provider", control: providerPopup, widthAnchor: stack.widthAnchor))
+      addLabeledRow("Provider", control: providerPopup, to: stack)
 
       languageButton.bezelStyle = .rounded
       languageButton.target = self
@@ -256,7 +258,7 @@
       modelRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
       stack.addArrangedSubview(disclosureLabel)
 
-      stack.addArrangedSubview(separator(widthAnchor: stack.widthAnchor))
+      addSeparator(to: stack)
 
       // Section: Keys
       stack.addArrangedSubview(sectionHeader("Keys on this device"))
@@ -283,7 +285,7 @@
       stack.addArrangedSubview(keysStack)
       keysStack.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-      stack.addArrangedSubview(separator(widthAnchor: stack.widthAnchor))
+      addSeparator(to: stack)
 
       // Section: Text
       stack.addArrangedSubview(sectionHeader("Text"))
@@ -298,14 +300,13 @@
       editorPopup.addItems(withTitles: ["Google Gemini", "OpenAI compatible"])
       editorPopup.target = self
       editorPopup.action = #selector(editorChanged)
-      polishContainer.addArrangedSubview(
-        labeledRow("Text provider", control: editorPopup, widthAnchor: polishContainer.widthAnchor))
+      addLabeledRow("Text provider", control: editorPopup, to: polishContainer)
 
       textModelField.placeholderString = "Text model"
       textModelField.delegate = self
       textModelField.translatesAutoresizingMaskIntoConstraints = false
-      polishContainer.addArrangedSubview(
-        labeledRow("Text model", control: textModelField, widthAnchor: polishContainer.widthAnchor))
+      textModelField.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
+      addLabeledRow("Text model", control: textModelField, to: polishContainer)
 
       polishContainer.addArrangedSubview(makeMacLabel("Instructions"))
       instructionView.string = options.instruction
@@ -325,7 +326,7 @@
       stack.addArrangedSubview(polishContainer)
       polishContainer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-      stack.addArrangedSubview(separator(widthAnchor: stack.widthAnchor))
+      addSeparator(to: stack)
 
       // Section: Connection Test
       let testRow = NSStackView()
@@ -343,7 +344,7 @@
       stack.addArrangedSubview(testHintLabel)
       stack.addArrangedSubview(messageLabel)
 
-      stack.addArrangedSubview(separator(widthAnchor: stack.widthAnchor))
+      addSeparator(to: stack)
 
       // Section: Access
       stack.addArrangedSubview(sectionHeader("Access"))
@@ -412,17 +413,15 @@
       makeMacLabel(title, font: .systemFont(ofSize: 14, weight: .semibold))
     }
 
-    private func separator(widthAnchor: NSLayoutDimension) -> NSBox {
+    private func addSeparator(to container: NSStackView) {
       let box = NSBox()
       box.boxType = .separator
       box.translatesAutoresizingMaskIntoConstraints = false
-      box.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
-      return box
+      container.addArrangedSubview(box)
+      box.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
     }
 
-    private func labeledRow(
-      _ label: String, control: NSView, widthAnchor: NSLayoutDimension
-    ) -> NSStackView {
+    private func addLabeledRow(_ label: String, control: NSView, to container: NSStackView) {
       let row = NSStackView()
       row.orientation = .horizontal
       row.alignment = .centerY
@@ -433,8 +432,8 @@
       sp.setContentHuggingPriority(.defaultLow, for: .horizontal)
       row.addArrangedSubview(sp)
       row.addArrangedSubview(control)
-      row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
-      return row
+      container.addArrangedSubview(row)
+      row.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
     }
 
     private func refreshKeychainPresence() {
@@ -458,6 +457,7 @@
         field.stringValue = keys[account] ?? ""
         field.delegate = self
         field.translatesAutoresizingMaskIntoConstraints = false
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         keyFieldsByAccount[account] = field
 
         let row = NSStackView()
