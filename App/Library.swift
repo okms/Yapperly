@@ -8,10 +8,16 @@
 import YapperCore
 
 @MainActor @Observable final class TakeLibrary {
-  let store = TakeStore(
-    folder: URL.applicationSupportDirectory
-      .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Yapperly")
-      .appendingPathComponent("Recordings"))
+  @ObservationIgnored private var cachedStore: TakeStore?
+  var store: TakeStore {
+    if let cachedStore { return cachedStore }
+    let created = TakeStore(
+      folder: URL.applicationSupportDirectory
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Yapperly")
+        .appendingPathComponent("Recordings"))
+    cachedStore = created
+    return created
+  }
   var mode = Retention(rawValue: UserDefaults.standard.string(forKey: "retention") ?? "") ?? .off {
     didSet { UserDefaults.standard.set(mode.rawValue, forKey: "retention") }
   }

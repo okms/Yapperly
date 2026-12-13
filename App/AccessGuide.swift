@@ -1,9 +1,9 @@
-import AVFoundation
 import YapperCore
 
 #if os(macOS)
   import AppKit
 #elseif os(iOS)
+  import AVFoundation
   import Speech
   import SwiftUI
   import UIKit
@@ -29,16 +29,7 @@ enum AccessGuide {
   static var microphone: MicAccess {
     #if os(macOS)
       if cachedMicrophoneAllowed { return .allowed }
-    #endif
-    let result: MicAccess =
-      switch AVCaptureDevice.authorizationStatus(for: .audio) {
-      case .notDetermined: .unknown
-      case .authorized: .allowed
-      case .denied: .denied
-      case .restricted: .restricted
-      @unknown default: .restricted
-      }
-    #if os(macOS)
+      let result = MacExtrasLoader.microphoneAuthorizationStatus()
       if result == .allowed {
         cachedMicrophoneAllowed = true
         if !UserDefaults.standard.bool(forKey: micHintKey) {
@@ -47,16 +38,26 @@ enum AccessGuide {
       } else if UserDefaults.standard.bool(forKey: micHintKey) {
         UserDefaults.standard.set(false, forKey: micHintKey)
       }
+      return result
+    #else
+      switch AVCaptureDevice.authorizationStatus(for: .audio) {
+      case .notDetermined: .unknown
+      case .authorized: .allowed
+      case .denied: .denied
+      case .restricted: .restricted
+      @unknown default: .restricted
+      }
     #endif
-    return result
   }
 
   static func requestMicrophone() async -> MicAccess {
     let current = microphone
     guard current == .unknown else { return current }
-    _ = await AVCaptureDevice.requestAccess(for: .audio)
     #if os(macOS)
+      await MacExtrasLoader.requestMicrophoneAccess()
       cachedMicrophoneAllowed = false
+    #else
+      _ = await AVCaptureDevice.requestAccess(for: .audio)
     #endif
     let result = microphone
     #if os(iOS)

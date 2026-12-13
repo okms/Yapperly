@@ -1,6 +1,7 @@
 #if os(macOS)
   import AppKit
   import CoreGraphics
+  import ImageIO
   import YapperCore
 
   extension Route {
@@ -71,7 +72,23 @@
       if let cached = songbirdCache[key] { return cached }
       let px = max(16, Int((pointSize * 2).rounded()))
       let targetSize = NSSize(width: pointSize, height: pointSize)
-      guard let source = NSImage(named: NSImage.Name("Songbird")),
+      let sourceCG: CGImage? = {
+        if let url = Bundle.main.url(forResource: "Songbird", withExtension: "png"),
+          let src = CGImageSourceCreateWithURL(url as CFURL, nil)
+        {
+          let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: false,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: px,
+          ]
+          return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+        }
+        var proposed = NSRect(origin: .zero, size: NSSize(width: px, height: px))
+        return NSImage(named: NSImage.Name("Songbird"))?.cgImage(
+          forProposedRect: &proposed, context: nil, hints: nil)
+      }()
+      guard let cg = sourceCG,
         let ctx = CGContext(
           data: nil,
           width: px,
@@ -84,10 +101,7 @@
         return NSImage(size: targetSize)
       }
       ctx.interpolationQuality = .high
-      var proposed = NSRect(origin: .zero, size: NSSize(width: px, height: px))
-      if let cg = source.cgImage(forProposedRect: &proposed, context: nil, hints: nil) {
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: px, height: px))
-      }
+      ctx.draw(cg, in: CGRect(x: 0, y: 0, width: px, height: px))
       guard let decoded = ctx.makeImage() else { return NSImage(size: targetSize) }
       let image = NSImage(cgImage: decoded, size: targetSize)
       songbirdCache[key] = image

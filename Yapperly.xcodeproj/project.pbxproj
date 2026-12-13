@@ -16,6 +16,7 @@
 		0AE0F7DDA84CC07B96344C9E /* YapperCore in Frameworks */ = {isa = PBXBuildFile; productRef = BD6D692F1ED28298585908DF /* YapperCore */; };
 		0C0B8A5D288A61FFAF74B5A7 /* Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 844C014D42236759946E6459 /* Actions.swift */; };
 		0FB289ED24BFF2D4287CC8E7 /* ListeningActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0176B588421F830A3BF5207 /* ListeningActivity.swift */; };
+		1ABF2BF5706F804F51152A22 /* Songbird.png in Resources */ = {isa = PBXBuildFile; fileRef = 74EBBD195211FFDF736345B0 /* Songbird.png */; };
 		1C97C012B1A9C7DB5284902A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */; };
 		1D44A1B77713A08FD930EE59 /* KeyboardController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03951BAE6E41F91CA55ABDD2 /* KeyboardController.swift */; };
 		1F7F308B4A2E6CF5318BF55B /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C0C17BB7F59630BEDF6156 /* Preferences.swift */; };
@@ -41,6 +42,7 @@
 		65DB643FD8B58176407D0E3E /* YapperlyActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8A6D9DE8762398AB98F2C180 /* YapperlyActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		720458718637E7D8A4F43078 /* MacMeeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61FB3F16EB347668B7B0C49B /* MacMeeting.swift */; };
 		73E4D625BDF1F0BFC5C02CB4 /* WaveformRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C577453745C9677D861BDB /* WaveformRenderer.swift */; };
+		7570F87825C74C44D7E7C264 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 7E264713DD8DAA0D1A991505 /* AppIcon.icns */; };
 		77D41140AB024600109DCE35 /* MacSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53A71A860A632C1B592B6EE5 /* MacSheets.swift */; };
 		7C5D8B0842671C1BB05B7DEE /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED4D3DA5C12F74C35FFF16D8 /* Device.swift */; };
 		7E9BFE7CE203DCADA13EF99A /* ListeningActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C573E2D7C1CD80D6307C5AE /* ListeningActivityWidget.swift */; };
@@ -55,7 +57,6 @@
 		A0E5E13B2F9BC77D2E9BB847 /* Bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 674EFC0CB80FB68CCE86168B /* Bridge.swift */; };
 		A8BF45FAC91EEF993C729516 /* ListeningActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0176B588421F830A3BF5207 /* ListeningActivity.swift */; };
 		A99E289D07CBA2D33D4D7249 /* AccessGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */; };
-		C4C2D87517E59379D7CE9871 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */; };
 		CE92CC68866F4607C5790D34 /* MicrophoneWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 628DB2439515132DF2B2F234 /* MicrophoneWaveform.swift */; };
 		D9995AB00D6AD62BCAFE8A38 /* Yapperly.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CEEAD2E6D95DA6FE98EEC6B /* Yapperly.swift */; };
 		E260D5CF4330FB6A661E83CC /* Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 844C014D42236759946E6459 /* Actions.swift */; };
@@ -143,9 +144,11 @@
 		628DB2439515132DF2B2F234 /* MicrophoneWaveform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneWaveform.swift; sourceTree = "<group>"; };
 		674EFC0CB80FB68CCE86168B /* Bridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bridge.swift; sourceTree = "<group>"; };
 		6E010F9D13C546142F81511C /* MacWelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWelcomeView.swift; sourceTree = "<group>"; };
+		74EBBD195211FFDF736345B0 /* Songbird.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = Songbird.png; sourceTree = "<group>"; };
 		78452587298F1D72F00D6B22 /* Onboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Onboarding.swift; sourceTree = "<group>"; };
 		795838AE87AD67D46C576007 /* Recorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recorder.swift; sourceTree = "<group>"; };
 		7C687A9235DCF82B892C590A /* MacExtrasBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacExtrasBridge.swift; sourceTree = "<group>"; };
+		7E264713DD8DAA0D1A991505 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		844C014D42236759946E6459 /* Actions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Actions.swift; sourceTree = "<group>"; };
 		8A6D9DE8762398AB98F2C180 /* YapperlyActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = YapperlyActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		8C2FE5EE8FF51130F928D7A0 /* MacExtrasLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacExtrasLoader.swift; sourceTree = "<group>"; };
@@ -266,6 +269,15 @@
 			path = Keyboard;
 			sourceTree = "<group>";
 		};
+		5DD1E4E8E62AAD3380AEB64A /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				7E264713DD8DAA0D1A991505 /* AppIcon.icns */,
+				74EBBD195211FFDF736345B0 /* Songbird.png */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
 		C017EB297742814CD43685DD /* MacExtras */ = {
 			isa = PBXGroup;
 			children = (
@@ -316,6 +328,7 @@
 				53A71A860A632C1B592B6EE5 /* MacSheets.swift */,
 				37EBE3FD734653C0C01577AA /* MacStudioWindow.swift */,
 				6E010F9D13C546142F81511C /* MacWelcomeView.swift */,
+				5DD1E4E8E62AAD3380AEB64A /* Resources */,
 			);
 			path = Mac;
 			sourceTree = "<group>";
@@ -516,7 +529,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				C4C2D87517E59379D7CE9871 /* Assets.xcassets in Resources */,
+				7570F87825C74C44D7E7C264 /* AppIcon.icns in Resources */,
+				1ABF2BF5706F804F51152A22 /* Songbird.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -877,7 +891,7 @@
 		996372CF4A417657D6CFDBE0 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
 				CODE_SIGN_ENTITLEMENTS = Config/Mac.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				DEAD_CODE_STRIPPING = YES;
@@ -963,7 +977,7 @@
 		D55EF811E9E191FDB6B92704 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
 				CODE_SIGN_ENTITLEMENTS = Config/Mac.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;

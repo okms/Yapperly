@@ -65,14 +65,33 @@ final class Recorder {
     return rules
   }
 
-  var style =
-    (UserDefaults.standard.data(forKey: "studioStyle").flatMap {
-      try? JSONDecoder().decode(StudioStyle.self, from: $0).validated()
-    }) ?? StudioStyle()
-  {
-    didSet { notifyState() }
+  @ObservationIgnored private var _style: StudioStyle?
+  var style: StudioStyle {
+    get {
+      access(keyPath: \.style)
+      if let _style { return _style }
+      let loaded =
+        (UserDefaults.standard.data(forKey: "studioStyle").flatMap {
+          try? JSONDecoder().decode(StudioStyle.self, from: $0).validated()
+        }) ?? StudioStyle()
+      _style = loaded
+      return loaded
+    }
+    set {
+      withMutation(keyPath: \.style) {
+        _style = newValue
+      }
+      notifyState()
+    }
   }
-  let library = TakeLibrary()
+
+  @ObservationIgnored private var _library: TakeLibrary?
+  var library: TakeLibrary {
+    if let _library { return _library }
+    let created = TakeLibrary()
+    _library = created
+    return created
+  }
   var failed: FailedTake? {
     didSet { notifyState() }
   }

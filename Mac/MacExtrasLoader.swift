@@ -46,6 +46,25 @@
       return error
     }
 
+    static func microphoneAuthorizationStatus() -> MicAccess {
+      guard let plugin = try? load() else { return .unknown }
+      switch plugin.microphoneAuthorizationStatus() {
+      case 1: return .allowed
+      case 2: return .denied
+      case 3: return .restricted
+      default: return .unknown
+      }
+    }
+
+    static func requestMicrophoneAccess() async {
+      guard let plugin = try? load() else { return }
+      await withCheckedContinuation { continuation in
+        plugin.requestMicrophoneAccess { _ in
+          continuation.resume()
+        }
+      }
+    }
+
     static func speechAuthorized() -> Bool {
       (try? load().speechAuthorized()) ?? false
     }
