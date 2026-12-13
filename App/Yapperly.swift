@@ -212,6 +212,10 @@ struct Studio: View {
   @State private var selectedFile: URL?
   @State private var copied = false
   @State private var confirmClear = false
+  #if os(iOS)
+    @State private var editingTranscript = false
+    @FocusState private var transcriptFocused: Bool
+  #endif
   private var phase: Flow.Phase { recorder.flow.phase }
   private var status: String {
     switch phase {
@@ -448,6 +452,8 @@ struct Studio: View {
         recorder.text = ""
         recorder.original = ""
         #if os(iOS)
+          editingTranscript = false
+          transcriptFocused = false
           Bridge.clear()
         #endif
       }
@@ -554,14 +560,45 @@ struct Studio: View {
           }
         }.disabled(recorder.busy || recorder.text.isEmpty)
       }.buttonStyle(.borderless)
-      ZStack(alignment: .topLeading) {
-        TextEditor(text: $recorder.text).scrollContentBackground(.hidden).font(.body).disabled(
-          recorder.busy)
-        if recorder.text.isEmpty {
-          Text("Your words will appear here.").foregroundStyle(.secondary).padding(.horizontal, 5)
-            .padding(.vertical, 8).allowsHitTesting(false)
-        }
-      }.frame(minHeight: 110)
+      #if os(iOS)
+        Group {
+          if !recorder.text.isEmpty || editingTranscript {
+            ZStack(alignment: .topLeading) {
+              TextEditor(text: $recorder.text)
+                .scrollContentBackground(.hidden)
+                .font(.body)
+                .disabled(recorder.busy)
+                .focused($transcriptFocused)
+              if recorder.text.isEmpty {
+                Text("Your words will appear here.").foregroundStyle(.secondary)
+                  .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
+              }
+            }
+          } else {
+            // Defer UITextView / TextKit 2 initialization on cold launch until tapped or populated.
+            Text("Your words will appear here.")
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 5)
+              .padding(.vertical, 8)
+              .frame(maxWidth: .infinity, minHeight: 110, alignment: .topLeading)
+              .contentShape(Rectangle())
+              .onTapGesture {
+                guard !recorder.busy else { return }
+                editingTranscript = true
+                transcriptFocused = true
+              }
+          }
+        }.frame(minHeight: 110)
+      #else
+        ZStack(alignment: .topLeading) {
+          TextEditor(text: $recorder.text).scrollContentBackground(.hidden).font(.body).disabled(
+            recorder.busy)
+          if recorder.text.isEmpty {
+            Text("Your words will appear here.").foregroundStyle(.secondary).padding(.horizontal, 5)
+              .padding(.vertical, 8).allowsHitTesting(false)
+          }
+        }.frame(minHeight: 110)
+      #endif
       if !recorder.draft.isEmpty {
         Text(recorder.draft).italic().foregroundStyle(.secondary).lineLimit(3)
       }

@@ -91,6 +91,13 @@ import YapperCore
     view.isEditable = false
     view.isSelectable = false
     view.isUserInteractionEnabled = false
+    view.autocorrectionType = .no
+    view.spellCheckingType = .no
+    view.smartQuotesType = .no
+    view.smartDashesType = .no
+    if #available(iOS 18.0, *) {
+      view.writingToolsBehavior = .none
+    }
     view.backgroundColor = .clear
     view.textColor = .label
     view.font = .preferredFont(forTextStyle: .body)
