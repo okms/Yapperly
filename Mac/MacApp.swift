@@ -1,16 +1,60 @@
 #if os(macOS)
   import AppKit
+  import Carbon
+  import QuartzCore
   import YapperCore
+
+  /// Custom `NSButtonCell` for the menu bar status item that draws our crisp vector icon directly
+  /// in the status bar window's native color space, avoiding `NSStatusBarButtonCell`'s ColorSync
+  /// LUTs and `DesignLibrary` initialization.
+  @MainActor
+  private final class LeanStatusButtonCell: NSButtonCell {
+    var iconKind: MacAssets.StatusIconKind = .mic
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+      guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+      let cs = controlView.window?.colorSpace?.cgColorSpace ?? MacTheme.srgbSpace
+      let dark = MacTheme.isDark(controlView.effectiveAppearance)
+      if isHighlighted {
+        let hi: [CGFloat] = dark ? [1, 1, 1, 0.22] : [0, 0, 0, 0.14]
+        if let bg = CGColor(colorSpace: cs, components: hi) {
+          ctx.setFillColor(bg)
+          let r = cellFrame.insetBy(dx: 2, dy: 2)
+          ctx.addPath(CGPath(roundedRect: r, cornerWidth: 4, cornerHeight: 4, transform: nil))
+          ctx.fillPath()
+        }
+      }
+      let comps: [CGFloat] = dark ? [1, 1, 1, 0.92] : [0, 0, 0, 0.88]
+      guard let fg = CGColor(colorSpace: cs, components: comps) else { return }
+      MacAssets.drawStatusIcon(iconKind, in: ctx, rect: cellFrame, fillColor: fg)
+    }
+  }
 
   @main
   enum YapperlyMacEntry {
     @MainActor
     static func main() {
+      // Suppress AppKit auto-injected menu items (Dictation, Emoji, WritingTools) before NSApp init.
+      UserDefaults.standard.register(defaults: [
+        "NSDisabledDictationMenuItem": true,
+        "NSDisabledCharacterPaletteMenuItem": true,
+        "NSDisabledWritingToolsMenuItem": true,
+      ])
       NSWindow.allowsAutomaticWindowTabbing = false
+
+      let cliBackground = ProcessInfo.processInfo.arguments.contains("--background")
+      let mightBeLoginItem = UserDefaults.standard.bool(forKey: "launchAtLoginEnabled")
       let app = NSApplication.shared
-      app.setActivationPolicy(.regular)
-      let delegate = MacAppDelegate()
+      // Start in .accessory policy to bypass synchronous Dock/WritingTools/GenerativeModels
+      // launch registration before first frame; interactive launch promotes to .regular once onscreen.
+      app.setActivationPolicy(.accessory)
+      let delegate = MacAppDelegate(startInBackground: cliBackground)
       app.delegate = delegate
+      if !cliBackground && !mightBeLoginItem {
+        // Warm display metrics and put the Studio window onscreen before app.run() finishLaunching overhead.
+        _ = NSScreen.main
+        delegate.presentInitialStudioWindow()
+      }
       withExtendedLifetime(delegate) {
         app.run()
       }
@@ -22,19 +66,75 @@
     private let recorder = Recorder.shared
     private var studioController: MacStudioWindowController?
     private var statusItem: NSStatusItem?
+    private var statusCell: LeanStatusButtonCell?
     private var statusMenu = NSMenu()
     private var menuChoices: [Options] = []
     private var stateToken: UUID?
     private var heldSession: UUID?
     private var didInitialActivate = false
+    private var mainMenuInstalled = false
+    private var backgroundLaunch: Bool
+    private var initialWindowPresented = false
+
+    init(startInBackground: Bool) {
+      self.backgroundLaunch = startInBackground
+      super.init()
+    }
+
+    func presentInitialStudioWindow() {
+      guard !initialWindowPresented else { return }
+      initialWindowPresented = true
+      showStudioWindow(activate: false, promotePolicy: false, fastOrder: true)
+    }
+
+    private static func wasLaunchedAsLoginItem() -> Bool {
+      guard let event = NSAppleEventManager.shared().currentAppleEvent,
+        event.eventID == kAEOpenApplication,
+        let prop = event.paramDescriptor(forKeyword: keyAEPropData)
+      else { return false }
+      return prop.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+      if !backgroundLaunch && Self.wasLaunchedAsLoginItem() {
+        backgroundLaunch = true
+      }
+      if !backgroundLaunch && !initialWindowPresented {
+        _ = NSScreen.main
+        presentInitialStudioWindow()
+      }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-      installMainMenu()
-      installStatusItem()
-      registerDictationShortcut()
-      stateToken = recorder.addStateObserver { [weak self] in self?.updateStatusItem() }
-      updateStatusItem()
-      showStudioWindow()
+      if backgroundLaunch {
+        installStatusItem()
+        registerDictationShortcut()
+        stateToken = recorder.addStateObserver { [weak self] in self?.updateStatusItem() }
+        updateStatusItem()
+      } else {
+        if !initialWindowPresented {
+          presentInitialStudioWindow()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(30)) { [weak self] in
+          guard let self else { return }
+          if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+          }
+          self.installMainMenuIfNeeded()
+          NSApp.activate(ignoringOtherApps: true)
+          self.studioController?.window?.makeKeyAndOrderFront(nil)
+          self.installStatusItem()
+          self.registerDictationShortcut()
+          self.stateToken = self.recorder.addStateObserver { [weak self] in
+            self?.updateStatusItem()
+          }
+          self.updateStatusItem()
+        }
+      }
+      // Return transient launch-time malloc pages once startup settles.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+        MacMemory.relievePressure()
+      }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -72,7 +172,10 @@
 
     // MARK: - Main Menu
 
-    private func installMainMenu() {
+    private func installMainMenuIfNeeded() {
+      guard !mainMenuInstalled else { return }
+      mainMenuInstalled = true
+
       let main = NSMenu()
 
       let appItem = NSMenuItem()
@@ -114,23 +217,47 @@
 
       let windowItem = NSMenuItem()
       let windowMenu = NSMenu(title: "Window")
-      windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-      windowMenu.addItem(
-        withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+      let closeItem = NSMenuItem(
+        title: "Close", action: #selector(closeActiveWindow(_:)), keyEquivalent: "w")
+      closeItem.target = self
+      windowMenu.addItem(closeItem)
+      let minItem = NSMenuItem(
+        title: "Minimize", action: #selector(minimizeActiveWindow(_:)), keyEquivalent: "m")
+      minItem.target = self
+      windowMenu.addItem(minItem)
       windowItem.submenu = windowMenu
       main.addItem(windowItem)
 
       NSApp.mainMenu = main
+      NSApp.windowsMenu = windowMenu
     }
 
     // MARK: - Status Item & Lazy Menu
 
     private func installStatusItem() {
+      guard statusItem == nil else { return }
       let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
       statusMenu.delegate = self
       statusMenu.autoenablesItems = false
-      item.menu = statusMenu
+      let cell = LeanStatusButtonCell()
+      statusCell = cell
+      if let button = item.button {
+        button.cell = cell
+        button.target = self
+        button.action = #selector(statusButtonClicked)
+        button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+      }
       statusItem = item
+    }
+
+    @objc private func statusButtonClicked() {
+      guard let item = statusItem, let button = item.button else { return }
+      statusCell?.isHighlighted = true
+      button.needsDisplay = true
+      statusMenu.popUp(
+        positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+      statusCell?.isHighlighted = false
+      button.needsDisplay = true
     }
 
     private func updateStatusItem() {
@@ -139,10 +266,11 @@
         recorder.busy
         ? .active
         : (recorder.options.route.isLive ? .waveform : .mic)
-      button.image = MacAssets.statusIcon(kind)
+      statusCell?.iconKind = kind
       button.toolTip = recorder.options.menuTitle
       button.setAccessibilityLabel(recorder.busy ? "Yapperly active" : "Yapperly")
       button.setAccessibilityValue(recorder.options.menuTitle)
+      button.needsDisplay = true
     }
 
     private var canConfigure: Bool {
@@ -241,15 +369,31 @@
 
     // MARK: - Studio Window Lifecycle
 
-    func showStudioWindow() {
+    func showStudioWindow(activate: Bool = true, promotePolicy: Bool = true, fastOrder: Bool = false) {
+      if promotePolicy && NSApp.activationPolicy() != .regular {
+        NSApp.setActivationPolicy(.regular)
+      }
+      if activate {
+        installMainMenuIfNeeded()
+      }
       if studioController == nil {
         studioController = MacStudioWindowController(recorder: recorder) { [weak self] in
           self?.studioController = nil
         }
       }
-      studioController?.showWindow(nil)
-      studioController?.window?.makeKeyAndOrderFront(nil)
-      NSApp.activate(ignoringOtherApps: true)
+      if fastOrder {
+        if let win = studioController?.window {
+          win.layoutIfNeeded()
+          win.orderFrontRegardless()
+          CATransaction.flush()
+        }
+      } else {
+        studioController?.showWindow(nil)
+        studioController?.window?.makeKeyAndOrderFront(nil)
+        if activate {
+          NSApp.activate(ignoringOtherApps: true)
+        }
+      }
     }
 
     // MARK: - Dictation Shortcut
@@ -322,6 +466,22 @@
     @objc private func toggleFromMenu() { toggleFromShortcut() }
     @objc private func cancelFromMenu() { recorder.cancel() }
     @objc private func showStudioFromMenu() { showStudioWindow() }
+
+    @objc private func closeActiveWindow(_ sender: Any?) {
+      if let key = NSApp.keyWindow {
+        key.performClose(sender)
+      } else {
+        studioController?.window?.close()
+      }
+    }
+
+    @objc private func minimizeActiveWindow(_ sender: Any?) {
+      if let key = NSApp.keyWindow {
+        key.performMiniaturize(sender)
+      } else {
+        studioController?.window?.miniaturize(sender)
+      }
+    }
 
     @objc private func openSettingsFromMenu() {
       guard canConfigure else { return }
