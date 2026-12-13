@@ -8,14 +8,14 @@ import YapperCore
 @objc(YapperlyMacExtrasPluginImpl)
 final class MacExtrasPluginImpl: NSObject, YapperlyMacExtrasPlugin {
   private var player: AVAudioPlayer?
-  private var activeMeeting: MeetingSheetController?
+  private var meetingCapture: MeetingCapture?
   private var activeNearby: NearbySheetController?
 
   override init() {
     super.init()
   }
 
-  private static func encodeError(_ error: Error) -> NSError {
+  nonisolated private static func encodeError(_ error: Error) -> NSError {
     if let problem = error as? Problem {
       let code: Int =
         switch problem.reason {
@@ -111,26 +111,53 @@ final class MacExtrasPluginImpl: NSObject, YapperlyMacExtrasPlugin {
     }
   }
 
-  func presentMeetingSheet(
-    on parentWindow: NSWindow,
-    providerName: String,
-    polishEnabled: Bool,
-    requestMicrophone: @escaping @Sendable (@escaping @Sendable (Bool) -> Void) -> Void,
-    onImportPCM: @escaping @Sendable (Data) -> Void,
-    onDismiss: @escaping @Sendable () -> Void
+  func decodeMedia(
+    fileURL: URL, toPCMFile outputURL: URL, completion: @escaping @Sendable (NSError?) -> Void
   ) {
-    guard activeMeeting == nil else { return }
-    let controller = MeetingSheetController(
-      providerName: providerName,
-      polishEnabled: polishEnabled,
-      requestMicrophone: requestMicrophone,
-      onImportPCM: onImportPCM
-    )
-    activeMeeting = controller
-    controller.present(on: parentWindow) { [weak self] in
-      self?.activeMeeting = nil
-      onDismiss()
+    Task.detached(priority: .userInitiated) {
+      do {
+        try await MacLocalSpeech.decodeMedia(fileAt: fileURL, toPCMFile: outputURL)
+        completion(nil)
+      } catch {
+        completion(Self.encodeError(error))
+      }
+    }
+  }
+
+  func startMeetingCapture(
+    systemURL: URL,
+    microphoneURL: URL,
+    onInterrupted: @escaping @Sendable (String) -> Void,
+    completion: @escaping @Sendable (NSError?) -> Void
+  ) {
+    guard meetingCapture?.isRecording != true else {
+      completion(Self.encodeError(Problem("Meeting capture is already running.")))
+      return
+    }
+    let capture = MeetingCapture()
+    meetingCapture = capture
+    Task {
+      do {
+        try await capture.start(
+          system: systemURL, microphone: microphoneURL, onInterrupted: onInterrupted)
+        completion(nil)
+      } catch {
+        self.meetingCapture = nil
+        completion(Self.encodeError(error))
+      }
+    }
+  }
+
+  func stopMeetingCapture(completion: @escaping @Sendable () -> Void) {
+    guard let capture = meetingCapture else {
+      completion()
+      return
+    }
+    Task {
+      await capture.stop()
+      self.meetingCapture = nil
       malloc_zone_pressure_relief(nil, 0)
+      completion()
     }
   }
 

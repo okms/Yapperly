@@ -58,6 +58,60 @@ enum MacLocalSpeech {
     return try await recognize(recognizer, request: request, timeout: timeout)
   }
 
+  nonisolated private static func pcmSettings() -> [String: Any] {
+    [
+      AVFormatIDKey: kAudioFormatLinearPCM,
+      AVSampleRateKey: 16_000,
+      AVNumberOfChannelsKey: 1,
+      AVLinearPCMBitDepthKey: 16,
+      AVLinearPCMIsBigEndianKey: false,
+      AVLinearPCMIsFloatKey: false,
+      AVLinearPCMIsNonInterleaved: false,
+    ]
+  }
+
+  /// Streams a file's audio to disk as mono, 16 kHz, signed 16-bit PCM. Memory use stays flat,
+  /// so a meeting of any length can be decoded. An interrupted fragmented recording is read up
+  /// to its last complete fragment.
+  nonisolated static func decodeMedia(fileAt url: URL, toPCMFile destination: URL) async throws {
+    let asset = AVURLAsset(url: url)
+    let tracks = try await asset.loadTracks(withMediaType: .audio)
+    guard !tracks.isEmpty else { throw Problem("This file has no audio track.") }
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: pcmSettings())
+    guard reader.canAdd(output) else { throw Problem("This file’s audio format is unsupported.") }
+    reader.add(output)
+    guard reader.startReading() else {
+      throw Problem(reader.error?.localizedDescription ?? "Could not read this media file.")
+    }
+    try? FileManager.default.removeItem(at: destination)
+    guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
+      throw Problem("Could not create the decoded audio file.")
+    }
+    let handle = try FileHandle(forWritingTo: destination)
+    defer { try? handle.close() }
+    var chunk = Data()
+    while let sample = output.copyNextSampleBuffer() {
+      try Task.checkCancellation()
+      guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
+      let count = CMBlockBufferGetDataLength(block)
+      guard count > 0 else { continue }
+      chunk.count = count
+      let status = chunk.withUnsafeMutableBytes { bytes in
+        CMBlockBufferCopyDataBytes(
+          block, atOffset: 0, dataLength: count, destination: bytes.baseAddress!)
+      }
+      guard status == noErr else {
+        reader.cancelReading()
+        throw Problem("Could not decode the media audio.")
+      }
+      try handle.write(contentsOf: chunk)
+    }
+    guard reader.status == .completed else {
+      throw Problem(reader.error?.localizedDescription ?? "The media file could not be read.")
+    }
+  }
+
   /// Extracts audio from an audio or video file as mono, 16 kHz, signed 16-bit PCM.
   static func decodeMedia(fileAt url: URL) async throws -> Data {
     let asset = AVURLAsset(url: url)

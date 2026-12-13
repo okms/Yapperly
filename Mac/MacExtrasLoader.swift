@@ -106,6 +106,43 @@
       }
     }
 
+    static func decodeMedia(fileAt url: URL, toPCMFile destination: URL) async throws {
+      let plugin = try load()
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        plugin.decodeMedia(fileURL: url, toPCMFile: destination) { error in
+          if let error {
+            continuation.resume(throwing: convertError(error))
+          } else {
+            continuation.resume()
+          }
+        }
+      }
+    }
+
+    static func startMeetingCapture(
+      system: URL, microphone: URL, onInterrupted: @escaping @Sendable (String) -> Void
+    ) async throws {
+      let plugin = try load()
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        plugin.startMeetingCapture(
+          systemURL: system, microphoneURL: microphone, onInterrupted: onInterrupted
+        ) { error in
+          if let error {
+            continuation.resume(throwing: convertError(error))
+          } else {
+            continuation.resume()
+          }
+        }
+      }
+    }
+
+    static func stopMeetingCapture() async {
+      guard let plugin = ifLoaded else { return }
+      await withCheckedContinuation { continuation in
+        plugin.stopMeetingCapture { continuation.resume() }
+      }
+    }
+
     static func decodeMedia(fileAt url: URL) async throws -> Data {
       let plugin = try load()
       return try await withCheckedThrowingContinuation { continuation in
