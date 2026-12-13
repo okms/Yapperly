@@ -27,9 +27,23 @@ Choose Live or batch explicitly for custom IDs. Google IDs accept one optional `
 
 Apple on-device speech requires Speech Recognition permission and a recognizer that supports on-device processing for the selected locale. Availability depends on the OS and installed language support. The app explicitly requires on-device recognition; it does not silently fall back to network speech. Audio/video import decodes audio locally before the selected transcription route processes it. Cloud routes still upload the decoded audio to that provider.
 
-## Optional cleanup
+## Optional cleanup and cursor context
 
 Cleanup sends your transcript to a text model. Choose a Google or compatible chat model and edit the instructions. You can restore the unedited transcript afterward. The same compatible base is used for compatible speech and text. Use only trusted HTTPS endpoints that accept Bearer authentication.
+
+**Include cursor context** (Settings → Text) is **off by default**. When enabled, Yapperly reads a bounded window around the active cursor (up to 400 characters before, 200 selected, and 150 after; always skipping password/secure fields and never saving context to history or logs) and includes it where supported:
+
+| Target | How opt-in cursor context is used |
+| --- | --- |
+| Cleanup (Google Gemini & OpenAI-compatible) | Receives the full bounded before/selected/after window (works with any speech provider) |
+| OpenAI Live & Batch | Sends a short preceding snippet in `prompt` |
+| Google Gemini Live & Batch | Sends salient terms around the cursor in `customVocabulary` / `custom_vocabulary` |
+| Deepgram Live & Batch (`nova-3` / `nova-3-general`) | Sends salient terms around the cursor as `keyterm` query parameters |
+| xAI Grok Live & Batch | Sends salient terms around the cursor as `keyterm` parameters |
+| Custom (OpenAI-compatible batch) | Sends a short preceding snippet in the multipart `prompt` field |
+| Apple On-device | Uses extracted terms locally as contextual hints (`contextualStrings` / `AnalysisContext`); nothing is uploaded |
+
+All speech routes and default cleanup instructions also include a built-in `Yapperly` spelling hint so mentions of the app name transcribe accurately even with cursor context off. Settings and first-run setup display a per-provider cursor-context indicator, and an info button (`ⓘ`) beside the toggle lists provider support.
 
 ## Test your connection
 

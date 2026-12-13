@@ -22,7 +22,7 @@ The published Mac download is [0.3.1 (4)](https://github.com/okms/Yapperly/relea
 2. Select **Start dictation** and allow microphone access. Wait for **Listening**, then speak.
 3. Select **Finish**. Edit or copy the text before starting another recording, which replaces the result.
 
-**Live** sends audio to your provider as you speak. **Batch** waits until you finish. Optional **Cleanup** sends the transcript to a text model using instructions you can edit. You can restore the original wording. Current source also supports Apple on-device speech, audio/video file import, short-lived failed batch retry, and optional local history. [See providers and data handling](docs/providers.md).
+**Live** sends audio to your provider as you speak. **Batch** waits until you finish. Optional **Cleanup** sends the transcript to a text model using instructions you can edit. You can restore the original wording. Optional **Include cursor context** (off by default in Settings → Text, with an `ⓘ` provider-support popover) lets Mac cursor dictation and iOS keyboard dictation share a small bounded window around your cursor with supported speech and cleanup providers, while always skipping password fields. Current source also supports Apple on-device speech, audio/video file import, short-lived failed batch retry, and optional local history. [See providers and data handling](docs/providers.md).
 
 ## Dictate in other apps
 

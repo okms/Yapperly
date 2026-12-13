@@ -459,15 +459,16 @@ final class Recorder {
     failed = nil
     notice = ""
     var appID: String?
-    var cursorContext: CursorContext?
     #if os(macOS)
       destination = atCursor ? MacTarget(captureContext: options.cursorContext) : nil
+      let cursorContext = destination?.cursorContext
       if let destination {
         appID = destination.bundleID
-        cursorContext = destination.cursorContext
         shortcutResult = "Cancelled"
         CapturePanel.show(self, on: destination.screen)
       }
+    #else
+      let cursorContext: CursorContext? = nil
     #endif
     let config = style.configured(options, for: appID)
     work = Task { [cursorContext] in
