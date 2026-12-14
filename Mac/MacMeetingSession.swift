@@ -422,7 +422,8 @@
         }
       }
       guard !lines.isEmpty else { throw Problem("No speech was recognized in this recording.") }
-      let plain = MeetingTranscript.plain(lines)
+      let recorder = NSFullUserName()
+      let plain = MeetingTranscript.plain(lines, recorder: recorder)
 
       var summary: String?
       var note: String?
@@ -438,7 +439,7 @@
       let minutes = max(1, max(myLevels.count, theirLevels.count) / 600)
       let markdown = MeetingTranscript.markdown(
         title: MeetingTranscript.title(app: record.app),
-        details: [when(record.started) + " · \(minutes) min"], summary: summary, lines: lines)
+        details: [when(record.started) + " · \(minutes) min"], summary: summary, lines: lines, recorder: recorder)
       try FileManager.default.createDirectory(
         at: job.transcripts, withIntermediateDirectories: true)
       let name = MeetingTranscript.fileName(started: record.started, app: record.app)

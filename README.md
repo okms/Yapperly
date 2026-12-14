@@ -46,11 +46,11 @@ Stay at the original cursor until insertion finishes. If you switch apps, change
 
 Choose **Record meeting** from Yapperly’s menu bar icon. Yapperly records your microphone and your Mac’s sound, so it works with Teams, Zoom, FaceTime or a call in the browser. macOS asks for **Screen & System Audio Recording** the first time. No video is recorded. Get everyone’s permission before you record.
 
-A small indicator shows the elapsed time. Dictation keeps working while it records. Press **Stop** to get a transcript with **Me** for your microphone and **Them** for everyone else. Open or copy it from the indicator, or choose **Meeting transcripts** in the menu bar to see all of them.
+A small indicator shows the elapsed time. Dictation keeps working while it records. Press **Stop** to get a transcript with your Mac account’s full name for your microphone and **Others** for everyone else. Open or copy it from the indicator, or choose **Meeting transcripts** in the menu bar to see all of them.
 
 The audio stays on your Mac until the transcript is saved, and is then deleted. If the Mac restarts, the app quits or the provider fails midway, Yapperly keeps the audio and offers to transcribe it again.
 
-Under **Settings → Meetings** you can let Yapperly offer to record when a call starts, and add a summary written by your text model. Both are off by default.
+Under **Settings → Meetings** you can let Yapperly offer to record when a call starts, and add a summary written by your text model. Summaries send the transcript, including your account name, to the text model. Both features are off by default.
 
 ### iPhone
 

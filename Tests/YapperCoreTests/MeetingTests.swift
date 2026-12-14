@@ -144,13 +144,15 @@ private func seconds(_ turn: MeetingTurn) -> ClosedRange<Double> {
       MeetingLine(speaker: .me, seconds: 3_725, text: "Thanks."),
     ])
   #expect(
-    MeetingTranscript.plain(lines)
-      == "Me · 00:00\nHi all.\n\nThem · 00:06\nHello. Shall we start?\n\nMe · 1:02:05\nThanks.")
+    MeetingTranscript.plain(lines, recorder: " Alex Lee ")
+      == "Alex Lee · 00:00\nHi all.\n\nOthers · 00:06\nHello. Shall we start?\n\nAlex Lee · 1:02:05\nThanks.")
   let markdown = MeetingTranscript.markdown(
-    title: "Teams meeting", details: ["Duration 1:02:10"], summary: "Short call.", lines: lines)
+    title: "Teams meeting", details: ["Duration 1:02:10"], summary: "Short call.", lines: lines, recorder: "Alex Lee")
+  #expect(markdown.contains("**Alex Lee** · 00:00"))
   #expect(markdown.hasPrefix("# Teams meeting\n\nDuration 1:02:10\n\n## Summary\n\nShort call.\n\n## Transcript\n\n"))
-  #expect(markdown.contains("**Them** · 00:06\nHello. Shall we start?"))
-  let bare = MeetingTranscript.markdown(title: "Meeting", details: [], summary: nil, lines: lines)
+  #expect(MeetingTranscript.summaryInstruction.contains("self-introduction"))
+  #expect(markdown.contains("**Others** · 00:06\nHello. Shall we start?"))
+  let bare = MeetingTranscript.markdown(title: "Meeting", details: [], summary: nil, lines: lines, recorder: "  ")
   #expect(!bare.contains("Summary") && bare.hasPrefix("# Meeting\n\n## Transcript\n\n**Me** · 00:00"))
   #expect(MeetingTranscript.lines([]).isEmpty)
 }

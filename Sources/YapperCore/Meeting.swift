@@ -5,6 +5,12 @@ public enum MeetingSpeaker: String, Codable, Sendable, CaseIterable {
   case me = "Me"
   /// The system audio track.
   case them = "Them"
+
+  fileprivate func label(recorder: String) -> String {
+    guard self == .me else { return "Others" }
+    let name = recorder.trimmingCharacters(in: .whitespacesAndNewlines)
+    return name.isEmpty ? rawValue : name
+  }
 }
 
 extension Route {
@@ -305,13 +311,13 @@ public enum MeetingTranscript {
       : String(format: "%02d:%02d", value / 60, value % 60)
   }
 
-  public static func plain(_ lines: [MeetingLine]) -> String {
-    lines.map { "\($0.speaker.rawValue) · \(clock($0.seconds))\n\($0.text)" }
+  public static func plain(_ lines: [MeetingLine], recorder: String) -> String {
+    lines.map { "\($0.speaker.label(recorder: recorder)) · \(clock($0.seconds))\n\($0.text)" }
       .joined(separator: "\n\n")
   }
 
   public static func markdown(
-    title: String, details: [String], summary: String?, lines: [MeetingLine]
+    title: String, details: [String], summary: String?, lines: [MeetingLine], recorder: String
   ) -> String {
     var sections = ["# " + title]
     if !details.isEmpty { sections.append(details.joined(separator: "\n")) }
@@ -320,7 +326,7 @@ public enum MeetingTranscript {
       sections.append(summary)
     }
     sections.append("## Transcript")
-    sections += lines.map { "**\($0.speaker.rawValue)** · \(clock($0.seconds))\n\($0.text)" }
+    sections += lines.map { "**\($0.speaker.label(recorder: recorder))** · \(clock($0.seconds))\n\($0.text)" }
     return sections.joined(separator: "\n\n") + "\n"
   }
 
@@ -342,7 +348,7 @@ public enum MeetingTranscript {
 
   /// Sent to the text provider only when the user turned meeting summaries on.
   public static let summaryInstruction =
-    "Summarize this meeting transcript in its original language. Give a short overview, then decisions and action items as bullet points when there are any. Me is the person who recorded the meeting. Them is everyone else. Use only what the transcript says. Never invent names, dates or numbers."
+    "Summarize this meeting transcript in its original language. Give a short overview, then decisions and action items as bullet points when there are any. The recorder is labeled by name or Me. Others is a shared audio track that may include several people, even in one turn. Use a speaker’s name when clearly established, for example by a self-introduction. A name mentioned in conversation alone does not identify a speaker. Otherwise summarize the point without attribution. Avoid repeating the track label. Use only what the transcript says. Never invent names, dates or numbers."
 }
 
 /// A meeting whose audio is still on disk: recording, waiting for transcription, or interrupted.

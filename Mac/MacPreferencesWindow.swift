@@ -379,7 +379,7 @@
       stack.addArrangedSubview(sectionHeader("Meetings"))
       stack.addArrangedSubview(
         makeMacLabel(
-          "Record meeting in the menu bar captures your microphone and your Mac’s sound, then writes a transcript marked Me and Them. The audio stays on this Mac until the transcript is saved and is then deleted. Get everyone’s permission first.",
+          "Record meeting in the menu bar captures your microphone and your Mac’s sound, then writes a transcript with your Mac account name for the microphone and Others for Mac audio. The audio stays on this Mac until the transcript is saved and is then deleted. Get everyone’s permission first.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
       meetingOfferCheck.target = self
       meetingOfferCheck.action = #selector(checkboxChanged)
@@ -393,7 +393,7 @@
       stack.addArrangedSubview(meetingSummaryCheck)
       stack.addArrangedSubview(
         makeMacLabel(
-          "Sends the finished transcript to the text model above. Needs that provider’s key.",
+          "Sends the finished transcript, including your Mac account name, to the text model above. Needs that provider’s key.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
       addSeparator(to: stack)
