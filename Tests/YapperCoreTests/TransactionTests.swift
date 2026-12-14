@@ -1,7 +1,7 @@
 import Testing
 import YapperCore
 
-@Test func failedSettingsCommitRestoresPreviouslyAppliedValues() {
+@Test func settingsCommitFailureAndRollback() {
   var state = ["old-key", "old-options", "old-login"]
   #expect(throws: TestFailure.self) {
     try TransactionalCommit.run(
@@ -20,11 +20,7 @@ import YapperCore
       ])
   }
   #expect(state == ["old-key", "old-options", "old-login"])
-}
 
-private enum TestFailure: Error { case failed, restore }
-
-@Test func failedRollbackIsVisibleToTheCaller() {
   let failure = #expect(throws: TransactionRollbackFailure.self) {
     try TransactionalCommit.run(
       operations: [{ throw TestFailure.failed }],
@@ -33,3 +29,5 @@ private enum TestFailure: Error { case failed, restore }
   #expect(failure?.rollbackFailures.count == 1)
   #expect(failure?.operation.isEmpty == false)
 }
+
+private enum TestFailure: Error { case failed, restore }

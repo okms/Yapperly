@@ -7,7 +7,7 @@ import Testing
   import FoundationNetworking
 #endif
 
-@Test func xaiLiveRequestUsesOfficialRealtimeTranscriptionEndpoint() throws {
+@Test func xaiLiveRequestAndEvents() throws {
   let request = try OtherLive.request(
     provider: .xai, key: "test-key", model: "grok-voice-transcribe-2.0", languages: ["nb-NO"]
   )
@@ -23,29 +23,7 @@ import Testing
   #expect(values["language"] == "nb")
   #expect(!url.absoluteString.contains("test-key"))
   #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-key")
-}
 
-@Test func deepgramLiveRequestUsesRawLinearPCMAndTokenAuthentication() throws {
-  let request = try OtherLive.request(
-    provider: .deepgram, key: "test-key", model: "nova-3", languages: ["nb-NO"]
-  )
-  let url = try #require(request.url)
-  #expect(url.host == "api.deepgram.com")
-  #expect(url.path == "/v1/listen")
-  let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
-  let values = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
-  #expect(values["model"] == "nova-3")
-  #expect(values["encoding"] == "linear16")
-  #expect(values["sample_rate"] == "16000")
-  #expect(values["channels"] == "1")
-  #expect(values["interim_results"] == "true")
-  #expect(values["endpointing"] == "400")
-  #expect(values["language"] == "no")
-  #expect(!url.absoluteString.contains("test-key"))
-  #expect(request.value(forHTTPHeaderField: "Authorization") == "Token test-key")
-}
-
-@Test func xaiLiveEventsDistinguishReadyInterimFinalAndCompletion() throws {
   #expect(
     try OtherLive.event(.string(#"{"type":"transcript.created"}"#), provider: .xai) == .ready)
   #expect(
@@ -64,7 +42,25 @@ import Testing
       == .complete("hello there"))
 }
 
-@Test func deepgramLiveEventsParseFinalizedAndInterimResults() throws {
+@Test func deepgramLiveRequestAndEvents() throws {
+  let request = try OtherLive.request(
+    provider: .deepgram, key: "test-key", model: "nova-3", languages: ["nb-NO"]
+  )
+  let url = try #require(request.url)
+  #expect(url.host == "api.deepgram.com")
+  #expect(url.path == "/v1/listen")
+  let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+  let values = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
+  #expect(values["model"] == "nova-3")
+  #expect(values["encoding"] == "linear16")
+  #expect(values["sample_rate"] == "16000")
+  #expect(values["channels"] == "1")
+  #expect(values["interim_results"] == "true")
+  #expect(values["endpointing"] == "400")
+  #expect(values["language"] == "no")
+  #expect(!url.absoluteString.contains("test-key"))
+  #expect(request.value(forHTTPHeaderField: "Authorization") == "Token test-key")
+
   #expect(
     try OtherLive.event(
       .string(#"{"type":"Metadata","request_id":"fixture"}"#), provider: .deepgram) == .ready)
@@ -76,7 +72,7 @@ import Testing
   #expect(try OtherLive.event(.string(final), provider: .deepgram) == .partial("hello there", true))
 }
 
-@Test func bilingualLiveUsesNovaHintsAndKeepsSingleLanguageProvidersAutomatic() throws {
+@Test func bilingualHintsAndNovaAliases() throws {
   for codes in [["nb-NO", "en-US"], []] {
     let nova = try OtherLive.request(provider: .deepgram, key: "mock", model: "nova-3", languages: codes)
     let url = try #require(nova.url)
@@ -88,9 +84,7 @@ import Testing
       provider: .xai, key: "mock", model: "grok-voice-transcribe-2.0", languages: codes)
     #expect(grok.url?.absoluteString.contains("language=") == false)
   }
-}
 
-@Test func novaGeneralAliasPreservesBilingualHints() throws {
   let request = try OtherLive.request(provider: .deepgram, key: "mock", model: "nova-3-general",
     languages: ["nb-NO", "en-US"])
   let url = try #require(request.url)

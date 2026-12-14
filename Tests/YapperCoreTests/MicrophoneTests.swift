@@ -22,7 +22,7 @@ import AVFoundation
 }
 #endif
 
-@Test func microphoneHistoryTracksPCMVolumeSilenceAndReset() {
+@Test func microphoneHistoryAndRMSAccuracy() {
   var history = MicrophoneHistory()
   let count = history.bars.count
   #expect(count > 0 && history.bars.allSatisfy { $0 == 0 })
@@ -42,9 +42,7 @@ import AVFoundation
   history.append(rms: 0.25)
   history.reset()
   #expect(history.bars.allSatisfy { $0 == 0 })
-}
 
-@Test func microphoneHistoryUsesSignedLittleEndianEnergyAndIgnoresInvalidFrames() {
   var measured = MicrophoneHistory()
   var expected = MicrophoneHistory()
   measured.append(pcm: Data([0, 16, 0, 240]))
@@ -54,9 +52,7 @@ import AVFoundation
   measured.append(pcm: Data())
   measured.append(rms: .nan)
   #expect(measured.bars == expected.bars)
-}
 
-@Test func microphoneHistoryRMSMatchesScalarAcrossSizesAndAlignments() {
   func scalarRMS(_ data: Data) -> Float {
     let n = data.count / 2
     guard n > 0 else { return 0 }

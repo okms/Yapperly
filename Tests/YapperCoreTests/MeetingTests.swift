@@ -11,7 +11,7 @@ private func seconds(_ turn: MeetingTurn) -> ClosedRange<Double> {
   Double(turn.frames.lowerBound) / 10...Double(turn.frames.upperBound) / 10
 }
 
-@Test func liveRoutesRecordMeetingsWithTheSameProvidersBatchRoute() {
+@Test func meetingBatchRoutingAndVerbatimRequests() throws {
   #expect(Route.live.recorded == .batch)
   #expect(Route.openAILive.recorded == .openAIBatch)
   #expect(Route.xaiLive.recorded == .xaiBatch)
@@ -23,9 +23,7 @@ private func seconds(_ turn: MeetingTurn) -> ClosedRange<Double> {
     #expect(!route.recorded.isLive)
     #expect(route.recorded.provider == route.provider)
   }
-}
 
-@Test func meetingRecordingsCanAskGeminiForVerbatimText() throws {
   let pcm = Data([1, 2, 3, 4])
   let request = try Wire.recording(
     .batch, model: "gemini-transcribe-1", base: "", languages: ["nb-NO"], pcm: pcm, smart: false)
@@ -38,7 +36,7 @@ private func seconds(_ turn: MeetingTurn) -> ClosedRange<Double> {
   #expect(speech["language_codes"] as? [String] == ["nb-NO"])
 }
 
-@Test func levelsMeasureEachTenthOfASecond() {
+@Test func meetingAudioLevelsAndAlignment() {
   var pcm = Data(count: MeetingAudio.frameSamples * 2 * 3)
   pcm.withUnsafeMutableBytes { raw in
     let samples = raw.bindMemory(to: Int16.self)
@@ -56,9 +54,15 @@ private func seconds(_ turn: MeetingTurn) -> ClosedRange<Double> {
   #expect(MeetingAudio.bytes(for: 1..<3, in: pcm.count) == 3_200..<9_600)
   #expect(MeetingAudio.bytes(for: 2..<9, in: pcm.count) == 6_400..<9_610)
   #expect(MeetingAudio.bytes(for: 8..<9, in: pcm.count).isEmpty)
+
+  #expect(MeetingAudio.leadingSilence(start: 12.5, earliest: 10) == 80_000)
+  #expect(MeetingAudio.leadingSilence(start: 10, earliest: 10) == 0)
+  #expect(MeetingAudio.leadingSilence(start: nil, earliest: 10) == 0)
+  // A corrupt marker never asks for hours of silence.
+  #expect(MeetingAudio.leadingSilence(start: 99_999, earliest: 10) == 0)
 }
 
-@Test func alternatingSpeakersBecomeOrderedTurns() {
+@Test func speakerTurnOrderingGroupingAndLimits() {
   let me = levels([(5, 0.2), (6, 0), (5, 0.2), (2, 0)])
   let them = levels([(6, 0), (4, 0.3), (8, 0)])
   let turns = MeetingTurns.detect(me: me, them: them)
@@ -71,9 +75,40 @@ private func seconds(_ turn: MeetingTurn) -> ClosedRange<Double> {
   #expect(turns.allSatisfy { $0.frames.upperBound <= me.count })
   #expect(MeetingTurns.detect(me: levels([(30, 0)]), them: levels([(30, 0)])).isEmpty)
   #expect(MeetingTurns.detect(me: [], them: []).isEmpty)
+
+  do {
+    let me = levels([(5, 0.2), (1, 0), (5, 0.2), (2, 0)])
+    let them = levels([(5.2, 0), (0.6, 0.3), (7.2, 0)])
+    let turns = MeetingTurns.detect(me: me, them: them)
+    #expect(turns.map(\.speaker) == [.me, .them])
+    #expect(turns[0].frames.lowerBound == 0 && turns[0].frames.upperBound >= 110)
+    #expect(seconds(turns[1]).contains(5.5))
+  }
+
+  do {
+    // Twelve minutes without a pause still becomes uploads of five minutes or less.
+    let monologue = MeetingTurns.detect(me: levels([(720, 0.2)]), them: levels([(720, 0)]))
+    #expect(monologue.count == 3)
+    #expect(monologue.allSatisfy { $0.frames.count <= MeetingTurns.longestTurn + 6 })
+    #expect(monologue.first?.frames.lowerBound == 0 && monologue.last?.frames.upperBound == 7_200)
+
+    // Rapid exchanges merge until the request count fits.
+    var me = [(Double, Float)]()
+    var them = [(Double, Float)]()
+    for _ in 0..<100 {
+      me += [(3, 0.2), (5, 0)]
+      them += [(4, 0), (3, 0.3), (1, 0)]
+    }
+    let busy = MeetingTurns.detect(me: levels(me), them: levels(them))
+    #expect(busy.count == 200)
+    let bounded = MeetingTurns.detect(me: levels(me), them: levels(them), limit: 40)
+    #expect(bounded.count <= 40 && !bounded.isEmpty)
+    #expect(bounded.contains { $0.speaker == .me } && bounded.contains { $0.speaker == .them })
+    #expect(bounded == bounded.sorted { $0.frames.lowerBound < $1.frames.lowerBound })
+  }
 }
 
-@Test func speakerBleedIntoTheMicrophoneIsNotMyTurn() {
+@Test func microphoneSpeechWithAndWithoutSpeakerBleed() {
   // Laptop speakers: the microphone hears the others at a third of their level.
   let them = levels([(2, 0), (20, 0.3), (2, 0)])
   let bleed = them.map { $0 * 0.33 + 0.0005 }
@@ -86,49 +121,18 @@ private func seconds(_ turn: MeetingTurn) -> ClosedRange<Double> {
   let mine = turns.filter { $0.speaker == .me }
   #expect(mine.count == 1)
   #expect(seconds(mine[0]).contains(12) && !seconds(mine[0]).contains(6))
-}
 
-@Test func headphonesKeepEveryWordISayWhileOthersTalk() {
-  let them = levels([(20, 0.3)])
-  var me = [Float](repeating: 0.0005, count: 200)
-  for frame in 50..<150 { me[frame] = 0.2 }
-  let mine = MeetingTurns.detect(me: me, them: them).filter { $0.speaker == .me }
-  #expect(mine.count == 1)
-  #expect(mine[0].frames.lowerBound <= 50 && mine[0].frames.upperBound >= 150)
-}
-
-@Test func aShortInterjectionDoesNotSplitTheOtherSpeakersTurn() {
-  let me = levels([(5, 0.2), (1, 0), (5, 0.2), (2, 0)])
-  let them = levels([(5.2, 0), (0.6, 0.3), (7.2, 0)])
-  let turns = MeetingTurns.detect(me: me, them: them)
-  #expect(turns.map(\.speaker) == [.me, .them])
-  #expect(turns[0].frames.lowerBound == 0 && turns[0].frames.upperBound >= 110)
-  #expect(seconds(turns[1]).contains(5.5))
-}
-
-@Test func longMonologuesAndBusyDialoguesStayWithinRequestLimits() {
-  // Twelve minutes without a pause still becomes uploads of five minutes or less.
-  let monologue = MeetingTurns.detect(me: levels([(720, 0.2)]), them: levels([(720, 0)]))
-  #expect(monologue.count == 3)
-  #expect(monologue.allSatisfy { $0.frames.count <= MeetingTurns.longestTurn + 6 })
-  #expect(monologue.first?.frames.lowerBound == 0 && monologue.last?.frames.upperBound == 7_200)
-
-  // Rapid exchanges merge until the request count fits.
-  var me = [(Double, Float)]()
-  var them = [(Double, Float)]()
-  for _ in 0..<100 {
-    me += [(3, 0.2), (5, 0)]
-    them += [(4, 0), (3, 0.3), (1, 0)]
+  do {
+    let them = levels([(20, 0.3)])
+    var me = [Float](repeating: 0.0005, count: 200)
+    for frame in 50..<150 { me[frame] = 0.2 }
+    let mine = MeetingTurns.detect(me: me, them: them).filter { $0.speaker == .me }
+    #expect(mine.count == 1)
+    #expect(mine[0].frames.lowerBound <= 50 && mine[0].frames.upperBound >= 150)
   }
-  let busy = MeetingTurns.detect(me: levels(me), them: levels(them))
-  #expect(busy.count == 200)
-  let bounded = MeetingTurns.detect(me: levels(me), them: levels(them), limit: 40)
-  #expect(bounded.count <= 40 && !bounded.isEmpty)
-  #expect(bounded.contains { $0.speaker == .me } && bounded.contains { $0.speaker == .them })
-  #expect(bounded == bounded.sorted { $0.frames.lowerBound < $1.frames.lowerBound })
 }
 
-@Test func transcriptsNameSpeakersInTimeOrderAndSkipEmptyTurns() {
+@Test func transcriptContentsAndFileNames() throws {
   let parts: [(MeetingTurn, String)] = [
     (MeetingTurn(speaker: .me, frames: 0..<50), " Hi all. "),
     (MeetingTurn(speaker: .them, frames: 60..<100), "Hello."),
@@ -155,47 +159,68 @@ private func seconds(_ turn: MeetingTurn) -> ClosedRange<Double> {
   let bare = MeetingTranscript.markdown(title: "Meeting", details: [], summary: nil, lines: lines, recorder: "  ")
   #expect(!bare.contains("Summary") && bare.hasPrefix("# Meeting\n\n## Transcript\n\n**Me** · 00:00"))
   #expect(MeetingTranscript.lines([]).isEmpty)
+
+  let zone = try #require(TimeZone(identifier: "Europe/Oslo"))
+  let started = Date(timeIntervalSince1970: 1_797_168_600)  // 2026-12-13 14:30 in Oslo
+  #expect(
+    MeetingTranscript.fileName(started: started, app: "Teams", zone: zone)
+      == "2026-12-13 14.30 Teams.md")
+  #expect(
+    MeetingTranscript.fileName(started: started, app: nil, zone: zone)
+      == "2026-12-13 14.30 Meeting.md")
+  #expect(
+    MeetingTranscript.fileName(started: started, app: "A/B: C", zone: zone)
+      == "2026-12-13 14.30 A B C.md")
+  #expect(MeetingTranscript.title(app: "Teams") == "Teams meeting")
+  #expect(MeetingTranscript.title(app: "Browser") == "Meeting")
+  #expect(MeetingTranscript.title(app: nil) == "Meeting")
 }
 
-@Test func unfinishedMeetingRecordingsSurviveARelaunchUntilRemoved() throws {
-  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  defer { try? FileManager.default.removeItem(at: root) }
-  let store = MeetingStore(folder: root)
-  #expect(store.unfinished().isEmpty)
-  let first = try store.create(app: "Teams", started: Date(timeIntervalSince1970: 100))
-  let second = try store.create(app: nil, started: Date(timeIntervalSince1970: 200))
-  #expect(FileManager.default.fileExists(atPath: store.folder(first).path))
-  #expect(store.audio(.them, for: first).lastPathComponent == "system.mov")
-  #expect(store.audio(.me, for: first).lastPathComponent == "microphone.mov")
-  // A fresh process sees both, newest first, without any in-memory state.
-  let reopened = MeetingStore(folder: root)
-  #expect(reopened.unfinished().map(\.id) == [second.id, first.id])
-  #expect(reopened.unfinished().last?.app == "Teams")
+@Test func unfinishedMeetingsPreserveAudioAndProgress() throws {
+  do {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingStore(folder: root)
+    #expect(store.unfinished().isEmpty)
+    let first = try store.create(app: "Teams", started: Date(timeIntervalSince1970: 100))
+    let second = try store.create(app: nil, started: Date(timeIntervalSince1970: 200))
+    #expect(FileManager.default.fileExists(atPath: store.folder(first).path))
+    #expect(store.audio(.them, for: first).lastPathComponent == "system.mov")
+    #expect(store.audio(.me, for: first).lastPathComponent == "microphone.mov")
+    // A fresh process sees both, newest first, without any in-memory state.
+    let reopened = MeetingStore(folder: root)
+    #expect(reopened.unfinished().map(\.id) == [second.id, first.id])
+    #expect(reopened.unfinished().last?.app == "Teams")
 
-  try Data("12.5".utf8).write(to: store.audio(.me, for: first).appendingPathExtension("start"))
-  try Data("10".utf8).write(to: store.audio(.them, for: first).appendingPathExtension("start"))
-  #expect(store.start(.me, for: first) == 12.5)
-  #expect(store.start(.them, for: first) == 10)
-  #expect(store.start(.me, for: second) == nil)
+    try Data("12.5".utf8).write(to: store.audio(.me, for: first).appendingPathExtension("start"))
+    try Data("10".utf8).write(to: store.audio(.them, for: first).appendingPathExtension("start"))
+    #expect(store.start(.me, for: first) == 12.5)
+    #expect(store.start(.them, for: first) == 10)
+    #expect(store.start(.me, for: second) == nil)
 
-  try reopened.remove(first)
-  #expect(reopened.unfinished().map(\.id) == [second.id])
-  #expect(!FileManager.default.fileExists(atPath: store.folder(first).path))
-  // Stray folders without a readable manifest are ignored, not offered.
-  try FileManager.default.createDirectory(
-    at: root.appendingPathComponent("junk"), withIntermediateDirectories: true)
-  #expect(reopened.unfinished().map(\.id) == [second.id])
+    try reopened.remove(first)
+    #expect(reopened.unfinished().map(\.id) == [second.id])
+    #expect(!FileManager.default.fileExists(atPath: store.folder(first).path))
+    // Stray folders without a readable manifest are ignored, not offered.
+    try FileManager.default.createDirectory(
+      at: root.appendingPathComponent("junk"), withIntermediateDirectories: true)
+    #expect(reopened.unfinished().map(\.id) == [second.id])
+  }
+
+  do {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingStore(folder: root)
+    let record = try store.create(app: "Teams")
+    #expect(store.progress(for: record).isEmpty)
+    try store.saveProgress(["Me:0-50": "Hello", "Them:60-90": ""], for: record)
+    #expect(store.progress(for: record) == ["Me:0-50": "Hello", "Them:60-90": ""])
+    try store.remove(record)
+    #expect(store.progress(for: record).isEmpty)
+  }
 }
 
-@Test func laterStartingTracksArePaddedOntoOneTimeline() {
-  #expect(MeetingAudio.leadingSilence(start: 12.5, earliest: 10) == 80_000)
-  #expect(MeetingAudio.leadingSilence(start: 10, earliest: 10) == 0)
-  #expect(MeetingAudio.leadingSilence(start: nil, earliest: 10) == 0)
-  // A corrupt marker never asks for hours of silence.
-  #expect(MeetingAudio.leadingSilence(start: 99_999, earliest: 10) == 0)
-}
-
-@Test func callsAreOfferedOnceAfterTheAppHoldsTheMicrophone() {
+@Test func callOfferEligibilityAndTiming() {
   var watch = CallWatch(own: "org.yapperly.Yapperly")
   let teams: Set<String> = ["com.microsoft.teams2.modulehost"]
   #expect(watch.update(active: teams, at: 0).isEmpty)
@@ -214,27 +239,27 @@ private func seconds(_ turn: MeetingTurn) -> ClosedRange<Double> {
   #expect(watch.update(active: [], at: 140).isEmpty)
   #expect(watch.update(active: teams, at: 141).isEmpty)
   #expect(watch.update(active: teams, at: 145) == [.started("Teams")])
-}
 
-@Test func dictationFieldsAndUnknownAppsAreNotCalls() {
-  var watch = CallWatch(own: "org.yapperly.Yapperly")
-  // Yapperly's own dictation and unknown apps never count.
-  let noise: Set<String> = ["org.yapperly.Yapperly", "com.example.recorder"]
-  for time in stride(from: 0.0, to: 120, by: 2) {
-    #expect(watch.update(active: noise, at: time).isEmpty)
+  do {
+    var watch = CallWatch(own: "org.yapperly.Yapperly")
+    // Yapperly's own dictation and unknown apps never count.
+    let noise: Set<String> = ["org.yapperly.Yapperly", "com.example.recorder"]
+    for time in stride(from: 0.0, to: 120, by: 2) {
+      #expect(watch.update(active: noise, at: time).isEmpty)
+    }
+    // A browser voice field opens the microphone briefly. A call holds it.
+    let browser: Set<String> = ["com.google.Chrome.helper"]
+    #expect(watch.update(active: browser, at: 200).isEmpty)
+    #expect(watch.update(active: browser, at: 210).isEmpty)
+    #expect(watch.update(active: [], at: 212).isEmpty)
+    // The watcher polls every two seconds. An interrupted hold starts over.
+    for time in stride(from: 300.0, to: 320, by: 2) {
+      #expect(watch.update(active: browser, at: time).isEmpty)
+    }
+    #expect(watch.update(active: browser, at: 320) == [.started("Browser")])
+    #expect(CallWatch.call(for: "us.zoom.xos")?.name == "Zoom")
+    #expect(CallWatch.call(for: "com.apple.Notes") == nil)
   }
-  // A browser voice field opens the microphone briefly. A call holds it.
-  let browser: Set<String> = ["com.google.Chrome.helper"]
-  #expect(watch.update(active: browser, at: 200).isEmpty)
-  #expect(watch.update(active: browser, at: 210).isEmpty)
-  #expect(watch.update(active: [], at: 212).isEmpty)
-  // The watcher polls every two seconds. An interrupted hold starts over.
-  for time in stride(from: 300.0, to: 320, by: 2) {
-    #expect(watch.update(active: browser, at: time).isEmpty)
-  }
-  #expect(watch.update(active: browser, at: 320) == [.started("Browser")])
-  #expect(CallWatch.call(for: "us.zoom.xos")?.name == "Zoom")
-  #expect(CallWatch.call(for: "com.apple.Notes") == nil)
 }
 
 private actor MeetingCalls {
@@ -258,7 +283,7 @@ private func meetingTurns(_ count: Int) -> [MeetingTurn] {
   }
 }
 
-@Test func meetingTurnsAreTranscribedInOrderWithBoundedUploads() async throws {
+@Test func orderedMeetingUploadsWithRetriesAndResume() async throws {
   let turns = meetingTurns(8)
   let calls = MeetingCalls()
   let parts = try await MeetingTranscriber.run(turns, concurrent: 3) { turn in
@@ -271,82 +296,53 @@ private func meetingTurns(_ count: Int) -> [MeetingTurn] {
   #expect(parts.map(\.1) == turns.map { "t\($0.frames.lowerBound)" })
   #expect(await calls.peak <= 3)
   #expect(await calls.peak > 1)
-}
 
-@Test func aRetriedMeetingSkipsTurnsThatAlreadyHaveText() async throws {
-  let turns = meetingTurns(3)
-  let calls = MeetingCalls()
-  let parts = try await MeetingTranscriber.run(
-    turns, known: [turns[0].key: "kept", turns[2].key: ""]
-  ) { turn in
-    _ = await calls.begin(turn)
-    await calls.end()
-    return "new"
-  }
-  #expect(parts.map(\.1) == ["kept", "new", ""])
-  #expect(await calls.asked == [turns[1]])
-  #expect(turns[0].key != turns[1].key)
-  #expect(MeetingTurn(speaker: .me, frames: 0..<50).key == turns[0].key)
-}
-
-@Test func aFailingMeetingUploadIsRetriedBeforeTheMeetingFails() async throws {
-  let turns = meetingTurns(2)
-  let calls = MeetingCalls()
-  let parts = try await MeetingTranscriber.run(
-    turns, concurrent: 1, attempts: 3, pause: { _ in },
-    finished: { _, text, done in await calls.report("\(done):\(text)") }
-  ) { turn in
-    let attempt = await calls.begin(turn)
-    await calls.end()
-    if turn == turns[0], attempt < 3 { throw Problem("Provider quota or rate limit reached.") }
-    return "ok"
-  }
-  #expect(parts.map(\.1) == ["ok", "ok"])
-  #expect(await calls.asked.count == 4)
-  #expect(await calls.reported == ["1:ok", "2:ok"])
-
-  let stubborn = MeetingCalls()
-  await #expect(throws: Problem.self) {
-    _ = try await MeetingTranscriber.run(
-      turns, concurrent: 1, attempts: 2, pause: { _ in },
-      finished: { _, text, _ in await stubborn.report(text) }
+  do {
+    let turns = meetingTurns(3)
+    let calls = MeetingCalls()
+    let parts = try await MeetingTranscriber.run(
+      turns, known: [turns[0].key: "kept", turns[2].key: ""]
     ) { turn in
-      _ = await stubborn.begin(turn)
-      await stubborn.end()
-      if turn == turns[1] { throw Problem("Provider returned HTTP 500.") }
-      return "first"
+      _ = await calls.begin(turn)
+      await calls.end()
+      return "new"
     }
+    #expect(parts.map(\.1) == ["kept", "new", ""])
+    #expect(await calls.asked == [turns[1]])
+    #expect(turns[0].key != turns[1].key)
+    #expect(MeetingTurn(speaker: .me, frames: 0..<50).key == turns[0].key)
   }
-  // The finished turn was reported, so a retry does not pay for it again.
-  #expect(await stubborn.reported == ["first"])
-  #expect(await stubborn.asked.count == 3)
-}
 
-@Test func transcribedTurnsOfAnInterruptedMeetingAreKeptWithItsAudio() throws {
-  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  defer { try? FileManager.default.removeItem(at: root) }
-  let store = MeetingStore(folder: root)
-  let record = try store.create(app: "Teams")
-  #expect(store.progress(for: record).isEmpty)
-  try store.saveProgress(["Me:0-50": "Hello", "Them:60-90": ""], for: record)
-  #expect(store.progress(for: record) == ["Me:0-50": "Hello", "Them:60-90": ""])
-  try store.remove(record)
-  #expect(store.progress(for: record).isEmpty)
-}
+  do {
+    let turns = meetingTurns(2)
+    let calls = MeetingCalls()
+    let parts = try await MeetingTranscriber.run(
+      turns, concurrent: 1, attempts: 3, pause: { _ in },
+      finished: { _, text, done in await calls.report("\(done):\(text)") }
+    ) { turn in
+      let attempt = await calls.begin(turn)
+      await calls.end()
+      if turn == turns[0], attempt < 3 { throw Problem("Provider quota or rate limit reached.") }
+      return "ok"
+    }
+    #expect(parts.map(\.1) == ["ok", "ok"])
+    #expect(await calls.asked.count == 4)
+    #expect(await calls.reported == ["1:ok", "2:ok"])
 
-@Test func meetingTranscriptFilesAreNamedByStartTimeAndApp() throws {
-  let zone = try #require(TimeZone(identifier: "Europe/Oslo"))
-  let started = Date(timeIntervalSince1970: 1_797_168_600)  // 2026-12-13 14:30 in Oslo
-  #expect(
-    MeetingTranscript.fileName(started: started, app: "Teams", zone: zone)
-      == "2026-12-13 14.30 Teams.md")
-  #expect(
-    MeetingTranscript.fileName(started: started, app: nil, zone: zone)
-      == "2026-12-13 14.30 Meeting.md")
-  #expect(
-    MeetingTranscript.fileName(started: started, app: "A/B: C", zone: zone)
-      == "2026-12-13 14.30 A B C.md")
-  #expect(MeetingTranscript.title(app: "Teams") == "Teams meeting")
-  #expect(MeetingTranscript.title(app: "Browser") == "Meeting")
-  #expect(MeetingTranscript.title(app: nil) == "Meeting")
+    let stubborn = MeetingCalls()
+    await #expect(throws: Problem.self) {
+      _ = try await MeetingTranscriber.run(
+        turns, concurrent: 1, attempts: 2, pause: { _ in },
+        finished: { _, text, _ in await stubborn.report(text) }
+      ) { turn in
+        _ = await stubborn.begin(turn)
+        await stubborn.end()
+        if turn == turns[1] { throw Problem("Provider returned HTTP 500.") }
+        return "first"
+      }
+    }
+    // The finished turn was reported, so a retry does not pay for it again.
+    #expect(await stubborn.reported == ["first"])
+    #expect(await stubborn.asked.count == 3)
+  }
 }

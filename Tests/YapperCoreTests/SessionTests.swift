@@ -16,7 +16,7 @@ import Testing
   #expect(transcript.text.isEmpty)
 }
 
-@Test func credentialsAndCleanup() throws {
+@Test func providerCredentialsAndCleanupIsolation() throws {
   var options = Options()
   options.route = .compatible
   let original = try options.account
@@ -36,9 +36,7 @@ import Testing
   let auth = try Client.authorize(request, key: "fixture", google: true)
   #expect(auth.value(forHTTPHeaderField: "x-goog-api-key") == "fixture")
   #expect(auth.value(forHTTPHeaderField: "Authorization") == nil)
-}
 
-@Test func inactiveProviderCantBlockGoogleOrPersistASecret() throws {
   var draft = Options()
   draft.base = "https://api.example/v1?key=dummy"
   let safe = try draft.forStorage()

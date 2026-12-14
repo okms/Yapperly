@@ -3,7 +3,7 @@ import Testing
 
 @testable import YapperCore
 
-@Test func cursorContextSanitizesBoundsAndExtractsPromptAndKeyterms() {
+@Test func cursorContextBoundsAndExtraction() {
   let empty = CursorContext(before: "   \n\t ", selected: "", after: "  ")
   #expect(empty.isEmpty)
   #expect(empty.speechPrompt.isEmpty)
@@ -37,9 +37,7 @@ import Testing
   #expect(terms.allSatisfy { $0.count >= 2 && $0.count <= CursorContext.maxKeytermCharacters })
   let lowered = Set(terms.map { $0.lowercased() })
   #expect(lowered.count == terms.count)
-}
 
-@Test func cursorContextWindowComputesClampedUTF16Ranges() {
   let start = CursorContextWindow.ranges(
     selection: NSRange(location: 0, length: 0), documentLength: 100)
   #expect(start.before == nil)
@@ -65,7 +63,7 @@ import Testing
   #expect(unknownLen.after == NSRange(location: 510, length: 150))
 }
 
-@Test func cursorContextOptionDefaultsOffPersistsAndDescribesProviderSupport() throws {
+@Test func cursorContextPreferencesAndKeyboardPrivacy() throws {
   let defaults = Options()
   #expect(!defaults.cursorContext)
   let rawDefault = try JSONEncoder().encode(defaults)
@@ -96,6 +94,15 @@ import Testing
   #expect(Route.compatible.cursorContextSupport.level == .compatiblePrompt)
   #expect(Route.apple.cursorContextSupport.level == .localTerms)
   #expect(!CursorContextInfo.providerRows.isEmpty)
+
+  var settings = Options()
+  settings.polish = true
+  settings.instruction = "secret cleanup"
+  settings.cursorContext = true
+  let profile = try KeyboardProvider(settings, key: "test-key")
+  #expect(profile.options.cursorContext)
+  #expect(!profile.options.polish)
+  #expect(profile.options.instruction != settings.instruction)
 }
 
 @Test func cleanupRequestIncludesCursorContextOnlyWhenOptedIn() throws {
@@ -285,17 +292,6 @@ import Testing
   #expect(CursorContext.speechKeyterms(for: ctx, extra: ["Solberg"]).first == "Yapperly")
   #expect(CursorContext.speechKeyterms(for: ctx, extra: ["Solberg"]).contains("Solberg"))
   #expect(CursorContext.speechKeyterms(for: ctx, extra: ["Solberg"]).contains("YapperCore"))
-}
-
-@Test func keyboardProviderPreservesCursorContextOptInWithoutSharingCleanup() throws {
-  var settings = Options()
-  settings.polish = true
-  settings.instruction = "secret cleanup"
-  settings.cursorContext = true
-  let profile = try KeyboardProvider(settings, key: "test-key")
-  #expect(profile.options.cursorContext)
-  #expect(!profile.options.polish)
-  #expect(profile.options.instruction != settings.instruction)
 }
 
 private actor OpenAISentBox {

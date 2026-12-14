@@ -2,16 +2,14 @@ import Testing
 
 @testable import YapperCore
 
-@Test func firstLaunchIsLocalAndSkippable() {
+@Test func consentFromLaunchThroughRecording() {
   let new = Consent(hasKey: false, microphone: .unknown)
   #expect(new.showWelcome(previouslySeen: false, savedOptions: false))
   #expect(!new.showWelcome(previouslySeen: true, savedOptions: false))
   #expect(!new.showWelcome(previouslySeen: false, savedOptions: true))
   #expect(new.next == .provider)
   #expect(Consent(hasKey: false, microphone: .allowed).next == .provider)
-}
 
-@Test func requestOnlyWhenTheUserRecords() {
   for state in [MicAccess.unknown, .denied, .restricted, .allowed] {
     let access = Consent(hasKey: true, microphone: state)
     #expect(!access.showWelcome(previouslySeen: false, savedOptions: true))
@@ -24,7 +22,7 @@ import Testing
   }
 }
 
-@Test func providerDisclosuresFollowTheEffectiveDestination() throws {
+@Test func destinationChangesProtectSecretsAndRequireDisclosure() throws {
   var o = Options()
   #expect(o.disclosure.contains("Google") && o.disclosure.contains("as you speak"))
   o.route = .batch
@@ -42,9 +40,7 @@ import Testing
   #expect(o.disclosure.contains("on this device") && o.disclosure.contains("not uploaded"))
   o.polish = true
   #expect(o.disclosure.contains("Google") && o.disclosure.contains("cleanup instructions"))
-}
 
-@Test func secretDraftNeverFollowsChangedDestination() throws {
   var draft = ProviderDraft()
   draft.secret = "fixture"
   draft.route = .batch
@@ -61,9 +57,7 @@ import Testing
   #expect(try draft.credential() == "example")
   draft.route = .live
   #expect(draft.secret.isEmpty)
-}
 
-@Test func localSpeechStillChecksExplicitCleanup() {
   var options = Options()
   options.route = .apple
   #expect(options.connectionChecks == [.localSpeech])

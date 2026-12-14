@@ -40,7 +40,7 @@ private func parts(_ request: URLRequest) throws -> [String: Data] {
   return result
 }
 
-@Test func transcriptionMultipartPreservesExactAudioAndFields() throws {
+@Test func multipartAudioAndAuthorization() throws {
   let pcm = Data([0, 1, 13, 10, 255, 0, 42])
   let request = try Wire.recording(
     .compatible, model: "whisper-1", base: "https://api.example/v1/", language: "nb-NO", pcm: pcm)
@@ -53,31 +53,7 @@ private func parts(_ request: URLRequest) throws -> [String: Data] {
   #expect(file.count == 44 + pcm.count)
   #expect(file.prefix(4) == Data("RIFF".utf8))
   #expect(file.suffix(pcm.count) == pcm)
-}
 
-@Test func cleanupSendsTranscriptOnlyToConfiguredTextRoute() throws {
-  var options = Options()
-  options.editor = .compatible
-  options.base = "https://custom.example/v1"
-  options.textModel = "editor-model"
-  options.instruction = "Keep it short"
-  let request = try options.cleanupRequest("speech with \"quotes\" and newlines\nnext line")
-  #expect(request.url?.absoluteString == "https://custom.example/v1/chat/completions")
-  #expect(request.httpMethod == "POST")
-  #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
-  let cleanupBody = try #require(request.httpBody)
-  let object = try #require(JSONSerialization.jsonObject(with: cleanupBody) as? [String: Any])
-  #expect(object["model"] as? String == "editor-model")
-  let messages = try #require(object["messages"] as? [[String: String]])
-  #expect(
-    messages == [
-      ["role": "system", "content": "Keep it short"],
-      ["role": "user", "content": "speech with \"quotes\" and newlines\nnext line"],
-    ])
-  #expect(!String(decoding: request.httpBody!, as: UTF8.self).contains("api-key"))
-}
-
-@Test func authorizationIsSeparatedFromURLAndBody() throws {
   var options = Options()
   options.route = .compatible
   let compatible = try Wire.recording(
@@ -99,7 +75,27 @@ private func parts(_ request: URLRequest) throws -> [String: Data] {
   #expect(throws: Problem.self) { try Client.authorize(compatible, key: " \n", google: false) }
 }
 
-@Test func cleanupReplyMustBeNonemptyPlainText() throws {
+@Test func cleanupRequestAndReply() throws {
+  var options = Options()
+  options.editor = .compatible
+  options.base = "https://custom.example/v1"
+  options.textModel = "editor-model"
+  options.instruction = "Keep it short"
+  let request = try options.cleanupRequest("speech with \"quotes\" and newlines\nnext line")
+  #expect(request.url?.absoluteString == "https://custom.example/v1/chat/completions")
+  #expect(request.httpMethod == "POST")
+  #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+  let cleanupBody = try #require(request.httpBody)
+  let object = try #require(JSONSerialization.jsonObject(with: cleanupBody) as? [String: Any])
+  #expect(object["model"] as? String == "editor-model")
+  let messages = try #require(object["messages"] as? [[String: String]])
+  #expect(
+    messages == [
+      ["role": "system", "content": "Keep it short"],
+      ["role": "user", "content": "speech with \"quotes\" and newlines\nnext line"],
+    ])
+  #expect(!String(decoding: request.httpBody!, as: UTF8.self).contains("api-key"))
+
   #expect(
     try Options.cleaned(Data(#"{"choices":[{"message":{"content":"  Done.  "}}]}"#.utf8))
       == "  Done.  ")
@@ -108,7 +104,7 @@ private func parts(_ request: URLRequest) throws -> [String: Data] {
   }
 }
 
-@Test func batchConnectionCheckRequiresProviderResponseShape() async throws {
+@Test func connectionChecksValidateProviderResponses() async throws {
   var options = Options()
   options.route = .compatible
   options.base = "https://api.example/v1"
@@ -123,26 +119,26 @@ private func parts(_ request: URLRequest) throws -> [String: Data] {
     try await Client.batch(
       options, key: "test-key", pcm: Data([0, 0]), check: true, send: { _ in silence }
     ).isEmpty)
-}
 
-@Test func batchConnectionCheckRequiresCompletedGeminiInteraction() async throws {
-  var options = Options()
-  options.route = .batch
-  let incomplete = Data(#"{"status":"in_progress","steps":[]}"#.utf8)
-  await #expect(throws: Problem.self) {
-    try await Client.batch(
-      options, key: "test-key", pcm: Data([0, 0]), check: true, send: { _ in incomplete })
+  do {
+    var options = Options()
+    options.route = .batch
+    let incomplete = Data(#"{"status":"in_progress","steps":[]}"#.utf8)
+    await #expect(throws: Problem.self) {
+      try await Client.batch(
+        options, key: "test-key", pcm: Data([0, 0]), check: true, send: { _ in incomplete })
+    }
+    let complete = Data(
+      #"{"status":"completed","steps":[{"type":"model_output","content":[{"type":"text","text":""}]}]}"#
+        .utf8)
+    #expect(
+      try await Client.batch(
+        options, key: "test-key", pcm: Data([0, 0]), check: true, send: { _ in complete }
+      ).isEmpty)
   }
-  let complete = Data(
-    #"{"status":"completed","steps":[{"type":"model_output","content":[{"type":"text","text":""}]}]}"#
-      .utf8)
-  #expect(
-    try await Client.batch(
-      options, key: "test-key", pcm: Data([0, 0]), check: true, send: { _ in complete }
-    ).isEmpty)
 }
 
-@Test func batchSilenceReturnsAnEmptyTranscript() async throws {
+@Test func silentBatchResponses() async throws {
   #expect(
     try Wire.transcript(
       Data(
@@ -150,9 +146,7 @@ private func parts(_ request: URLRequest) throws -> [String: Data] {
           .utf8)
     ).isEmpty)
   #expect(try Wire.transcript(Data(#"{"text":""}"#.utf8)).isEmpty)
-}
 
-@Test func silenceIsSuccessfulAtCheckButNotAnAcceptedTranscript() async throws {
   var options = Options()
   options.route = .batch
   let noSpeech = Data(
@@ -175,17 +169,17 @@ private func parts(_ request: URLRequest) throws -> [String: Data] {
   await #expect(throws: Problem.self) {
     try await Client.batch(options, key: "test-key", pcm: Data([0, 0]), send: { _ in emptyText })
   }
-}
 
-@Test func completedGeminiSilenceMayOmitSteps() async throws {
-  var options = Options()
-  options.route = .batch
-  let silent = Data(#"{"status":"completed"}"#.utf8)
-  #expect(
-    try await Client.batch(
-      options, key: "test-key", pcm: Data([0, 0]), check: true, send: { _ in silent }
-    ).isEmpty)
-  await #expect(throws: Problem.self) {
-    try await Client.batch(options, key: "test-key", pcm: Data([0, 0]), send: { _ in silent })
+  do {
+    var options = Options()
+    options.route = .batch
+    let silent = Data(#"{"status":"completed"}"#.utf8)
+    #expect(
+      try await Client.batch(
+        options, key: "test-key", pcm: Data([0, 0]), check: true, send: { _ in silent }
+      ).isEmpty)
+    await #expect(throws: Problem.self) {
+      try await Client.batch(options, key: "test-key", pcm: Data([0, 0]), send: { _ in silent })
+    }
   }
 }

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import YapperCore
 
-@Test func onlyTheOriginalUnprotectedFieldMayReceiveTextOtherwiseCopy() {
+@Test func insertionRequiresTheOriginalFieldAndSelection() {
   let cursor = CursorState(selection: NSRange(location: 0, length: 0), count: 0)
   func destination(app: Bool = true, field: Bool = true, secure: Bool = false,
                    original: CursorState? = nil) -> Delivery {
@@ -14,6 +14,15 @@ import YapperCore
   #expect(destination(secure: true, original: cursor) == .clipboard)
   #expect(destination() == .clipboard)
   #expect(destination(app: false, field: false) == .clipboard)
+
+  let original = CursorState(selection: NSRange(location: 4, length: 0), count: 12)
+  func choice(_ now: CursorState) -> Delivery {
+    Delivery.choose(sameApp: true, sameField: true, secure: false, original: original, current: now)
+  }
+  #expect(choice(original) == .insert)
+  #expect(choice(.init(selection: NSRange(location: 1, length: 0), count: 12)) == .clipboard)
+  #expect(choice(.init(selection: NSRange(location: 4, length: 5), count: 12)) == .clipboard)
+  #expect(choice(.init(selection: original.selection, count: 13)) == .clipboard)
 }
 
 @MainActor
@@ -55,16 +64,43 @@ private final class Editor: CursorDestination {
   }
 }
 
-@MainActor @Test func confirmedPasteWithoutASnapshotDisclosesTheClipboardChange() async {
+@MainActor @Test func pasteOutcomesRespectClipboardOwnership() async {
   let target = Editor()
   target.confirms = true
   target.canRestore = false
   let result = await Delivery.insert.perform("words", to: target, allowPaste: true)
   #expect(result == .insertedAndCopied)
   #expect(target.clipboard == "words")
+
+  do {
+    let target = Editor()
+    target.confirms = true
+    #expect(await Delivery.insert.perform("five", to: target, allowPaste: true) == .insert)
+    #expect(target.attempts == ["insert", "prepare", "paste", "verify", "restore"])
+    #expect(target.clipboard == "previous")
+  }
+
+  for allowed in [true, false] {
+    let target = Editor()
+    target.pasteAllowed = allowed
+    let result = await Delivery.insert.perform("six", to: target, allowPaste: true)
+    #expect(result == (allowed ? .copiedUnconfirmed : .clipboard))
+    #expect(target.clipboard == "six")
+    #expect(!target.attempts.contains("restore"))
+  }
+
+  for confirmed in [true, false] {
+    let target = Editor()
+    target.newClipboardOwner = true
+    target.confirms = confirmed
+    let result = await Delivery.insert.perform("seven", to: target, allowPaste: true)
+    #expect(result == (confirmed ? .insert : .review))
+    #expect(target.clipboard == "new copy")
+    #expect(!target.attempts.contains("restore"))
+  }
 }
 
-@MainActor @Test func fallbackPasteRequiresFailedInsertionAndPermission() async {
+@MainActor @Test func pasteFallbackRequiresSafeInsertionAndCopy() async {
   let target = Editor()
   #expect(await Delivery.clipboard.perform("one", to: target, allowPaste: true) == .clipboard)
   #expect(target.attempts == ["copy"])
@@ -79,60 +115,29 @@ private final class Editor: CursorDestination {
   #expect(await Delivery.insert.perform("three", to: target, allowPaste: true) == .insert)
   #expect(target.attempts == ["insert", "verify"])
   #expect(target.clipboard == "two")
-}
 
-@MainActor @Test func acceptedButUnconfirmedDirectWriteCopiesWithoutSendingTwice() async {
-  let target = Editor()
-  target.acceptsDirect = true
-  let result = await Delivery.insert.perform("four", to: target, allowPaste: true)
-  #expect(result == .copiedUnconfirmed)
-  #expect(target.attempts == ["insert", "verify", "copy"])
-  #expect(target.clipboard == "four")
-}
-
-@MainActor @Test func onlyConfirmedPasteRestoresThePreviousClipboard() async {
-  let target = Editor()
-  target.confirms = true
-  #expect(await Delivery.insert.perform("five", to: target, allowPaste: true) == .insert)
-  #expect(target.attempts == ["insert", "prepare", "paste", "verify", "restore"])
-  #expect(target.clipboard == "previous")
-}
-
-@MainActor @Test func postingOrAbortingAPasteWithoutAnEditLeavesTheTranscriptOnTheClipboard() async {
-  for allowed in [true, false] {
+  do {
     let target = Editor()
-    target.pasteAllowed = allowed
-    let result = await Delivery.insert.perform("six", to: target, allowPaste: true)
-    #expect(result == (allowed ? .copiedUnconfirmed : .clipboard))
-    #expect(target.clipboard == "six")
-    #expect(!target.attempts.contains("restore"))
+    target.acceptsDirect = true
+    let result = await Delivery.insert.perform("four", to: target, allowPaste: true)
+    #expect(result == .copiedUnconfirmed)
+    #expect(target.attempts == ["insert", "verify", "copy"])
+    #expect(target.clipboard == "four")
+  }
+
+  do {
+    let target = Editor()
+    target.copyAllowed = false
+    #expect(await Delivery.insert.perform("eight", to: target, allowPaste: true) == .review)
+    #expect(target.attempts == ["insert", "prepare"])
+    #expect(target.clipboard == "previous")
+    target.attempts = []
+    #expect(await Delivery.insert.perform("  \n", to: target, allowPaste: true) == .review)
+    #expect(target.attempts.isEmpty)
   }
 }
 
-@MainActor @Test func newerClipboardWritesWinEvenWhenThePasteIsConfirmed() async {
-  for confirmed in [true, false] {
-    let target = Editor()
-    target.newClipboardOwner = true
-    target.confirms = confirmed
-    let result = await Delivery.insert.perform("seven", to: target, allowPaste: true)
-    #expect(result == (confirmed ? .insert : .review))
-    #expect(target.clipboard == "new copy")
-    #expect(!target.attempts.contains("restore"))
-  }
-}
-
-@MainActor @Test func copyFailureDoesNotClaimSuccessOrPasteUnrelatedContent() async {
-  let target = Editor()
-  target.copyAllowed = false
-  #expect(await Delivery.insert.perform("eight", to: target, allowPaste: true) == .review)
-  #expect(target.attempts == ["insert", "prepare"])
-  #expect(target.clipboard == "previous")
-  target.attempts = []
-  #expect(await Delivery.insert.perform("  \n", to: target, allowPaste: true) == .review)
-  #expect(target.attempts.isEmpty)
-}
-
-@Test func cursorEvidenceUsesUTF16AndAccountsForReplacedText() {
+@Test func insertionEvidenceAtTheCaret() {
   let before = CursorState(selection: NSRange(location: 5, length: 2), count: 9)
   let after = CursorState(selection: NSRange(location: 8, length: 0), count: 10)
   #expect(before.confirms("🎙a", after: after, inserted: "🎙a"))
@@ -145,9 +150,36 @@ private final class Editor: CursorDestination {
   #expect(!unavailable.confirms("hi", after: unavailable, inserted: nil))
   #expect(!before.confirms("hi", after: before, inserted: nil))
   #expect(before.confirms("hi", after: .init(selection: NSRange(location: 7, length: 0), count: 9), inserted: "hi"))
+
+  do {
+    let before = CursorState(selection: NSRange(location: 5, length: 0), count: 9)
+    let elsewhere = CursorState(selection: NSRange(location: 0, length: 0), count: 11)
+    #expect(!before.confirms("hi", after: elsewhere, inserted: nil))
+    let selected = CursorState(selection: NSRange(location: 5, length: 2), count: 9)
+    let collapsed = CursorState(selection: NSRange(location: 7, length: 0), count: 9)
+    #expect(!selected.confirms("hi", after: collapsed, inserted: nil))
+    #expect(selected.confirms("hi", after: collapsed, inserted: "hi"))
+    #expect(!selected.confirms("hi", after: collapsed, inserted: "no"))
+    let countOnly = CursorState(selection: nil, count: 11)
+    #expect(before.confirms("hi", after: countOnly, inserted: nil))
+  }
+
+  let signal = CursorState(selection: NSRange(location: 7, length: 0), count: 8)
+  let filled = CursorState(selection: NSRange(location: 4, length: 0), count: 4)
+  #expect(filled.transcriptRange(for: "test") == NSRange(location: 0, length: 4))
+  #expect(signal.confirms("test", after: filled, inserted: "test"))
+  #expect(!signal.confirms("test", after: filled, inserted: "else"))
+  #expect(!signal.confirms("test", after: filled, inserted: nil))
+  let draft = CursorState(selection: NSRange(location: 40, length: 0), count: 140)
+  for count in [43, 143, 243] {
+    let after = CursorState(selection: NSRange(location: 43, length: 0), count: count)
+    #expect(after.transcriptRange(for: "🎙a") == NSRange(location: 40, length: 3))
+    #expect(draft.confirms("🎙a", after: after, inserted: "🎙a"))
+    #expect(!draft.confirms("🎙a", after: after, inserted: "abc"))
+  }
 }
 
-@MainActor @Test func anUnsetPastePreferenceTriesTheOriginalEditorAndHonorsOptOut() async {
+@MainActor @Test func pastePreferenceDefaultsAndOverrides() async {
   let editor = Editor()
   editor.confirms = true
   #expect(await Delivery.insert.perform("text", to: editor, allowPaste: Delivery.defaultPasteFallback) == .insert)
@@ -155,33 +187,18 @@ private final class Editor: CursorDestination {
   editor.attempts = []
   #expect(await Delivery.insert.perform("text", to: editor, allowPaste: false) == .clipboard)
   #expect(!editor.attempts.contains("paste"))
+
+  let target = Editor()
+  target.acceptsDirect = true
+  target.confirms = true
+  #expect(await Delivery.insert.perform("words", to: target, allowPaste: false, preferPaste: true) == .insert)
+  #expect(target.attempts == ["insert", "verify"])
+  target.attempts = []
+  #expect(await Delivery.clipboard.perform("words", to: target, allowPaste: true, preferPaste: true) == .clipboard)
+  #expect(target.attempts == ["copy"])
 }
 
-@Test func anUnrelatedEditOrCollapsedSelectionIsNotInsertionProof() {
-  let before = CursorState(selection: NSRange(location: 5, length: 0), count: 9)
-  let elsewhere = CursorState(selection: NSRange(location: 0, length: 0), count: 11)
-  #expect(!before.confirms("hi", after: elsewhere, inserted: nil))
-  let selected = CursorState(selection: NSRange(location: 5, length: 2), count: 9)
-  let collapsed = CursorState(selection: NSRange(location: 7, length: 0), count: 9)
-  #expect(!selected.confirms("hi", after: collapsed, inserted: nil))
-  #expect(selected.confirms("hi", after: collapsed, inserted: "hi"))
-  #expect(!selected.confirms("hi", after: collapsed, inserted: "no"))
-  let countOnly = CursorState(selection: nil, count: 11)
-  #expect(before.confirms("hi", after: countOnly, inserted: nil))
-}
-
-@Test func movingTheCaretOrSelectingTextBeforeDeliveryFallsBackToCopy() {
-  let original = CursorState(selection: NSRange(location: 4, length: 0), count: 12)
-  func choice(_ now: CursorState) -> Delivery {
-    Delivery.choose(sameApp: true, sameField: true, secure: false, original: original, current: now)
-  }
-  #expect(choice(original) == .insert)
-  #expect(choice(.init(selection: NSRange(location: 1, length: 0), count: 12)) == .clipboard)
-  #expect(choice(.init(selection: NSRange(location: 4, length: 5), count: 12)) == .clipboard)
-  #expect(choice(.init(selection: original.selection, count: 13)) == .clipboard)
-}
-
-@Test func unreadableClipboardFormatsDoNotDiscardOtherItemsOrPlainText() throws {
+@Test func clipboardSnapshotPreservesReadableItemsWithoutPrompting() throws {
   let first = Data("first".utf8)
   let second = Data("second".utf8)
   let archived = try #require(ClipboardSnapshot.readable(allowRead: true) {
@@ -193,9 +210,7 @@ private final class Editor: CursorDestination {
   #expect(ClipboardSnapshot.readable(allowRead: true) { [[("missing", nil)]] } == nil)
   let empty: [[(String, Data?)]] = []
   #expect(ClipboardSnapshot.readable(allowRead: true) { empty }?.isEmpty == true)
-}
 
-@Test func clipboardRestorationNeverRequestsDataWhenReadingCouldPrompt() {
   var reads = 0
   let stored = [[("plain", Optional(Data("previous".utf8)))]]
   for allowed in [false, true] {
@@ -208,26 +223,22 @@ private final class Editor: CursorDestination {
   }
 }
 
-@MainActor @Test func electronUsesOnePasteEvenWhenDirectWritesAreAdvertised() async {
+@MainActor @Test func pasteRoutingForElectronAndWebContent() async {
   let target = Editor()
   target.acceptsDirect = true
   let result = await Delivery.insert.perform("words", to: target, allowPaste: true, preferPaste: true)
   #expect(result == .copiedUnconfirmed)
   #expect(target.attempts == ["prepare", "paste", "verify"])
+
+  // The Teams compose box is an AXTextArea below an AXWebArea in a WebView2 host.
+  let teams = ["AXGroup", "AXGroup", "AXWebArea"]
+  #expect(Delivery.prefersPaste(electron: false, ancestorRoles: teams))
+  #expect(!Delivery.prefersPaste(electron: false, ancestorRoles: ["AXScrollArea", "AXWindow"]))
+  #expect(!Delivery.prefersPaste(electron: false, ancestorRoles: []))
+  #expect(Delivery.prefersPaste(electron: true, ancestorRoles: []))
 }
 
-@MainActor @Test func pastePreferenceRespectsOptOutAndClipboardOnlyDecisions() async {
-  let target = Editor()
-  target.acceptsDirect = true
-  target.confirms = true
-  #expect(await Delivery.insert.perform("words", to: target, allowPaste: false, preferPaste: true) == .insert)
-  #expect(target.attempts == ["insert", "verify"])
-  target.attempts = []
-  #expect(await Delivery.clipboard.perform("words", to: target, allowPaste: true, preferPaste: true) == .clipboard)
-  #expect(target.attempts == ["copy"])
-}
-
-@Test func replacingAnEditorPlaceholderRequiresExactTextAndCaretEvidence() {
+@Test func placeholderReplacementRequiresExactEvidence() {
   let blank = CursorState(selection: NSRange(location: 0, length: 0), count: 1)
   let filled = CursorState(selection: NSRange(location: 4, length: 0), count: 4)
   #expect(blank.confirms("test", after: filled, inserted: "test"))
@@ -235,6 +246,21 @@ private final class Editor: CursorDestination {
   #expect(!blank.confirms("test", after: filled, inserted: "else"))
   let unmoved = CursorState(selection: blank.selection, count: 4)
   #expect(!blank.confirms("test", after: unmoved, inserted: "test"))
+
+  do {
+    // The blank Teams compose box counts its 15-unit placeholder.
+    let blank = CursorState(selection: NSRange(location: 0, length: 0), count: 15)
+    let filled = CursorState(selection: NSRange(location: 4, length: 0), count: 4)
+    #expect(blank.confirms("test", after: filled, inserted: "test"))
+    #expect(!blank.confirms("test", after: filled, inserted: nil))
+    #expect(!blank.confirms("test", after: filled, inserted: "else"))
+    let leftover = CursorState(selection: filled.selection, count: 9)
+    #expect(blank.confirms("test", after: leftover, inserted: "test"))
+    let unmoved = CursorState(selection: blank.selection, count: 4)
+    #expect(!blank.confirms("test", after: unmoved, inserted: "test"))
+    let midway = CursorState(selection: NSRange(location: 3, length: 0), count: 15)
+    #expect(midway.confirms("test", after: filled, inserted: "test"))
+  }
 }
 
 @MainActor
@@ -287,44 +313,4 @@ private final class PasteAwareEditor: CursorDestination {
   #expect(!Delivery.clipboard.dismissesPanelImmediately)
   #expect(!Delivery.copiedUnconfirmed.dismissesPanelImmediately)
   #expect(!Delivery.review.dismissesPanelImmediately)
-}
-
-@Test func webContentPrefersPasteWithoutAnElectronBundle() {
-  // The Teams compose box is an AXTextArea below an AXWebArea in a WebView2 host.
-  let teams = ["AXGroup", "AXGroup", "AXWebArea"]
-  #expect(Delivery.prefersPaste(electron: false, ancestorRoles: teams))
-  #expect(!Delivery.prefersPaste(electron: false, ancestorRoles: ["AXScrollArea", "AXWindow"]))
-  #expect(!Delivery.prefersPaste(electron: false, ancestorRoles: []))
-  #expect(Delivery.prefersPaste(electron: true, ancestorRoles: []))
-}
-
-@Test func aLongerPlaceholderDisappearingNeedsTheSameExactEvidence() {
-  // The blank Teams compose box counts its 15-unit placeholder.
-  let blank = CursorState(selection: NSRange(location: 0, length: 0), count: 15)
-  let filled = CursorState(selection: NSRange(location: 4, length: 0), count: 4)
-  #expect(blank.confirms("test", after: filled, inserted: "test"))
-  #expect(!blank.confirms("test", after: filled, inserted: nil))
-  #expect(!blank.confirms("test", after: filled, inserted: "else"))
-  let leftover = CursorState(selection: filled.selection, count: 9)
-  #expect(blank.confirms("test", after: leftover, inserted: "test"))
-  let unmoved = CursorState(selection: blank.selection, count: 4)
-  #expect(!blank.confirms("test", after: unmoved, inserted: "test"))
-  let midway = CursorState(selection: NSRange(location: 3, length: 0), count: 15)
-  #expect(midway.confirms("test", after: filled, inserted: "test"))
-}
-
-@Test func exactTranscriptBeforeCaretIgnoresEditorCounts() {
-  let signal = CursorState(selection: NSRange(location: 7, length: 0), count: 8)
-  let filled = CursorState(selection: NSRange(location: 4, length: 0), count: 4)
-  #expect(filled.transcriptRange(for: "test") == NSRange(location: 0, length: 4))
-  #expect(signal.confirms("test", after: filled, inserted: "test"))
-  #expect(!signal.confirms("test", after: filled, inserted: "else"))
-  #expect(!signal.confirms("test", after: filled, inserted: nil))
-  let draft = CursorState(selection: NSRange(location: 40, length: 0), count: 140)
-  for count in [43, 143, 243] {
-    let after = CursorState(selection: NSRange(location: 43, length: 0), count: count)
-    #expect(after.transcriptRange(for: "🎙a") == NSRange(location: 40, length: 3))
-    #expect(draft.confirms("🎙a", after: after, inserted: "🎙a"))
-    #expect(!draft.confirms("🎙a", after: after, inserted: "abc"))
-  }
 }

@@ -3,7 +3,7 @@ import Testing
 
 @testable import YapperCore
 
-@Test func modeSwitchAndKeyScope() throws {
+@Test func providerModesEndpointsAndKeyScope() async throws {
   var draft = ProviderDraft()
   draft.secret = "google"
   draft.route = .openAILive
@@ -21,9 +21,7 @@ import Testing
   #expect(
     try JSONDecoder().decode(Options.self, from: JSONEncoder().encode(draft.options))
       == draft.options)
-}
 
-@Test func pinnedSpeechEndpoints() async throws {
   for (route, target) in [
     (Route.openAIBatch, "https://api.openai.com/v1/audio/transcriptions"),
     (.xaiBatch, "https://api.x.ai/v1/stt"), (.deepgramBatch, "https://api.deepgram.com/v1/listen"),
@@ -52,15 +50,13 @@ import Testing
   }
 }
 
-@Test func legacyOptions() throws {
+@Test func legacyOptionsAndLanguageMigration() throws {
   let encoded = try JSONEncoder().encode(Options())
   #expect(!String(decoding: encoded, as: UTF8.self).contains("customModels"))
   let decoded = try JSONDecoder().decode(Options.self, from: encoded)
   #expect(decoded.route == .live)
   #expect(try decoded.account == "google")
-}
 
-@Test func languageChoicesPersistAndMigrateWithoutForcingOneLanguage() throws {
   var draft = ProviderDraft()
   #expect(draft.languageChoices == ["nb-NO", "en-US"])
   #expect(draft.options.language.isEmpty)
@@ -111,7 +107,7 @@ import Testing
   }
 }
 
-@Test func keyboardShortcutsUseOnlyCurrentProviderWithoutOptIn() throws {
+@Test func keyboardShortcutOptInAndFallback() throws {
   var options = Options()
   options.route = .openAIBatch
   options.model = "chosen-model"
@@ -130,47 +126,47 @@ import Testing
   options.route = .compatible
   let custom = try options.keyboardProfiles { _ in "fixture" }
   #expect(custom.map(\.choice.route) == [.compatible])
-}
 
-@Test func keyboardShortcutOptInIsScopedToSavedRouteAndEndpoint() throws {
-  var options = Options()
-  options.base = "https://example.invalid/v1"
-  options.setKeyboardShortcut(.compatible, enabled: true)
-  options.setKeyboardShortcut(.deepgramLive, enabled: true)
-  options.setKeyboardShortcut(.xaiLive, enabled: true)
-  options = try JSONDecoder().decode(Options.self, from: JSONEncoder().encode(options))
-  let profiles = try options.keyboardProfiles { account in
-    switch account {
-    case "google": "google-fixture"
-    case "deepgram": "deepgram-fixture"
-    case "https://example.invalid/v1": "custom-fixture"
-    default: ""
+  do {
+    var options = Options()
+    options.base = "https://example.invalid/v1"
+    options.setKeyboardShortcut(.compatible, enabled: true)
+    options.setKeyboardShortcut(.deepgramLive, enabled: true)
+    options.setKeyboardShortcut(.xaiLive, enabled: true)
+    options = try JSONDecoder().decode(Options.self, from: JSONEncoder().encode(options))
+    let profiles = try options.keyboardProfiles { account in
+      switch account {
+      case "google": "google-fixture"
+      case "deepgram": "deepgram-fixture"
+      case "https://example.invalid/v1": "custom-fixture"
+      default: ""
+      }
     }
+    #expect(profiles.map(\.choice.route) == [.live, .batch, .deepgramLive, .compatible])
+    #expect(profiles.map(\.key) == ["google-fixture", "google-fixture", "deepgram-fixture", "custom-fixture"])
+    options.base = "https://replacement.invalid/v1"
+    options.setKeyboardShortcut(.deepgramLive, enabled: false)
+    options.setKeyboardShortcut(.xaiLive, enabled: false)
+    let changed = try options.keyboardProfiles { _ in "fixture" }
+    #expect(changed.map(\.choice.route) == [.live, .batch])
   }
-  #expect(profiles.map(\.choice.route) == [.live, .batch, .deepgramLive, .compatible])
-  #expect(profiles.map(\.key) == ["google-fixture", "google-fixture", "deepgram-fixture", "custom-fixture"])
-  options.base = "https://replacement.invalid/v1"
-  options.setKeyboardShortcut(.deepgramLive, enabled: false)
-  options.setKeyboardShortcut(.xaiLive, enabled: false)
-  let changed = try options.keyboardProfiles { _ in "fixture" }
-  #expect(changed.map(\.choice.route) == [.live, .batch])
+
+  do {
+    var options = Options()
+    options.setKeyboardShortcut(.openAILive, enabled: true)
+    #expect(throws: KeyboardNotice.self) {
+      try options.keyboardProfiles { account in account == "google" ? "" : "fixture" }
+    }
+    options.route = .apple
+    let local = try options.keyboardProfiles { _ in
+      Issue.record("Local dictation cannot request a key")
+      return ""
+    }
+    #expect(local.map(\.choice.route) == [.apple])
+  }
 }
 
-@Test func keyboardShortcutDoesNotReplaceMissingPrimaryOrEnableCloudForLocal() throws {
-  var options = Options()
-  options.setKeyboardShortcut(.openAILive, enabled: true)
-  #expect(throws: KeyboardNotice.self) {
-    try options.keyboardProfiles { account in account == "google" ? "" : "fixture" }
-  }
-  options.route = .apple
-  let local = try options.keyboardProfiles { _ in
-    Issue.record("Local dictation cannot request a key")
-    return ""
-  }
-  #expect(local.map(\.choice.route) == [.apple])
-}
-
-@Test func keyboardShortcutSelectionRejectsStaleMenusAndUnknownRoutes() throws {
+@Test func staleShortcutAndCredentialRevocation() throws {
   let profiles = try Options().keyboardProfiles { _ in "fixture" }
   var menu = try KeyboardMenu(profiles: profiles)
   let original = menu.revision
@@ -186,9 +182,7 @@ import Testing
   #expect(throws: KeyboardNotice.self) { try menu.provider(in: [profiles[0]]) }
   let encoded = try JSONEncoder().encode(menu)
   #expect(!String(decoding: encoded, as: UTF8.self).contains("fixture"))
-}
 
-@Test func keyboardShortcutForgettingKeyRevokesBothModesWithoutAffectingOthers() {
   var options = Options()
   options.setKeyboardShortcut(.openAILive, enabled: true)
   options.setKeyboardShortcut(.openAIBatch, enabled: true)

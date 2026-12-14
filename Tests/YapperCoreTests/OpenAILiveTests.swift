@@ -22,6 +22,12 @@ import Testing
     let second = Data([0, 0, 0, 0x80])
     try await live.write(first)
     try await live.write(second)
+    // Exercise completion before commit independently of the reader task's scheduling.
+    let deadline = ContinuousClock.now + .seconds(2)
+    while !updates.values.contains(where: { $0.text == "hello world" }), ContinuousClock.now < deadline {
+      await Task.yield()
+    }
+    #expect(updates.values.contains { $0.text == "hello world" })
     #expect(try await live.finish() == "hello world")
     #expect(updates.values.contains { value in value.draft == "hello" })
     let sent = await channel.sent
@@ -139,7 +145,7 @@ private actor DelayedOpenAIChannel: OpenAIChannel {
   func close() {}
 }
 
-@Test func openAILiveFinishWakesPromptlyWithoutPolling() async throws {
+@Test func openAILiveResamplingAndPromptCompletion() async throws {
   let channel = DelayedOpenAIChannel(delay: .milliseconds(15), transcript: "fast wakeup")
   let live = OpenAILive(channel: channel)
   var options = Options()
@@ -150,6 +156,28 @@ private actor DelayedOpenAIChannel: OpenAIChannel {
   let deliveredAt = try #require(await channel.deliveredAt)
   #expect(text == "fast wakeup")
   #expect(finishedAt - deliveredAt < .milliseconds(150))
+
+  do {
+    let raw = Data([0, 0, 0xff, 0x7f, 0x00, 0x80, 0x10, 0x20, 0xfe, 0x7f, 0x01, 0x00])
+    let slice = raw[2..<10]
+    #expect(OpenAILive.resample16kTo24k(slice) == OpenAILive.resample16kTo24k(Data(slice)))
+
+    let channel = PushOpenAIChannel()
+    let live = OpenAILive(channel: channel)
+    var options = Options()
+    options.route = .openAILive
+    try await live.open(options)
+    try await live.write(Data([0, 4, 0, 252]))
+    let start = ContinuousClock.now
+    let finishTask = Task { try await live.finish() }
+    try await Task.sleep(for: .milliseconds(5))
+    await channel.push(#"{"type":"conversation.item.input_audio_transcription.completed","transcript":"fast"}"#)
+    let result = try await finishTask.value
+    let elapsed = ContinuousClock.now - start
+    #expect(result == "fast")
+    #expect(elapsed < .milliseconds(250))
+    await live.close()
+  }
 }
 
 @Test func upsampler24MatchesReferenceAcrossChunkSizesAndExtremes() {
@@ -197,28 +225,6 @@ private actor DelayedOpenAIChannel: OpenAIChannel {
     }
     #expect(combined == expected)
   }
-}
-
-@Test func openAILiveResamplesSlicesIdenticallyAndWakesImmediatelyOnCompletion() async throws {
-  let raw = Data([0, 0, 0xff, 0x7f, 0x00, 0x80, 0x10, 0x20, 0xfe, 0x7f, 0x01, 0x00])
-  let slice = raw[2..<10]
-  #expect(OpenAILive.resample16kTo24k(slice) == OpenAILive.resample16kTo24k(Data(slice)))
-
-  let channel = PushOpenAIChannel()
-  let live = OpenAILive(channel: channel)
-  var options = Options()
-  options.route = .openAILive
-  try await live.open(options)
-  try await live.write(Data([0, 4, 0, 252]))
-  let start = ContinuousClock.now
-  let finishTask = Task { try await live.finish() }
-  try await Task.sleep(for: .milliseconds(5))
-  await channel.push(#"{"type":"conversation.item.input_audio_transcription.completed","transcript":"fast"}"#)
-  let result = try await finishTask.value
-  let elapsed = ContinuousClock.now - start
-  #expect(result == "fast")
-  #expect(elapsed < .milliseconds(250))
-  await live.close()
 }
 
 private actor PushOpenAIChannel: OpenAIChannel {

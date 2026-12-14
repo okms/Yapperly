@@ -34,7 +34,7 @@ import YapperCore
 
   // MARK: Style
 
-  @Test func styleRawValuesAreStableForDefaultsAndLabels() {
+  @Test func stylePersistenceAndDefaults() throws {
     #expect(MacPanelStyle.bottomPanel.rawValue == "Bottom panel")
     #expect(MacPanelStyle.bottomCapsule.rawValue == "Bottom capsule")
     #expect(MacPanelStyle.notch.rawValue == "Notch")
@@ -42,9 +42,7 @@ import YapperCore
     #expect(MacPanelStyle.allCases == [.bottomPanel, .bottomCapsule, .notch, .topCenter])
     #expect(MacPanelStyle.storageKey == "macPanelStyle")
     #expect(MacPanelStyle.defaultStyle == .bottomPanel)
-  }
 
-  @Test func storedRawValueFallsBackToDefault() {
     #expect(MacPanelStyle(storedRawValue: nil) == .bottomPanel)
     #expect(MacPanelStyle(storedRawValue: "") == .bottomPanel)
     #expect(MacPanelStyle(storedRawValue: "garbage") == .bottomPanel)
@@ -52,9 +50,7 @@ import YapperCore
     for style in MacPanelStyle.allCases {
       #expect(MacPanelStyle(storedRawValue: style.rawValue) == style)
     }
-  }
 
-  @Test func styleRoundTripsThroughCodable() throws {
     for style in MacPanelStyle.allCases {
       let data = try JSONEncoder().encode(style)
       #expect(String(decoding: data, as: UTF8.self) == "\"\(style.rawValue)\"")
@@ -62,7 +58,7 @@ import YapperCore
     }
   }
 
-  @Test func styleAnchorsAndCompactness() {
+  @Test func stylePresentation() {
     #expect(!MacPanelStyle.bottomPanel.anchorsAtTop)
     #expect(!MacPanelStyle.bottomCapsule.anchorsAtTop)
     #expect(MacPanelStyle.notch.anchorsAtTop)
@@ -71,9 +67,7 @@ import YapperCore
     #expect(!MacPanelStyle.bottomPanel.isCompact)
     #expect(!MacPanelStyle.notch.isCompact)
     #expect(!MacPanelStyle.topCenter.isCompact)
-  }
 
-  @Test func styleSummaries() {
     #expect(MacPanelStyle.bottomPanel.summary == "Floating glass panel near the bottom of the active display.")
     #expect(MacPanelStyle.bottomCapsule.summary == "Compact glass pill with an inline waveform near the bottom.")
     #expect(MacPanelStyle.notch.summary == "Expands from the MacBook notch, or top center on external displays.")
@@ -92,16 +86,14 @@ import YapperCore
     #expect(rect.maxY == 80)
   }
 
-  @Test func notchWidthIsTheGapBetweenTheAuxiliaryAreas() {
+  @Test func notchWidthFromAuxiliaryAreas() {
     #expect(
       MacScreenMetrics.notchWidth(
         screenWidth: 1512, auxLeftWidth: 656, auxRightWidth: 656, safeTopInset: 37) == 200)
     #expect(Self.notchedMetrics.notchWidth == 200)
     #expect(Self.notchedMetrics.safeTopInset == 37)
     #expect(Self.notchedMetrics.hasHardwareNotch)
-  }
 
-  @Test func notchWidthIsZeroWithoutANotch() {
     #expect(
       MacScreenMetrics.notchWidth(
         screenWidth: 2560, auxLeftWidth: 0, auxRightWidth: 0, safeTopInset: 0) == 0)
@@ -121,9 +113,7 @@ import YapperCore
     #expect(
       MacScreenMetrics.notchWidth(
         screenWidth: 1512, auxLeftWidth: -1, auxRightWidth: 656, safeTopInset: 37) == 0)
-  }
 
-  @Test func notchWidthNeverGoesNegativeAndRejectsNonFiniteInput() {
     #expect(
       MacScreenMetrics.notchWidth(
         screenWidth: 1000, auxLeftWidth: 600, auxRightWidth: 600, safeTopInset: 37) == 0)
@@ -147,7 +137,9 @@ import YapperCore
         screenWidth: 1512, auxLeftWidth: 656, auxRightWidth: 656, safeTopInset: .infinity) == 0)
   }
 
-  @Test func metricsInitSanitizesInsetAndNotchWidth() {
+  // MARK: Hardware notch detection
+
+  @Test func hardwareNotchDetectionAndStyleSelection() {
     let frame = MacRect(x: 0, y: 0, width: 1000, height: 700)
     let defaults = MacScreenMetrics(screenFrame: frame, visibleFrame: frame)
     #expect(defaults.safeTopInset == 0)
@@ -169,20 +161,16 @@ import YapperCore
       screenFrame: frame, visibleFrame: frame, safeTopInset: .infinity, notchWidth: .nan)
     #expect(infiniteInset.safeTopInset == 0)
     #expect(infiniteInset.notchWidth == 0)
-  }
 
-  @Test func hardwareNotchNeedsBothInsetAndWidth() {
-    let frame = MacRect(x: 0, y: 0, width: 1000, height: 700)
-    #expect(!MacScreenMetrics(screenFrame: frame, visibleFrame: frame, safeTopInset: 37).hasHardwareNotch)
-    #expect(!MacScreenMetrics(screenFrame: frame, visibleFrame: frame, notchWidth: 200).hasHardwareNotch)
-    #expect(
-      MacScreenMetrics(screenFrame: frame, visibleFrame: frame, safeTopInset: 37, notchWidth: 200)
-        .hasHardwareNotch)
-  }
+    do {
+      let frame = MacRect(x: 0, y: 0, width: 1000, height: 700)
+      #expect(!MacScreenMetrics(screenFrame: frame, visibleFrame: frame, safeTopInset: 37).hasHardwareNotch)
+      #expect(!MacScreenMetrics(screenFrame: frame, visibleFrame: frame, notchWidth: 200).hasHardwareNotch)
+      #expect(
+        MacScreenMetrics(screenFrame: frame, visibleFrame: frame, safeTopInset: 37, notchWidth: 200)
+          .hasHardwareNotch)
+    }
 
-  // MARK: Hardware notch detection
-
-  @Test func onlyTheNotchStyleUsesTheHardwareNotchAndOnlyWhenPresent() {
     for style in MacPanelStyle.allCases {
       #expect(
         MacPanelGeometry.usesHardwareNotch(style: style, metrics: Self.notchedMetrics) == (style == .notch))
@@ -193,16 +181,14 @@ import YapperCore
 
   // MARK: Widths
 
-  @Test func widthsOnNotchedMacBookPro() {
+  @Test func panelWidthsByDisplay() {
     let metrics = Self.notchedMetrics
     #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: metrics) == 388)
     #expect(MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: metrics) == 324)
     #expect(MacPanelGeometry.panelWidth(for: .topCenter, metrics: metrics) == 388)
     // notch 200 + 2 × 122 of wing space
     #expect(MacPanelGeometry.panelWidth(for: .notch, metrics: metrics) == 444)
-  }
 
-  @Test func widthsOnExternalDisplaysFallBackForNotchStyle() {
     for metrics in [Self.external1440, Self.external4K] {
       #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: metrics) == 388)
       #expect(MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: metrics) == 324)
@@ -211,25 +197,25 @@ import YapperCore
     }
   }
 
-  @Test func hardwareNotchWidthHasAFloorOfFourHundredTwelve() {
+  @Test func hardwareNotchWidthScalesFromMinimum() {
     let metrics = MacScreenMetrics(
       screenFrame: MacRect(x: 0, y: 0, width: 1000, height: 700),
       visibleFrame: MacRect(x: 0, y: 0, width: 1000, height: 663),
       safeTopInset: 30,
       notchWidth: 100)  // 100 + 244 = 344 < 412
     #expect(MacPanelGeometry.panelWidth(for: .notch, metrics: metrics) == 412)
+
+    do {
+      let metrics = MacScreenMetrics(
+        screenFrame: MacRect(x: 0, y: 0, width: 1728, height: 1117),
+        visibleFrame: MacRect(x: 0, y: 0, width: 1728, height: 1080),
+        safeTopInset: 37,
+        notchWidth: 260)
+      #expect(MacPanelGeometry.panelWidth(for: .notch, metrics: metrics) == 504)
+    }
   }
 
-  @Test func hardwareNotchWidthGrowsWithWiderNotches() {
-    let metrics = MacScreenMetrics(
-      screenFrame: MacRect(x: 0, y: 0, width: 1728, height: 1117),
-      visibleFrame: MacRect(x: 0, y: 0, width: 1728, height: 1080),
-      safeTopInset: 37,
-      notchWidth: 260)
-    #expect(MacPanelGeometry.panelWidth(for: .notch, metrics: metrics) == 504)
-  }
-
-  @Test func narrowVisibleFramesShrinkThePanels() {
+  @Test func narrowDisplaySizingAndNotchFallback() {
     let medium = Self.narrow(width: 300)
     #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: medium) == 268)
     #expect(MacPanelGeometry.panelWidth(for: .topCenter, metrics: medium) == 268)
@@ -240,9 +226,7 @@ import YapperCore
     #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: tiny) == 260)
     #expect(MacPanelGeometry.panelWidth(for: .topCenter, metrics: tiny) == 260)
     #expect(MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: tiny) == 240)
-  }
 
-  @Test func narrowNotchedDisplaysFallBackToTopCenterInsteadOfCrampedWings() {
     // 300pt screen, 200pt notch: a 252pt panel would leave 12pt wings (< 72).
     let narrowNotched = MacScreenMetrics(
       screenFrame: MacRect(x: 0, y: 0, width: 300, height: 800),
@@ -263,9 +247,7 @@ import YapperCore
       notchWidth: 100)
     #expect(!MacPanelGeometry.usesHardwareNotch(style: .notch, metrics: tinyNotched))
     #expect(MacPanelGeometry.panelWidth(for: .notch, metrics: tinyNotched) == 260)
-  }
 
-  @Test func notchWingBoundaryKeepsTheHardwareNotchWhenWingsAreWideEnough() {
     #expect(MacPanelGeometry.minimumNotchWingWidth == 72)
     #expect(MacPanelGeometry.defaultNotchHorizontalInset == 14)
     // 200 + 2 × (72 + 14) + 48 = 420
@@ -285,16 +267,14 @@ import YapperCore
 
   // MARK: Wings
 
-  @Test func wingWidthLeavesSymmetricRoomBesideTheNotch() {
+  @Test func symmetricNonnegativeWingWidth() {
     #expect(MacPanelGeometry.wingWidth(totalWidth: 444, notchWidth: 200) == 108)
     #expect(MacPanelGeometry.wingWidth(totalWidth: 444, notchWidth: 200, horizontalInset: 0) == 122)
     #expect(MacPanelGeometry.wingWidth(totalWidth: 444, notchWidth: 200, horizontalInset: 20) == 102)
     let width = MacPanelGeometry.panelWidth(for: .notch, metrics: Self.notchedMetrics)
     let wing = MacPanelGeometry.wingWidth(totalWidth: width, notchWidth: Self.notchedMetrics.notchWidth)
     #expect(wing * 2 + Self.notchedMetrics.notchWidth + 28 == width)
-  }
 
-  @Test func wingWidthNeverGoesNegative() {
     #expect(MacPanelGeometry.wingWidth(totalWidth: 200, notchWidth: 200) == 0)
     #expect(MacPanelGeometry.wingWidth(totalWidth: 100, notchWidth: 200) == 0)
     #expect(MacPanelGeometry.wingWidth(totalWidth: 210, notchWidth: 200) == 0)
@@ -302,7 +282,7 @@ import YapperCore
 
   // MARK: Initial frames
 
-  @Test func initialFramesOnNotchedMacBookPro() {
+  @Test func initialFramesAcrossDisplays() {
     let metrics = Self.notchedMetrics
     #expect(
       MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 120)
@@ -318,48 +298,46 @@ import YapperCore
     #expect(notch == MacRect(x: 534, y: 862, width: 444, height: 120))
     #expect(notch.maxY == metrics.screenFrame.maxY)
     #expect(notch.midX == metrics.screenFrame.midX)
-  }
 
-  @Test func initialFramesOnExternal1440pMonitor() {
-    let metrics = Self.external1440
-    #expect(
-      MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 120)
-        == MacRect(x: 1086, y: 24, width: 388, height: 120))
-    #expect(
-      MacPanelGeometry.initialFrame(style: .bottomCapsule, metrics: metrics, height: 56)
-        == MacRect(x: 1118, y: 20, width: 324, height: 56))
-    #expect(
-      MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 120)
-        == MacRect(x: 1086, y: 1285, width: 388, height: 120))
-  }
+    do {
+      let metrics = Self.external1440
+      #expect(
+        MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 120)
+          == MacRect(x: 1086, y: 24, width: 388, height: 120))
+      #expect(
+        MacPanelGeometry.initialFrame(style: .bottomCapsule, metrics: metrics, height: 56)
+          == MacRect(x: 1118, y: 20, width: 324, height: 56))
+      #expect(
+        MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 120)
+          == MacRect(x: 1086, y: 1285, width: 388, height: 120))
+    }
 
-  @Test func notchStyleFallsBackToTopCenterOnExternalDisplays() {
     for metrics in [Self.external1440, Self.external4K] {
       let notch = MacPanelGeometry.initialFrame(style: .notch, metrics: metrics, height: 120)
       let top = MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 120)
       #expect(notch == top)
       #expect(notch.maxY == metrics.visibleFrame.maxY - 10)
     }
+
+    do {
+      let metrics = Self.external4K
+      // visibleFrame: x 1512…5352 (midX 3432), y -300…1735.
+      #expect(
+        MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 120)
+          == MacRect(x: 3238, y: -276, width: 388, height: 120))
+      #expect(
+        MacPanelGeometry.initialFrame(style: .bottomCapsule, metrics: metrics, height: 56)
+          == MacRect(x: 3270, y: -280, width: 324, height: 56))
+      #expect(
+        MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 120)
+          == MacRect(x: 3238, y: 1605, width: 388, height: 120))
+      #expect(
+        MacPanelGeometry.initialFrame(style: .notch, metrics: metrics, height: 120)
+          == MacRect(x: 3238, y: 1605, width: 388, height: 120))
+    }
   }
 
-  @Test func initialFramesOnOffsetFourKMonitor() {
-    let metrics = Self.external4K
-    // visibleFrame: x 1512…5352 (midX 3432), y -300…1735.
-    #expect(
-      MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 120)
-        == MacRect(x: 3238, y: -276, width: 388, height: 120))
-    #expect(
-      MacPanelGeometry.initialFrame(style: .bottomCapsule, metrics: metrics, height: 56)
-        == MacRect(x: 3270, y: -280, width: 324, height: 56))
-    #expect(
-      MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 120)
-        == MacRect(x: 3238, y: 1605, width: 388, height: 120))
-    #expect(
-      MacPanelGeometry.initialFrame(style: .notch, metrics: metrics, height: 120)
-        == MacRect(x: 3238, y: 1605, width: 388, height: 120))
-  }
-
-  @Test func initialFramesStayCenteredOnNarrowScreens() {
+  @Test func initialFrameConstraints() {
     let metrics = Self.narrow(width: 300)
     let frame = MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 100)
     #expect(frame.width == 268)
@@ -367,52 +345,52 @@ import YapperCore
     #expect(frame.minX >= metrics.visibleFrame.minX)
     #expect(frame.maxX <= metrics.visibleFrame.maxX)
     #expect(frame.midX == metrics.visibleFrame.midX)
-  }
 
-  @Test func invalidHeightsUseTheDefaultHeight() {
-    let metrics = Self.external1440
-    for height in [0.0, -20, .nan, .infinity, -.infinity] {
-      let bottom = MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: height)
-      #expect(bottom.height == 56)
-      #expect(bottom.y == 24)
-      let top = MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: height)
-      #expect(top.height == 56)
-      #expect(top.y == 1415 - 56 - 10)
-      let notch = MacPanelGeometry.initialFrame(
-        style: .notch, metrics: Self.notchedMetrics, height: height)
-      #expect(notch.height == 56)
-      #expect(notch.y == 982 - 56)
+    do {
+      let metrics = Self.external1440
+      for height in [0.0, -20, .nan, .infinity, -.infinity] {
+        let bottom = MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: height)
+        #expect(bottom.height == 56)
+        #expect(bottom.y == 24)
+        let top = MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: height)
+        #expect(top.height == 56)
+        #expect(top.y == 1415 - 56 - 10)
+        let notch = MacPanelGeometry.initialFrame(
+          style: .notch, metrics: Self.notchedMetrics, height: height)
+        #expect(notch.height == 56)
+        #expect(notch.y == 982 - 56)
+      }
     }
-  }
 
-  @Test func topAnchoredFramesNeverDipBelowTheVisibleBottomMargin() {
-    let metrics = Self.external1440
-    // 1415 - 1390 - 10 = 15 stays; 1415 - 1405 - 10 = 0 clamps to the 12pt margin.
-    let fits = MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 1390)
-    #expect(fits.y == 15)
-    let clamped = MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 1400)
-    #expect(clamped.y == 12)
-    let notchClamped = MacPanelGeometry.initialFrame(
-      style: .notch, metrics: Self.notchedMetrics, height: 940)
-    #expect(notchClamped.y == 42)  // 982 - 940, above the 12pt margin
-  }
+    do {
+      let metrics = Self.external1440
+      // 1415 - 1390 - 10 = 15 stays; 1415 - 1405 - 10 = 0 clamps to the 12pt margin.
+      let fits = MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 1390)
+      #expect(fits.y == 15)
+      let clamped = MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 1400)
+      #expect(clamped.y == 12)
+      let notchClamped = MacPanelGeometry.initialFrame(
+        style: .notch, metrics: Self.notchedMetrics, height: 940)
+      #expect(notchClamped.y == 42)  // 982 - 940, above the 12pt margin
+    }
 
-  @Test func bottomAnchoredFramesStayInsideTheVisibleFrame() {
-    let metrics = Self.external1440
-    // Taller than the display: pinned to the bottom edge instead of floating off the top.
-    let panel = MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 5000)
-    #expect(panel.y == metrics.visibleFrame.minY)
-    let capsule = MacPanelGeometry.initialFrame(style: .bottomCapsule, metrics: metrics, height: 5000)
-    #expect(capsule.y == metrics.visibleFrame.minY)
-    // Just too tall for the default margin: shifted down so the top stays on screen.
-    let tall = MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 1400)
-    #expect(tall.y == 15)
-    #expect(tall.maxY == metrics.visibleFrame.maxY)
+    do {
+      let metrics = Self.external1440
+      // Taller than the display: pinned to the bottom edge instead of floating off the top.
+      let panel = MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 5000)
+      #expect(panel.y == metrics.visibleFrame.minY)
+      let capsule = MacPanelGeometry.initialFrame(style: .bottomCapsule, metrics: metrics, height: 5000)
+      #expect(capsule.y == metrics.visibleFrame.minY)
+      // Just too tall for the default margin: shifted down so the top stays on screen.
+      let tall = MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 1400)
+      #expect(tall.y == 15)
+      #expect(tall.maxY == metrics.visibleFrame.maxY)
+    }
   }
 
   // MARK: Resizing
 
-  @Test func bottomStylesGrowUpwardAndKeepTheirBottomEdge() {
+  @Test func bottomAnchoredResizing() {
     let metrics = Self.notchedMetrics
     for style in [MacPanelStyle.bottomPanel, .bottomCapsule] {
       let start = MacPanelGeometry.initialFrame(style: style, metrics: metrics, height: 56)
@@ -427,24 +405,24 @@ import YapperCore
         current: grown, newHeight: 56, style: style, metrics: metrics)
       #expect(shrunk == start)
     }
+
+    do {
+      let metrics = Self.notchedMetrics  // visible maxY 945, so the top limit is 933
+      let start = MacRect(x: 562, y: 24, width: 388, height: 120)
+      let tall = MacPanelGeometry.resizedFrame(
+        current: start, newHeight: 930, style: .bottomPanel, metrics: metrics)
+      #expect(tall == MacRect(x: 562, y: 3, width: 388, height: 930))
+      let exact = MacPanelGeometry.resizedFrame(
+        current: start, newHeight: 909, style: .bottomPanel, metrics: metrics)
+      #expect(exact.y == 24)
+      let huge = MacPanelGeometry.resizedFrame(
+        current: start, newHeight: 2000, style: .bottomCapsule, metrics: metrics)
+      #expect(huge.y == metrics.visibleFrame.minY)
+      #expect(huge.height == 2000)
+    }
   }
 
-  @Test func bottomStylesShiftDownGentlyForExtremeHeights() {
-    let metrics = Self.notchedMetrics  // visible maxY 945, so the top limit is 933
-    let start = MacRect(x: 562, y: 24, width: 388, height: 120)
-    let tall = MacPanelGeometry.resizedFrame(
-      current: start, newHeight: 930, style: .bottomPanel, metrics: metrics)
-    #expect(tall == MacRect(x: 562, y: 3, width: 388, height: 930))
-    let exact = MacPanelGeometry.resizedFrame(
-      current: start, newHeight: 909, style: .bottomPanel, metrics: metrics)
-    #expect(exact.y == 24)
-    let huge = MacPanelGeometry.resizedFrame(
-      current: start, newHeight: 2000, style: .bottomCapsule, metrics: metrics)
-    #expect(huge.y == metrics.visibleFrame.minY)
-    #expect(huge.height == 2000)
-  }
-
-  @Test func topCenterShrinksDownwardAndKeepsItsTopEdge() {
+  @Test func topAnchoredResizing() {
     let metrics = Self.notchedMetrics
     let start = MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 120)
     let grown = MacPanelGeometry.resizedFrame(
@@ -454,48 +432,48 @@ import YapperCore
     let back = MacPanelGeometry.resizedFrame(
       current: grown, newHeight: 120, style: .topCenter, metrics: metrics)
     #expect(back == start)
+
+    do {
+      let metrics = Self.external1440
+      let start = MacPanelGeometry.initialFrame(style: .notch, metrics: metrics, height: 80)
+      let grown = MacPanelGeometry.resizedFrame(
+        current: start, newHeight: 260, style: .notch, metrics: metrics)
+      #expect(grown.maxY == start.maxY)
+      #expect(grown.y == start.maxY - 260)
+    }
+
+    do {
+      let metrics = Self.notchedMetrics
+      let start = MacPanelGeometry.initialFrame(style: .notch, metrics: metrics, height: 80)
+      #expect(start.maxY == 982)
+      let grown = MacPanelGeometry.resizedFrame(
+        current: start, newHeight: 260, style: .notch, metrics: metrics)
+      #expect(grown == MacRect(x: 534, y: 722, width: 444, height: 260))
+      #expect(grown.maxY == metrics.screenFrame.maxY)
+      // Even if the incoming frame drifted, the hardware notch re-anchors to the bezel.
+      let drifted = MacRect(x: 534, y: 800, width: 444, height: 80)
+      let fixed = MacPanelGeometry.resizedFrame(
+        current: drifted, newHeight: 100, style: .notch, metrics: metrics)
+      #expect(fixed.maxY == 982)
+      #expect(fixed.y == 882)
+    }
+
+    do {
+      let metrics = Self.notchedMetrics
+      let topCenter = MacPanelGeometry.resizedFrame(
+        current: MacRect(x: 562, y: 815, width: 388, height: 120),
+        newHeight: 5000, style: .topCenter, metrics: metrics)
+      #expect(topCenter.y == 12)
+      #expect(topCenter.height == 5000)
+      let notch = MacPanelGeometry.resizedFrame(
+        current: MacRect(x: 534, y: 862, width: 444, height: 120),
+        newHeight: 5000, style: .notch, metrics: metrics)
+      #expect(notch.y == 12)
+      #expect(notch.height == 5000)
+    }
   }
 
-  @Test func notchOnExternalDisplayBehavesLikeTopCenterWhenResizing() {
-    let metrics = Self.external1440
-    let start = MacPanelGeometry.initialFrame(style: .notch, metrics: metrics, height: 80)
-    let grown = MacPanelGeometry.resizedFrame(
-      current: start, newHeight: 260, style: .notch, metrics: metrics)
-    #expect(grown.maxY == start.maxY)
-    #expect(grown.y == start.maxY - 260)
-  }
-
-  @Test func hardwareNotchStaysFlushWithTheTopBezelWhenResizing() {
-    let metrics = Self.notchedMetrics
-    let start = MacPanelGeometry.initialFrame(style: .notch, metrics: metrics, height: 80)
-    #expect(start.maxY == 982)
-    let grown = MacPanelGeometry.resizedFrame(
-      current: start, newHeight: 260, style: .notch, metrics: metrics)
-    #expect(grown == MacRect(x: 534, y: 722, width: 444, height: 260))
-    #expect(grown.maxY == metrics.screenFrame.maxY)
-    // Even if the incoming frame drifted, the hardware notch re-anchors to the bezel.
-    let drifted = MacRect(x: 534, y: 800, width: 444, height: 80)
-    let fixed = MacPanelGeometry.resizedFrame(
-      current: drifted, newHeight: 100, style: .notch, metrics: metrics)
-    #expect(fixed.maxY == 982)
-    #expect(fixed.y == 882)
-  }
-
-  @Test func topAnchoredResizeNeverDipsBelowTheBottomMargin() {
-    let metrics = Self.notchedMetrics
-    let topCenter = MacPanelGeometry.resizedFrame(
-      current: MacRect(x: 562, y: 815, width: 388, height: 120),
-      newHeight: 5000, style: .topCenter, metrics: metrics)
-    #expect(topCenter.y == 12)
-    #expect(topCenter.height == 5000)
-    let notch = MacPanelGeometry.resizedFrame(
-      current: MacRect(x: 534, y: 862, width: 444, height: 120),
-      newHeight: 5000, style: .notch, metrics: metrics)
-    #expect(notch.y == 12)
-    #expect(notch.height == 5000)
-  }
-
-  @Test func resizeKeepsHorizontalPlacement() {
+  @Test func resizePlacementAndInvalidHeights() {
     let metrics = Self.external4K
     for style in MacPanelStyle.allCases {
       let start = MacPanelGeometry.initialFrame(style: style, metrics: metrics, height: 80)
@@ -505,9 +483,7 @@ import YapperCore
       #expect(resized.width == start.width)
       #expect(resized.height == 200)
     }
-  }
 
-  @Test func resizeIgnoresInvalidHeights() {
     let current = MacRect(x: 562, y: 24, width: 388, height: 120)
     for style in MacPanelStyle.allCases {
       for height in [0.0, -1, .nan, .infinity, -.infinity] {
@@ -520,4 +496,5 @@ import YapperCore
       }
     }
   }
+
 }
