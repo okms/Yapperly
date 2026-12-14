@@ -62,7 +62,7 @@
     private let meetingOfferCheck = NSButton(
       checkboxWithTitle: "Offer to record when a call starts", target: nil, action: nil)
     private let meetingSummaryCheck = NSButton(
-      checkboxWithTitle: "Add a summary to meeting transcripts", target: nil, action: nil)
+      checkboxWithTitle: "Add a title and summary to meeting transcripts", target: nil, action: nil)
 
     // Voice controls
     private let providerPopup = NSPopUpButton()

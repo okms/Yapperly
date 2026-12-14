@@ -430,12 +430,14 @@
       let recorder = NSFullUserName()
       let plain = MeetingTranscript.plain(lines, recorder: recorder)
 
+      var topic: String?
       var summary: String?
       var note: String?
       if let options = job.summary {
         status("Summarizing…")
         do {
-          summary = try await Client.polish(plain, options: options, key: job.summaryKey)
+          let reply = try await Client.polish(plain, options: options, key: job.summaryKey)
+          (topic, summary) = MeetingTranscript.parseSummary(reply)
         } catch {
           note = "The summary failed. " + error.localizedDescription
         }
@@ -443,11 +445,11 @@
 
       let minutes = max(1, max(myLevels.count, theirLevels.count) / 600)
       let markdown = MeetingTranscript.markdown(
-        title: MeetingTranscript.title(app: record.app),
+        title: topic ?? MeetingTranscript.title(app: record.app),
         details: [when(record.started) + " · \(minutes) min"], summary: summary, lines: lines, recorder: recorder)
       try FileManager.default.createDirectory(
         at: job.transcripts, withIntermediateDirectories: true)
-      let name = MeetingTranscript.fileName(started: record.started, app: record.app)
+      let name = MeetingTranscript.fileName(started: record.started, app: record.app, topic: topic)
       var file = job.transcripts.appendingPathComponent(name)
       var copy = 2
       while FileManager.default.fileExists(atPath: file.path) {
@@ -456,7 +458,7 @@
         copy += 1
       }
       try Data(markdown.utf8).write(to: file, options: .atomic)
-      let text = (summary.map { "Summary\n" + $0 + "\n\n" } ?? "") + plain
+      let text = [topic, summary.map { "Summary\n" + $0 }, plain].compactMap { $0 }.joined(separator: "\n\n")
       return Outcome(file: file, text: text, note: note)
     }
 

@@ -384,20 +384,50 @@ public enum MeetingTranscript {
     return app + " meeting"
   }
 
+  /// Only consume an explicit first-line title. Keep unstructured summaries intact.
+  public static func parseSummary(_ reply: String) -> (title: String?, summary: String) {
+    let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+    let parts = text.split(maxSplits: 1, whereSeparator: { $0.isNewline })
+    guard parts.count == 2, parts[0].uppercased().hasPrefix("TITLE:") else {
+      return (nil, text)
+    }
+    let summary = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+    let title = parts[0].dropFirst(6).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    guard !summary.isEmpty, title.count <= 80, title.utf8.count <= 200,
+      title.contains(where: { $0.isLetter }),
+      !["meeting", "meeting summary", "untitled", "møte"].contains(title.lowercased()),
+      title.rangeOfCharacter(from: .controlCharacters) == nil
+    else { return (nil, summary) }
+    return (title, summary)
+  }
+
   /// A file name that sorts by start time, such as `2026-12-13 14.30 Teams.md`.
-  public static func fileName(started: Date, app: String?, zone: TimeZone = .current) -> String {
+  public static func fileName(
+    started: Date, app: String?, topic: String? = nil, zone: TimeZone = .current
+  ) -> String {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = zone
     formatter.dateFormat = "yyyy-MM-dd HH.mm"
-    let words = (app ?? "").split { !($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    let words = (topic ?? app ?? "").split { !($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
     let name = words.isEmpty ? "Meeting" : words.joined(separator: " ")
-    return formatter.string(from: started) + " " + String(name.prefix(40)) + ".md"
+    return formatter.string(from: started) + " " + String(name.prefix(topic == nil ? 40 : 80)) + ".md"
   }
 
   /// Sent to the text provider only when the user turned meeting summaries on.
   public static let summaryInstruction =
-    "Summarize this meeting transcript in its original language. Give a short overview, then decisions and action items as bullet points when there are any. The recorder is labeled by name or Me. Others is a shared audio track that may include several people, even in one turn. Use a speaker’s name when clearly established, for example by a self-introduction. A name mentioned in conversation alone does not identify a speaker. Otherwise summarize the point without attribution. Avoid repeating the track label. Use only what the transcript says. Never invent names, dates or numbers."
+    """
+    Summarize this meeting transcript in its original language. Start with exactly one plain line in
+    the format TITLE: <specific topic in 3–8 words, at most 80 characters>. Name the main project,
+    decision or subject in the transcript’s language. Avoid generic labels, participant names,
+    Markdown and invented details. If there is no clear topic, omit the title line. On the following
+    lines give a short overview, then decisions and action items as bullet points when there are
+    any. The recorder is labeled by name or Me. Others is a shared audio track that may include
+    several people, even in one turn. Use a speaker’s name when clearly established, for example by
+    a self-introduction. A name mentioned in conversation alone does not identify a speaker.
+    Otherwise summarize the point without attribution. Avoid repeating the track label. Use only
+    what the transcript says. Never invent names, dates or numbers.
+    """
 }
 
 /// A meeting whose audio is still on disk: recording, waiting for transcription, or interrupted.

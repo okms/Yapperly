@@ -50,7 +50,7 @@ A small indicator shows the elapsed time. Dictation keeps working while it recor
 
 The audio stays on your Mac until the transcript is saved, and is then deleted. If the Mac restarts, the app quits or the provider fails midway, Yapperly keeps the audio and offers to transcribe it again.
 
-Under **Settings → Meetings** you can let Yapperly offer to record when a call starts, and add a summary written by your text model. Summaries send the transcript, including your account name, to the text model. Both features are off by default.
+Under **Settings → Meetings** you can let Yapperly offer to record when a call starts, and add a title and summary written by your text model. Summaries send the transcript, including your account name, to the text model. Both features are off by default.
 
 ### iPhone
 
