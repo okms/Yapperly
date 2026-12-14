@@ -2,6 +2,28 @@ import XCTest
 
 @MainActor
 final class Onboarding: XCTestCase {
+  private func openYapperlyInApps(_ settings: XCUIApplication) -> Bool {
+    let list = settings.collectionViews.firstMatch
+    let entry = list.descendants(matching: .any).matching(
+      NSPredicate(format: "label == 'Yapperly'")
+    ).firstMatch
+    guard list.cells.firstMatch.waitForExistence(timeout: 15) else { return false }
+    // Search Apps has a separate index that can lag behind the installed list.
+    // On a clean simulator Yapperly is near the bottom of the alphabetical list.
+    for _ in 0..<6 {
+      if entry.isHittable {
+        entry.tap()
+        return true
+      }
+      settings.swipeUp()
+    }
+    if entry.wait(for: \.isHittable, toEqual: true, timeout: 5) {
+      entry.tap()
+      return true
+    }
+    return false
+  }
+
   func testFirstUse() throws {
     #if targetEnvironment(simulator)
       let app = XCUIApplication()
@@ -52,46 +74,33 @@ final class Onboarding: XCTestCase {
       let keyboards = settings.descendants(matching: .any).matching(
         NSPredicate(format: "label BEGINSWITH 'Keyboards'")
       ).firstMatch
-      // Settings can open before a fresh install appears in its Apps index.
-      // Restart Settings once if even an exact search returns no app.
+      // A new install can be missing from search even when it is in the Apps list.
+      // Reopen Settings once if neither route has registered the keyboard yet.
       for attempt in 0..<2 {
+        if attempt > 0 {
+          settings.terminate()
+          app.activate()
+          XCTAssertTrue(shortcut.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        }
         shortcut.tap()
         XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 8))
         if keyboards.waitForExistence(timeout: 10) { break }
-        guard settings.buttons["General"].exists else { break }
-        // Some simulator runtimes land at the root. Exercise the documented fallback.
-        settings.swipeUp()
+        guard settings.buttons["General"].exists else { continue }
         let apps = settings.buttons["Apps"]
-        XCTAssertTrue(apps.waitForExistence(timeout: 6), settings.debugDescription)
+        if !apps.isHittable { settings.swipeUp() }
+        guard apps.wait(for: \.isHittable, toEqual: true, timeout: 6) else { continue }
         apps.tap()
-        _ = settings.collectionViews.cells.firstMatch.waitForExistence(timeout: 15)
-        let entry = settings.collectionViews.descendants(matching: .any).matching(
-          NSPredicate(format: "label == 'Yapperly'")
-        ).firstMatch
-        if !entry.isHittable {
-          let search = settings.searchFields["Search Apps"].firstMatch
-          if search.waitForExistence(timeout: 3) {
-            search.tap()
-            search.typeText("Yapperly")
-            if !entry.waitForExistence(timeout: 8), attempt == 0 {
-              settings.terminate()
-              app.activate()
-              XCTAssertTrue(shortcut.wait(for: \.isHittable, toEqual: true, timeout: 8))
-              continue
-            }
-          }
-        }
-        for _ in 0..<6 where !entry.isHittable { settings.swipeUp() }
-        XCTAssertTrue(entry.waitForExistence(timeout: 5), settings.debugDescription)
-        entry.tap()
-        break
+        guard openYapperlyInApps(settings) else { continue }
+        if keyboards.waitForExistence(timeout: 10) { break }
       }
       XCTAssertTrue(keyboards.waitForExistence(timeout: 6), settings.debugDescription)
       keyboards.tap()
-      XCTAssertTrue(
-        settings.switches.firstMatch.waitForExistence(timeout: 5), settings.debugDescription)
-      if ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "YapperlyConsentTest" {
-        settings.switches["org.yapperly.qa.Yapperly.Keyboard"].coordinate(
+      let disposable = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "YapperlyConsentTest"
+      let keyboard = disposable
+        ? settings.switches["org.yapperly.qa.Yapperly.Keyboard"] : settings.switches.firstMatch
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 8), settings.debugDescription)
+      if disposable {
+        keyboard.coordinate(
           withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)
         ).tap()
         XCTAssertTrue(

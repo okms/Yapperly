@@ -20,7 +20,7 @@ Google cleanup uses the [OpenAI-compatible chat endpoint](https://aistudio.googl
 
 ## iPhone keyboard setup
 
-The host requests its Settings page with [UIApplication.openSettingsURLString](https://developer.apple.com/documentation/uikit/uiapplication/opensettingsurlstring). It cannot set the keyboard switches. On a fresh iOS 26.5 simulator we saw the main Settings list before the first microphone request, even with a Settings bundle. Apps → Yapperly → Keyboards exposed the extension switch. Turning on Yapperly revealed Allow Full Access directly below it. Keep this fallback in the guide. The extension can check its own Full Access state. The main app remembers whether someone started a keyboard session, which does not prove access was granted.
+The host requests its Settings page with [UIApplication.openSettingsURLString](https://developer.apple.com/documentation/uikit/uiapplication/opensettingsurlstring). It cannot set the keyboard switches. On a fresh iOS 26.5 simulator we saw the main Settings list before the first microphone request, even with a Settings bundle. Apps → Yapperly → Keyboards exposed the extension switch. Turning on Yapperly revealed Allow Full Access directly below it. Keep this fallback in the guide. On a fresh CI simulator, Search Apps returned “No Results” for Yapperly. The onboarding test now browses the unfiltered Apps list and reopens Settings once if necessary. It still checks the QA keyboard switch and Allow Full Access on the disposable simulator. The extension can check its own Full Access state. The main app remembers whether someone started a keyboard session, which does not prove access was granted.
 
 ## Speech providers and keyboard behavior
 
