@@ -43,7 +43,7 @@ Cleanup sends your transcript to a text model. Choose a Google or compatible cha
 | Custom (OpenAI-compatible batch) | Sends a short preceding snippet in the multipart `prompt` field |
 | Apple On-device | Uses extracted terms locally as contextual hints (`contextualStrings` / `AnalysisContext`); nothing is uploaded |
 
-All speech routes and default cleanup instructions also include a built-in `Yapperly` spelling hint so mentions of the app name transcribe accurately even with cursor context off. Settings and first-run setup display a per-provider cursor-context indicator, and an info button (`ⓘ`) beside the toggle lists provider support.
+Speech and cleanup requests omit the built-in app-name hint. Settings and first-run setup display a per-provider cursor-context indicator, and an info button (`ⓘ`) beside the toggle lists provider support.
 
 ## Test your connection
 

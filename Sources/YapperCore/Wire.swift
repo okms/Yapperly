@@ -199,20 +199,13 @@ public enum Wire {
   static func recording(
     _ route: Route, model: String, base: String, languages: [String], pcm: Data,
     context: CursorContext? = nil,
-    includeBuiltIn: Bool = false,
     smart: Bool = true,
     encode: ((Data) -> EncodedAudio?)? = nil
   ) throws -> URLRequest {
     let id = try route.resolve(model)
     guard !route.isLocal else { throw Problem("Apple speech runs on this device.") }
-    let keyterms: [String] =
-      includeBuiltIn
-      ? CursorContext.speechKeyterms(for: context)
-      : (context?.keyterms() ?? [])
-    let promptText: String =
-      includeBuiltIn
-      ? CursorContext.speechPrompt(for: context)
-      : (context?.speechPrompt ?? "")
+    let keyterms = context?.keyterms() ?? []
+    let promptText = context?.speechPrompt ?? ""
     switch route {
     case .apple: throw Problem("Apple speech runs on this device.")
     case .live, .openAILive, .deepgramLive, .xaiLive: throw Problem("Live requires a WebSocket.")

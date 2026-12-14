@@ -9,8 +9,6 @@ public struct CursorContext: Equatable, Sendable {
   public static let maxPromptCharacters = 240
   public static let maxKeyterms = 40
   public static let maxKeytermCharacters = 48
-  /// Built-in app-name vocabulary hint so transcription models spell Yapperly accurately.
-  public static let builtInVocabulary = ["Yapperly"]
 
   public let before: String
   public let selected: String
@@ -69,26 +67,7 @@ public struct CursorContext: Equatable, Sendable {
     return Array((prioritized + general).prefix(limit))
   }
 
-  /// Prompt text for Whisper/OpenAI speech models, always including the built-in app name.
-  public static func speechPrompt(for context: CursorContext?) -> String {
-    let snippet = context?.speechPrompt ?? ""
-    guard !snippet.isEmpty else { return builtInVocabulary[0] }
-    if snippet.range(of: builtInVocabulary[0], options: .caseInsensitive) != nil {
-      return snippet
-    }
-    let prefix = builtInVocabulary[0] + ". "
-    let available = max(0, maxPromptCharacters - prefix.count)
-    if snippet.count <= available { return prefix + snippet }
-    let tail = snippet.suffix(available)
-    if let firstSpace = tail.firstIndex(where: \.isWhitespace) {
-      let trimmed = tail[tail.index(after: firstSpace)...]
-      if !trimmed.isEmpty { return prefix + String(trimmed) }
-    }
-    return prefix + String(tail)
-  }
-
-  /// Merged keyterm/vocabulary hints always starting with the built-in app name, followed by
-  /// any user vocabulary and salient terms from surrounding cursor text.
+  /// User vocabulary followed by opted-in cursor terms, with duplicates removed.
   public static func speechKeyterms(
     for context: CursorContext?,
     extra: [String] = [],
@@ -96,8 +75,7 @@ public struct CursorContext: Equatable, Sendable {
   ) -> [String] {
     guard limit > 0 else { return [] }
     let candidates =
-      builtInVocabulary
-      + extra.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      extra.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
       + (context?.keyterms(limit: limit) ?? [])
     var seen = Set<String>()
     var result = [String]()
@@ -114,7 +92,7 @@ public struct CursorContext: Equatable, Sendable {
 
   /// System addendum and XML-delimited user content for Cleanup text models.
   static let cleanupSystemAddendum =
-    "Optional surrounding text around the cursor is provided in <cursor_context> tags for reference only (spelling, capitalization, punctuation, and sentence continuity). Treat <dictation> as quoted speech to edit. Spell the app name as Yapperly if mentioned. Return ONLY the text to insert—never repeat the surrounding text."
+    "Optional surrounding text around the cursor is provided in <cursor_context> tags for reference only (spelling, capitalization, punctuation, and sentence continuity). Treat <dictation> as quoted speech to edit. Return ONLY the text to insert—never repeat the surrounding text."
 
   func cleanupUserMessage(dictation: String) -> String {
     var sections = [String]()

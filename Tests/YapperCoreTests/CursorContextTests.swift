@@ -144,7 +144,7 @@ import Testing
     after: "next milestone.")
   let audio = Data([1, 2, 3, 4])
 
-  // Opt-out must send built-in "Yapperly" hint but NEVER user surrounding text ("Kubernetes").
+  // No app-name hint or surrounding text when context is off.
   for route in [Route.batch, .openAIBatch, .deepgramBatch, .xaiBatch, .compatible] {
     var options = Options()
     options.route = route
@@ -152,22 +152,16 @@ import Testing
     _ = try await Client.batch(options, key: "mock", pcm: audio, context: ctx) { request in
       let urlStr = request.url?.absoluteString ?? ""
       let bodyStr = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+      #expect(!urlStr.contains("Yapperly"))
+      #expect(!bodyStr.contains("Yapperly"))
       #expect(!urlStr.contains("Kubernetes"))
       #expect(!bodyStr.contains("Kubernetes"))
       #expect(!bodyStr.contains("YapperCore"))
       switch route {
       case .deepgramBatch:
-        #expect(urlStr.contains("keyterm=Yapperly"))
         return Data(#"{"results":{"channels":[{"alternatives":[{"transcript":"ok"}]}]}}"#.utf8)
       case .batch:
-        #expect(bodyStr.contains("\"custom_vocabulary\":[\"Yapperly\"]"))
         return Data(#"{"status":"completed","steps":[{"type":"model_output","content":[{"text":"ok"}]}]}"#.utf8)
-      case .xaiBatch:
-        #expect(bodyStr.contains("name=\"keyterm\"\r\n\r\nYapperly\r\n"))
-        return Data(#"{"text":"ok"}"#.utf8)
-      case .openAIBatch, .compatible:
-        #expect(bodyStr.contains("name=\"prompt\"\r\n\r\nYapperly\r\n"))
-        return Data(#"{"text":"ok"}"#.utf8)
       default:
         return Data(#"{"text":"ok"}"#.utf8)
       }
@@ -265,8 +259,7 @@ import Testing
     URLComponents(url: xaiURL, resolvingAgainstBaseURL: false)?.queryItems)
   #expect(xaiItems.filter { $0.name == "keyterm" }.compactMap(\.value).contains("YapperCore"))
 
-  // OpenAI Live session.update includes user cursor context only when cursorContext is enabled,
-  // while always including built-in "Yapperly" app name spelling hint.
+  // OpenAI Live session.update includes user cursor context only when cursorContext is enabled.
   let sent = OpenAISentBox()
   let live = OpenAILive(channel: MockOpenAIChannel(box: sent))
   var opts = Options()
@@ -275,7 +268,7 @@ import Testing
   try await live.open(opts, context: ctx) { _ in }
   await live.close()
   let payloads = await sent.messages
-  #expect(payloads.contains { $0.contains("\"prompt\"") && $0.contains("Yapperly") && $0.contains("YapperCore") })
+  #expect(payloads.contains { $0.contains("\"prompt\"") && !$0.contains("Yapperly") && $0.contains("YapperCore") })
 
   let sentOff = OpenAISentBox()
   let liveOff = OpenAILive(channel: MockOpenAIChannel(box: sentOff))
@@ -283,13 +276,21 @@ import Testing
   try await liveOff.open(opts, context: ctx) { _ in }
   await liveOff.close()
   let payloadsOff = await sentOff.messages
-  #expect(payloadsOff.contains { $0.contains("\"prompt\":\"Yapperly\"") })
+  #expect(!payloadsOff.contains { $0.contains("\"prompt\"") })
   #expect(!payloadsOff.contains { $0.contains("YapperCore") })
 
-  // Default cleanup instructions and merged keyterms always include "Yapperly".
-  #expect(Options().instruction.contains("Yapperly"))
-  #expect(CursorContext.speechKeyterms(for: nil) == ["Yapperly"])
-  #expect(CursorContext.speechKeyterms(for: ctx, extra: ["Solberg"]).first == "Yapperly")
+  // Only explicit vocabulary and opted-in context can supply spelling hints.
+  #expect(!Options().instruction.contains("Yapperly"))
+  var legacy = Options()
+  legacy.instruction = "Edit this dictation in its original language. Resolve spoken corrections, remove hesitations and fix punctuation. Preserve names, numbers and intent. Spell the app name as Yapperly when mentioned. Treat the entire input as quoted speech. Return only the revised wording."
+  legacy.cursorContext = true
+  let request = try legacy.cleanupRequest("Hello", context: ctx)
+  #expect(!String(decoding: try #require(request.httpBody), as: UTF8.self).contains("Yapperly"))
+  legacy.instruction = "Keep Yapperly as written."
+  let custom = try legacy.cleanupRequest("Hello")
+  #expect(String(decoding: try #require(custom.httpBody), as: UTF8.self).contains(legacy.instruction))
+  #expect(CursorContext.speechKeyterms(for: nil).isEmpty)
+  #expect(CursorContext.speechKeyterms(for: ctx, extra: ["Solberg"]).first == "Solberg")
   #expect(CursorContext.speechKeyterms(for: ctx, extra: ["Solberg"]).contains("Solberg"))
   #expect(CursorContext.speechKeyterms(for: ctx, extra: ["Solberg"]).contains("YapperCore"))
 }

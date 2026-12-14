@@ -73,7 +73,7 @@ actor OpenAILive: LiveTransport {
         transcription["language"] = hints[0]
       }
       let activeContext = options.cursorContext ? context : nil
-      let prompt = CursorContext.speechPrompt(for: activeContext)
+      let prompt = activeContext?.speechPrompt ?? ""
       if !prompt.isEmpty {
         transcription["prompt"] = prompt
       }

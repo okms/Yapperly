@@ -113,7 +113,7 @@ actor OtherLive: LiveTransport {
       let activeContext = options.cursorContext ? context : nil
       let request = try Self.request(
         provider: selected, key: key, model: model, languages: options.languageChoices,
-        context: activeContext, includeBuiltIn: true)
+        context: activeContext)
       let task = Client.session.webSocketTask(with: request)
       connection = OtherSocket(task)
     }
@@ -305,13 +305,10 @@ actor OtherLive: LiveTransport {
 
   static func request(
     provider: Provider, key: String, model: String, languages: [String],
-    context: CursorContext? = nil, includeBuiltIn: Bool = false
+    context: CursorContext? = nil
   ) throws -> URLRequest {
     var components: URLComponents
-    let keyterms: [String] =
-      includeBuiltIn
-      ? CursorContext.speechKeyterms(for: context)
-      : (context?.keyterms() ?? [])
+    let keyterms = context?.keyterms() ?? []
     switch provider {
     case .xai:
       components = URLComponents(string: "wss://api.x.ai/v1/stt")!
