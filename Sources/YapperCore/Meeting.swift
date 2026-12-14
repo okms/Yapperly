@@ -226,16 +226,51 @@ public enum MeetingTurns {
   }
 }
 
+/// Only join consecutive turns from the same track. Leave saved turns as boundaries so
+/// recordings started on older versions can reuse every completed upload.
+public struct MeetingBatch: Sendable {
+  public let turn: MeetingTurn
+  public let slices: [Range<Int>]
+
+  public static func plan(_ turns: [MeetingTurn], known: [String: String]) -> [MeetingBatch] {
+    var batches = [MeetingBatch]()
+    for turn in turns {
+      if let last = batches.last, last.turn.speaker == turn.speaker,
+        known[turn.key] == nil, known[last.turn.key] == nil,
+        turn.frames.upperBound - last.turn.frames.lowerBound <= MeetingTurns.longestTurn
+      {
+        let combined = MeetingTurn(speaker: turn.speaker,
+          frames: last.turn.frames.lowerBound..<turn.frames.upperBound)
+        batches[batches.count - 1] = MeetingBatch(turn: combined, slices: last.slices + [turn.frames])
+      } else {
+        batches.append(MeetingBatch(turn: turn, slices: [turn.frames]))
+      }
+    }
+    return batches
+  }
+
+  public func audio(from track: Data, lead: Int) -> Data {
+    var pcm = Data()
+    for slice in slices {
+      let bytes = MeetingAudio.bytes(
+        for: (slice.lowerBound - lead)..<(slice.upperBound - lead), in: track.count)
+      guard bytes.count >= MeetingAudio.frameSamples * 2 else { continue }
+      pcm.append(PauseFilter.trim(track[bytes]))
+    }
+    return pcm
+  }
+}
+
 public enum MeetingTranscriber {
   /// Transcribes turns a few at a time and returns them in order. Every finished turn is reported
   /// with the number done so far, so a failed meeting can resume without paying for it again.
   public static func run(
     _ turns: [MeetingTurn],
     known: [String: String] = [:],
-    concurrent: Int = 3,
+    concurrent: Int = 1,
     attempts: Int = 3,
     pause: @escaping @Sendable (Int) async throws -> Void = {
-      try await Task.sleep(for: .seconds(2 * $0 * $0))
+      try await Task.sleep(for: .seconds($0))
     },
     finished: @escaping @Sendable (MeetingTurn, String, Int) async -> Void = { _, _, _ in },
     transcribe: @escaping @Sendable (MeetingTurn) async throws -> String
@@ -243,28 +278,42 @@ public enum MeetingTranscriber {
     var texts = turns.map { known[$0.key] }
     var done = texts.filter { $0 != nil }.count
     var waiting = turns.indices.filter { texts[$0] == nil }.makeIterator()
-    try await withThrowingTaskGroup(of: (Int, String).self) { group in
+    try await withThrowingTaskGroup(of: (Int, String, Bool).self) { group in
+      var paced = false
       func add() {
         guard let index = waiting.next() else { return }
         let turn = turns[index]
+        let slowStart = paced
         group.addTask {
+          if slowStart { try await pause(6) }
+          var throttled = false
           var attempt = 1
           while true {
             try Task.checkCancellation()
             do {
-              return (index, try await transcribe(turn))
+              return (index, try await transcribe(turn), throttled)
             } catch is CancellationError {
               throw CancellationError()
             } catch {
               guard attempt < attempts else { throw error }
-              try await pause(attempt)
+              switch (error as? Problem)?.reason {
+              case .quotaExhausted: throw error
+              case .rateLimited(let hint):
+                throttled = true
+                let seconds = max(10, hint ?? (60 * attempt))
+                guard seconds <= 300 else { throw error }
+                try await pause(seconds)
+              default:
+                try await pause(2 * attempt * attempt)
+              }
               attempt += 1
             }
           }
         }
       }
       for _ in 0..<max(1, concurrent) { add() }
-      while let (index, text) = try await group.next() {
+      while let (index, text, throttled) = try await group.next() {
+        paced = paced || throttled
         texts[index] = text
         done += 1
         await finished(turns[index], text, done)

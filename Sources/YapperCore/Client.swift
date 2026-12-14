@@ -43,10 +43,54 @@ public enum Client {
     switch http.statusCode {
     case 200..<300: return data
     case 401, 403: throw Problem("Access denied. Check your key and model permissions.")
-    case 429: throw Problem("Provider quota or rate limit reached.")
+    case 429:
+      throw throttle(data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
     default:
       throw Problem("Provider returned HTTP \(http.statusCode). Check the model and API endpoint.")
     }
+  }
+
+  // Keep provider response bodies private. Only classify documented error fields.
+  static func throttle(_ data: Data, retryAfter: String?, now: Date = Date()) -> Problem {
+    let body = try? JSONSerialization.jsonObject(with: data) as? Wire.Object
+    let error = body?["error"] as? Wire.Object
+    let details = error?["details"] as? [Wire.Object] ?? []
+    let violations = details.flatMap { $0["violations"] as? [Wire.Object] ?? [] }
+    if error?["code"] as? String == "insufficient_quota"
+      || error?["type"] as? String == "insufficient_quota"
+      || violations.contains(where: {
+        ($0["quotaId"] as? String)?.localizedCaseInsensitiveContains("PerDay") == true
+      })
+    {
+      return Problem("Provider quota exhausted. Check your plan or wait for a reset.",
+                     reason: .quotaExhausted)
+    }
+    var delay: Int?
+    if let value = retryAfter?.trimmingCharacters(in: .whitespacesAndNewlines) {
+      if let seconds = Int(value), seconds >= 0 {
+        delay = seconds
+      } else {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone(secondsFromGMT: 0)
+        format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let date = format.date(from: value) {
+          delay = max(0, Int(ceil(date.timeIntervalSince(now))))
+        }
+      }
+    }
+    if delay == nil {
+      for detail in details {
+        if let hint = detail["retryDelay"] as? String, hint.last == "s",
+          let seconds = Double(hint.dropLast()), (0...86400).contains(seconds)
+        {
+          delay = Int(ceil(seconds))
+          break
+        }
+      }
+    }
+    return Problem("Provider rate or quota limit reached. Try later or check your plan.",
+                   reason: .rateLimited(retryAfter: delay))
   }
 
   public static func batch(

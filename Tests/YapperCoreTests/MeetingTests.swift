@@ -317,17 +317,17 @@ private func meetingTurns(_ count: Int) -> [MeetingTurn] {
     let turns = meetingTurns(2)
     let calls = MeetingCalls()
     let parts = try await MeetingTranscriber.run(
-      turns, concurrent: 1, attempts: 3, pause: { _ in },
+      turns, concurrent: 1, attempts: 3, pause: { seconds in await calls.report("wait: \(seconds)") },
       finished: { _, text, done in await calls.report("\(done):\(text)") }
     ) { turn in
       let attempt = await calls.begin(turn)
       await calls.end()
-      if turn == turns[0], attempt < 3 { throw Problem("Provider quota or rate limit reached.") }
+      if turn == turns[0], attempt < 3 { throw Client.throttle(Data(), retryAfter: nil) }
       return "ok"
     }
     #expect(parts.map(\.1) == ["ok", "ok"])
     #expect(await calls.asked.count == 4)
-    #expect(await calls.reported == ["1:ok", "2:ok"])
+    #expect(await calls.reported == ["wait: 60", "wait: 120", "1:ok", "wait: 6", "2:ok"])
 
     let stubborn = MeetingCalls()
     await #expect(throws: Problem.self) {
@@ -345,4 +345,70 @@ private func meetingTurns(_ count: Int) -> [MeetingTurn] {
     #expect(await stubborn.reported == ["first"])
     #expect(await stubborn.asked.count == 3)
   }
+}
+
+@Test func meetingBatchesTrimSilenceWithoutCrossingSpeakersOrSavedProgress() {
+  let first = MeetingTurn(speaker: .me, frames: 0..<20)
+  let second = MeetingTurn(speaker: .me, frames: 40..<45)
+  let other = MeetingTurn(speaker: .them, frames: 48..<51)
+  let last = MeetingTurn(speaker: .me, frames: 53..<60)
+  let turns = [first, second, other, last]
+  let plan = MeetingBatch.plan(turns, known: [:])
+  #expect(plan.map(\.turn) == [MeetingTurn(speaker: .me, frames: 0..<45), other, last])
+  #expect(MeetingBatch.plan(turns, known: [second.key: ""]).map(\.turn) == turns)
+  #expect(MeetingBatch.plan(turns, known: [plan[0].turn.key: "saved"]).map(\.turn) == plan.map(\.turn))
+  let distant = MeetingTurn(speaker: .me, frames: 2990..<3010)
+  #expect(MeetingBatch.plan([first, distant], known: [:]).count == 2)
+  let frame = MeetingAudio.frameSamples * 2
+  var track = Data(repeating: 0, count: frame * 45)
+  track.replaceSubrange(0..<frame, with: Data(repeating: 5, count: frame))
+  track.replaceSubrange(frame * 20..<frame * 40, with: Data(repeating: 8, count: frame * 20))
+  track.replaceSubrange(frame * 40..<frame * 45, with: Data(repeating: 9, count: frame * 5))
+  let audio = plan[0].audio(from: track, lead: 0)
+  #expect(audio.count == frame * 10)
+  #expect(audio.first == 5 && audio.last == 9 && !audio.contains(8))
+  #expect(plan[0].audio(from: track, lead: 50).isEmpty)
+}
+
+@Test func meetingRateLimitsRespectServerHintsAndStopOnExhaustedQuota() async throws {
+  let date = "Thu, 01 Jan 1970 00:01:30 GMT"
+  #expect(Client.throttle(Data(), retryAfter: date, now: Date(timeIntervalSince1970: 0)).reason
+    == .rateLimited(retryAfter: 90))
+  let hint = Data(#"{"error":{"details":[{"retryDelay":"31.2s"}]}}"#.utf8)
+  #expect(Client.throttle(hint, retryAfter: nil).reason == .rateLimited(retryAfter: 32))
+  let calls = MeetingCalls()
+  let turns = meetingTurns(2)
+  _ = try await MeetingTranscriber.run(
+    turns, pause: { seconds in await calls.report(String(seconds)) }
+  ) { turn in
+    let attempt = await calls.begin(turn)
+    await calls.end()
+    if turn == turns[0], attempt == 1 { throw Client.throttle(Data(), retryAfter: "74") }
+    return "ok"
+  }
+  #expect(await calls.reported == ["74", "6"])
+  #expect(await calls.asked == [turns[0], turns[0], turns[1]])
+  for failure in [
+    Client.throttle(Data(#"{"error":{"code":"insufficient_quota"}}"#.utf8), retryAfter: nil),
+    Client.throttle(Data(#"{"error":{"details":[{"violations":[{"quotaId":"RequestsPerDay"}]}]}}"#.utf8), retryAfter: nil),
+    Client.throttle(Data(), retryAfter: "3600")
+  ] {
+    await #expect(throws: Problem.self) {
+      _ = try await MeetingTranscriber.run(turns, pause: { _ in Issue.record("Unexpected retry") }) {
+        _ in throw failure
+      }
+    }
+  }
+}
+
+@Test func meetingPanelStaysOnTheVisibleDisplayWhenItGrowsOrMoves() {
+  let visible = CGRect(x: -1440, y: 40, width: 1440, height: 840)
+  let size = CGSize(width: 560, height: 92)
+  for corner in [CGPoint(x: -1270, y: 64), CGPoint(x: 20, y: 920), CGPoint(x: -900, y: 0)] {
+    let frame = MacPanelGeometry.meetingFrame(size: size, corner: corner, visible: visible)
+    #expect(visible.insetBy(dx: 8, dy: 8).contains(frame))
+    #expect(frame.size == size)
+  }
+  let frame = MacPanelGeometry.meetingFrame(size: size, corner: CGPoint(x: -50, y: 800), visible: visible)
+  #expect(frame.maxX == -50 && frame.maxY == 800)
 }

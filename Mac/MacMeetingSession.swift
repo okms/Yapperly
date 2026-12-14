@@ -382,13 +382,20 @@
 
       let known = job.store.progress(for: record)
       let progress = Progress(known, store: job.store, record: record)
-      let total = turns.count
+      let batches = MeetingBatch.plan(turns, known: known)
+      let byTurn = Dictionary(uniqueKeysWithValues: batches.map { ($0.turn.key, $0) })
+      let total = batches.count
       let config = job.config
       let key = job.key
       let audio = tracks
       status("Transcribing…")
       let parts = try await MeetingTranscriber.run(
-        turns, known: known, concurrent: config.route.isLocal ? 1 : 3,
+        batches.map(\.turn), known: known, concurrent: 1,
+        pause: { seconds in
+          if seconds >= 10 { status("Provider busy · retrying in \(seconds)s") }
+          try await Task.sleep(for: .seconds(seconds))
+          if seconds >= 10 { status("Retrying transcription…") }
+        },
         finished: { turn, text, done in
           await progress.add(turn.key, text)
           status("Transcribing \(done) of \(total)")
@@ -396,11 +403,9 @@
       ) { turn in
         let track = audio[turn.speaker] ?? Data()
         let offset = leads[turn.speaker] ?? 0
-        let range = MeetingAudio.bytes(
-          for: (turn.frames.lowerBound - offset)..<(turn.frames.upperBound - offset),
-          in: track.count)
-        guard range.count >= MeetingAudio.frameSamples * 2 else { return "" }
-        let pcm = track.subdata(in: range)
+        guard let batch = byTurn[turn.key] else { throw Problem("Missing meeting audio range.") }
+        let pcm = batch.audio(from: track, lead: offset)
+        guard !pcm.isEmpty else { return "" }
         do {
           if config.route.isLocal {
             return try await MacExtrasLoader.transcribeSpeech(
@@ -604,7 +609,24 @@
 
   /// A small floating panel. It never takes focus, so dictation keeps its insertion point.
   @MainActor
-  private final class MeetingPill {
+  private final class MeetingPill: NSObject, NSWindowDelegate {
+    override init() {
+      super.init()
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(refit(_:)), name: NSApplication.didChangeScreenParametersNotification,
+        object: nil)
+    }
+
+    @objc private func refit(_ notification: Notification?) {
+      if panel?.isVisible == true { fit() }
+    }
+
+    func windowDidMove(_ notification: Notification) {
+      // Don't fight a drag across displays. Recheck after the last movement.
+      NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(refit(_:)), object: nil)
+      perform(#selector(refit(_:)), with: nil, afterDelay: 0.25)
+    }
+
     enum Lead { case none, dot, spinner }
     enum Style { case primary, stop, plain }
     struct Action {
@@ -633,6 +655,7 @@
       let panel = NSPanel(
         contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
         backing: .buffered, defer: false)
+      panel.delegate = self
       panel.colorSpace = .sRGB
       panel.hidesOnDeactivate = false
       panel.becomesKeyOnlyIfNeeded = true
@@ -796,28 +819,25 @@
       ])
       self.row = row
       let wasVisible = panel.isVisible
-      if !wasVisible {
-        let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
-        let visible = (pointer ?? NSScreen.main)?.visibleFrame ?? .zero
-        fit(corner: NSPoint(x: visible.maxX - 16, y: visible.maxY - 12))
-      } else {
-        fit(corner: NSPoint(x: panel.frame.maxX, y: panel.frame.maxY))
-      }
+      fit(initial: !wasVisible)
       panel.contentView = background
       if !wasVisible { panel.orderFrontRegardless() }
     }
 
     /// Resizes around the top right corner, so the panel stays where the user put it.
-    private func fit(corner: NSPoint? = nil) {
+    private func fit(initial: Bool = false) {
       guard let panel, let row else { return }
       let content = row.fittingSize
       let size = NSSize(
         width: content.width + Self.insets.left + Self.insets.right,
         height: content.height + Self.insets.top + Self.insets.bottom)
-      let anchor = corner ?? NSPoint(x: panel.frame.maxX, y: panel.frame.maxY)
-      let frame = NSRect(
-        x: anchor.x - ceil(size.width), y: anchor.y - ceil(size.height),
-        width: ceil(size.width), height: ceil(size.height))
+      let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+      guard let screen = (initial ? pointer : panel.screen) ?? NSScreen.main ?? pointer else { return }
+      let visible = screen.visibleFrame
+      let anchor = initial
+        ? NSPoint(x: visible.maxX - 16, y: visible.maxY - 12)
+        : NSPoint(x: panel.frame.maxX, y: panel.frame.maxY)
+      let frame = MacPanelGeometry.meetingFrame(size: size, corner: anchor, visible: visible)
       guard panel.frame != frame else { return }
       panel.setFrame(frame, display: true)
       panel.invalidateShadow()

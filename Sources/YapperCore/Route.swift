@@ -57,7 +57,10 @@ public enum Route: String, Codable, CaseIterable, Sendable {
 
 public struct Problem: LocalizedError, Sendable {
   public let errorDescription: String?
-  public enum Reason: Sendable { case noSpeech, finalTimeout, other }
+  public enum Reason: Sendable, Equatable {
+    case noSpeech, finalTimeout, other, quotaExhausted
+    case rateLimited(retryAfter: Int?)
+  }
   public let reason: Reason
   public init(_ message: String, reason: Reason = .other) {
     errorDescription = message

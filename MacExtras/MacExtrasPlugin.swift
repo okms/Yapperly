@@ -21,7 +21,7 @@ final class MacExtrasPluginImpl: NSObject, YapperlyMacExtrasPlugin {
         switch problem.reason {
         case .noSpeech: MacExtrasErrorDomain.codeNoSpeech
         case .finalTimeout: MacExtrasErrorDomain.codeFinalTimeout
-        case .other: MacExtrasErrorDomain.codeOther
+        case .other, .rateLimited, .quotaExhausted: MacExtrasErrorDomain.codeOther
         }
       return NSError(
         domain: MacExtrasErrorDomain.problem,

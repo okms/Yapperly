@@ -84,6 +84,17 @@ public struct MacScreenMetrics: Sendable, Equatable {
 }
 
 public enum MacPanelGeometry: Sendable {
+  /// Keep a dragged meeting panel on its display when a wider status replaces it.
+  public static func meetingFrame(size: CGSize, corner: CGPoint, visible: CGRect) -> CGRect {
+    let bounds = visible.insetBy(dx: 8, dy: 8)
+    let width = min(ceil(size.width), bounds.width)
+    let height = min(ceil(size.height), bounds.height)
+    return CGRect(
+      x: max(bounds.minX, min(corner.x, bounds.maxX) - width),
+      y: max(bounds.minY, min(corner.y, bounds.maxY) - height),
+      width: width, height: height)
+  }
+
   private static let defaultHeight = 56.0
   private static let edgeMargin = 12.0
 
