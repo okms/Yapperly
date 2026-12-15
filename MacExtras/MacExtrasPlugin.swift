@@ -127,6 +127,7 @@ final class MacExtrasPluginImpl: NSObject, YapperlyMacExtrasPlugin {
   func startMeetingCapture(
     systemURL: URL,
     microphoneURL: URL,
+    onLevel: @escaping @Sendable (Float) -> Void,
     onInterrupted: @escaping @Sendable (String) -> Void,
     completion: @escaping @Sendable (NSError?) -> Void
   ) {
@@ -134,7 +135,7 @@ final class MacExtrasPluginImpl: NSObject, YapperlyMacExtrasPlugin {
       completion(Self.encodeError(Problem("Meeting capture is already running.")))
       return
     }
-    let capture = MeetingCapture()
+    let capture = MeetingCapture(onLevel: onLevel)
     meetingCapture = capture
     Task {
       do {

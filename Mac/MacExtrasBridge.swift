@@ -37,6 +37,7 @@
     func startMeetingCapture(
       systemURL: URL,
       microphoneURL: URL,
+      onLevel: @escaping @Sendable (Float) -> Void,
       onInterrupted: @escaping @Sendable (String) -> Void,
       completion: @escaping @Sendable (NSError?) -> Void
     )

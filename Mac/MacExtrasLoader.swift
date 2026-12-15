@@ -120,12 +120,14 @@
     }
 
     static func startMeetingCapture(
-      system: URL, microphone: URL, onInterrupted: @escaping @Sendable (String) -> Void
+      system: URL, microphone: URL, onLevel: @escaping @Sendable (Float) -> Void,
+      onInterrupted: @escaping @Sendable (String) -> Void
     ) async throws {
       let plugin = try load()
       try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
         plugin.startMeetingCapture(
-          systemURL: system, microphoneURL: microphone, onInterrupted: onInterrupted
+          systemURL: system, microphoneURL: microphone, onLevel: onLevel,
+          onInterrupted: onInterrupted
         ) { error in
           if let error {
             continuation.resume(throwing: convertError(error))

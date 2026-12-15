@@ -11,9 +11,18 @@ import YapperCore
 final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   private(set) var isRecording = false
   private var onInterrupted: (@Sendable (String) -> Void)?
+  nonisolated let onLevel: @Sendable (Float) -> Void
+
+  init(onLevel: @escaping @Sendable (Float) -> Void) {
+    self.onLevel = onLevel
+    super.init()
+  }
 
   nonisolated private let systemAudio = MeetingTrackWriter()
   nonisolated private let microphone = MeetingTrackWriter()
+  nonisolated(unsafe) private var systemLevel: Float = 0
+  nonisolated(unsafe) private var microphoneLevel: Float = 0
+  nonisolated(unsafe) private var lastLevelUpdate: TimeInterval = 0
   private var stream: SCStream?
   private let sampleQueue = DispatchQueue(label: "app.yapperly.meeting-audio")
 
@@ -83,9 +92,22 @@ final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     _ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
     of type: SCStreamOutputType
   ) {
+    let now = ProcessInfo.processInfo.systemUptime
+    if lastLevelUpdate == 0 {
+      lastLevelUpdate = now
+    } else if now - lastLevelUpdate >= 0.05 {
+      onLevel(max(systemLevel, microphoneLevel))
+      systemLevel = 0
+      microphoneLevel = 0
+      lastLevelUpdate = now
+    }
     switch type {
-    case .audio: systemAudio.append(sampleBuffer)
-    case .microphone: microphone.append(sampleBuffer)
+    case .audio:
+      guard let level = systemAudio.append(sampleBuffer) else { return }
+      systemLevel = max(systemLevel, level)
+    case .microphone:
+      guard let level = microphone.append(sampleBuffer) else { return }
+      microphoneLevel = max(microphoneLevel, level)
     default: break
     }
   }
@@ -104,6 +126,54 @@ final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 /// Writes one track as a fragmented QuickTime file. Fragments reach the disk every few seconds, so
 /// a crash or power loss costs only the last moments.
 private final class MeetingTrackWriter: @unchecked Sendable {
+  static func level(_ sample: CMSampleBuffer) -> Float {
+    guard
+      let description = CMSampleBufferGetFormatDescription(sample),
+      let streamDescription = CMAudioFormatDescriptionGetStreamBasicDescription(description),
+      let format = AVAudioFormat(streamDescription: streamDescription),
+      let buffer = AVAudioPCMBuffer(
+        pcmFormat: format, frameCapacity: AVAudioFrameCount(CMSampleBufferGetNumSamples(sample)))
+    else { return 0 }
+
+    buffer.frameLength = AVAudioFrameCount(CMSampleBufferGetNumSamples(sample))
+    guard
+      CMSampleBufferCopyPCMDataIntoAudioBufferList(
+        sample, at: 0, frameCount: Int32(buffer.frameLength),
+        into: buffer.mutableAudioBufferList) == noErr
+    else { return 0 }
+    let frames = Int(buffer.frameLength)
+    guard frames > 0 else { return 0 }
+    var sum: Double = 0
+    var samples = 0
+    if let channels = buffer.floatChannelData {
+      for channel in 0..<Int(format.channelCount) {
+        for frame in 0..<frames {
+          let value = Double(channels[channel][frame * buffer.stride])
+          sum += value * value
+          samples += 1
+        }
+      }
+    } else if let channels = buffer.int16ChannelData {
+      for channel in 0..<Int(format.channelCount) {
+        for frame in 0..<frames {
+          let value = Double(channels[channel][frame * buffer.stride]) / Double(Int16.max)
+          sum += value * value
+          samples += 1
+        }
+      }
+    } else if let channels = buffer.int32ChannelData {
+      for channel in 0..<Int(format.channelCount) {
+        for frame in 0..<frames {
+          let value = Double(channels[channel][frame * buffer.stride]) / Double(Int32.max)
+          sum += value * value
+          samples += 1
+        }
+      }
+    }
+    guard samples > 0 else { return 0 }
+    return Float(min(1, sqrt(sum / Double(samples))))
+  }
+
   private let lock = NSLock()
   private var writer: AVAssetWriter?
   private var input: AVAssetWriterInput?
@@ -138,14 +208,14 @@ private final class MeetingTrackWriter: @unchecked Sendable {
     startedSession = false
   }
 
-  func append(_ sample: CMSampleBuffer) {
-    guard CMSampleBufferDataIsReady(sample), CMSampleBufferGetNumSamples(sample) > 0 else { return }
+  func append(_ sample: CMSampleBuffer) -> Float? {
+    guard CMSampleBufferDataIsReady(sample), CMSampleBufferGetNumSamples(sample) > 0 else { return nil }
     lock.lock()
     defer { lock.unlock() }
-    guard let writer, let input, writer.status == .writing else { return }
+    guard let writer, let input, writer.status == .writing else { return nil }
     if !startedSession {
       let first = CMSampleBufferGetPresentationTimeStamp(sample)
-      guard first.isValid else { return }
+      guard first.isValid else { return nil }
       writer.startSession(atSourceTime: first)
       startedSession = true
       // Both tracks share the capture clock. The marker puts them on one timeline later.
@@ -154,7 +224,10 @@ private final class MeetingTrackWriter: @unchecked Sendable {
           to: url.appendingPathExtension("start"), options: .atomic)
       }
     }
-    if input.isReadyForMoreMediaData { input.append(sample) }
+    guard input.isReadyForMoreMediaData else { return nil }
+    let level = Self.level(sample)
+    guard input.append(sample) else { return nil }
+    return level
   }
 
   func finish() async {
