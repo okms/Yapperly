@@ -30,7 +30,9 @@ extension Route {
 public struct MeetingTurn: Equatable, Sendable {
   public let speaker: MeetingSpeaker
   public let frames: Range<Int>
-  public init(speaker: MeetingSpeaker, frames: Range<Int>) {
+  public let voice: Int?
+  public init(speaker: MeetingSpeaker, frames: Range<Int>, voice: Int? = nil) {
+    self.voice = voice
     self.speaker = speaker
     self.frames = frames
   }
@@ -235,12 +237,12 @@ public struct MeetingBatch: Sendable {
   public static func plan(_ turns: [MeetingTurn], known: [String: String]) -> [MeetingBatch] {
     var batches = [MeetingBatch]()
     for turn in turns {
-      if let last = batches.last, last.turn.speaker == turn.speaker,
+      if let last = batches.last, last.turn.speaker == turn.speaker, last.turn.voice == turn.voice,
         known[turn.key] == nil, known[last.turn.key] == nil,
         turn.frames.upperBound - last.turn.frames.lowerBound <= MeetingTurns.longestTurn
       {
         let combined = MeetingTurn(speaker: turn.speaker,
-          frames: last.turn.frames.lowerBound..<turn.frames.upperBound)
+          frames: last.turn.frames.lowerBound..<turn.frames.upperBound, voice: turn.voice)
         batches[batches.count - 1] = MeetingBatch(turn: combined, slices: last.slices + [turn.frames])
       } else {
         batches.append(MeetingBatch(turn: turn, slices: [turn.frames]))
@@ -328,7 +330,9 @@ public struct MeetingLine: Equatable, Sendable {
   public let speaker: MeetingSpeaker
   public let seconds: Int
   public let text: String
-  public init(speaker: MeetingSpeaker, seconds: Int, text: String) {
+  public let voice: Int?
+  public init(speaker: MeetingSpeaker, seconds: Int, text: String, voice: Int? = nil) {
+    self.voice = voice
     self.speaker = speaker
     self.seconds = seconds
     self.text = text
@@ -342,6 +346,7 @@ public struct MeetingLine: Equatable, Sendable {
     {
       return String(match.1)
     }
+    if let voice { return "Speaker \(voice)" }
     return speaker.label(recorder: recorder)
   }
 }
@@ -353,12 +358,12 @@ public enum MeetingTranscript {
     for (turn, raw) in parts.sorted(by: { $0.0.frames.lowerBound < $1.0.frames.lowerBound }) {
       let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !text.isEmpty else { continue }
-      if let last = result.last, last.speaker == turn.speaker {
+      if let last = result.last, last.speaker == turn.speaker, last.voice == turn.voice {
         result[result.count - 1] = MeetingLine(
-          speaker: last.speaker, seconds: last.seconds, text: last.text + " " + text)
+          speaker: last.speaker, seconds: last.seconds, text: last.text + " " + text, voice: turn.voice)
       } else {
         result.append(
-          MeetingLine(speaker: turn.speaker, seconds: turn.frames.lowerBound / 10, text: text))
+          MeetingLine(speaker: turn.speaker, seconds: turn.frames.lowerBound / 10, text: text, voice: turn.voice))
       }
     }
     return result
@@ -472,8 +477,9 @@ public enum MeetingTranscript {
     Markdown and invented details. If there is no clear topic, omit the title line. On the following
     lines give a short overview, then decisions and action items as bullet points when there are
     any. The recorder is labeled by name or Me. Others is a shared audio track that may include
-    several people, even in one turn. Use a speaker’s name when clearly established, for example by
-    a self-introduction. A name mentioned in conversation alone does not identify a speaker.
+    several people, even in one turn. Speaker numbers are estimates within this meeting.
+    Use a speaker’s name when clearly established, for example by a self-introduction.
+    A name mentioned in conversation alone does not identify a speaker.
     Otherwise summarize the point without attribution. Avoid repeating the track label. Use only
     what the transcript says. Never invent names, dates or numbers.
     """

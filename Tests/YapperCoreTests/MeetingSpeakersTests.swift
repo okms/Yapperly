@@ -24,3 +24,12 @@ import Testing
   #expect(document.passages.first?.text == "First paragraph.\n\nSecond paragraph.")
   #expect(document.plainText().contains("A useful summary."))
 }
+
+@Test func renameNumberedVoiceKeepsOtherAndCorrectedPassages() throws {
+  let source = "# Test\n\n## Transcript\n\n**Speaker 1** · 00:01\nA\n\n**Speaker 2** · 00:03\nB\n\n**Speaker 1** · 00:06\nC\n"
+  var doc = try #require(MeetingSpeakers.parse(source))
+  doc.rename("Speaker 1", to: " Jordan ")
+  #expect(doc.passages.map(\.speaker) == ["Jordan", "Speaker 2", "Jordan"])
+  doc.rename("Speaker 2", to: " ")
+  #expect(doc.passages[1].speaker == "Speaker 2")
+}

@@ -472,3 +472,41 @@ private func meetingTurns(_ count: Int) -> [MeetingTurn] {
   #expect(label("Alex said hello.").hasPrefix("Others · "))
   #expect(label("My name is Alex. Hi, my name is Pat.").hasPrefix("Others · "))
 }
+
+@Test func diarizationKeepsVoiceIdentityAcrossTurnsAndResume() throws {
+  let remote = MeetingTurn(speaker: .them, frames: 10..<140)
+  let me = MeetingTurn(speaker: .me, frames: 145..<160)
+  let later = MeetingTurn(speaker: .them, frames: 170..<220)
+  let segments = [
+    MeetingVoice(id: "B", start: 0, end: 5),
+    MeetingVoice(id: "A", start: 5, end: 13),
+    MeetingVoice(id: "B", start: 16, end: 21),
+  ]
+  let turns = MeetingVoice.assign(segments, to: [remote, me, later], lead: 10)
+  #expect(turns.map(\.frames) == [10..<60, 60..<140, 145..<160, 170..<220])
+  #expect(turns.map(\.voice) == [1, 2, nil, 1])
+  let batches = MeetingBatch.plan(turns, known: [:])
+  #expect(batches.count == 4)
+  let lines = MeetingTranscript.lines(batches.map { ($0.turn, "Hello") })
+  let output = MeetingTranscript.markdown(title: "Test", details: [], summary: nil, lines: lines, recorder: "Alex")
+  #expect(output.contains("**Speaker 1** · 00:01"))
+  #expect(output.contains("**Speaker 2** · 00:06"))
+  #expect(output.contains("**Alex** · 00:14"))
+  #expect(output.contains("**Speaker 1** · 00:17"))
+  #expect(MeetingTranscript.plain(lines, recorder: "Alex").contains("Speaker 2 · 00:06"))
+  #expect(try JSONDecoder().decode([MeetingVoice].self, from: JSONEncoder().encode(segments)) == segments)
+  #expect(MeetingVoice.assign([], to: [remote, me], lead: 0) == [remote, me])
+}
+
+@Test func diarizationNeverDuplicatesAudioOrForcesNamesOnAmbiguousPassages() {
+  let turn = MeetingTurn(speaker: .them, frames: 0..<100)
+  let voices = [
+    MeetingVoice(id: "A", start: 0, end: 5),
+    MeetingVoice(id: "B", start: 4, end: 9),
+    MeetingVoice(id: "A", start: 8.5, end: 8.6),
+  ]
+  let result = MeetingVoice.assign(voices, to: [turn], lead: 0)
+  #expect(result.map(\.voice) == [1, 2])
+  #expect(result.flatMap(\.frames) == Array(turn.frames))
+  #expect(MeetingVoice.assign(voices, to: [turn], lead: 200) == [turn])
+}

@@ -92,6 +92,12 @@
           split.tag = index
           split.toolTip = "Assign each line to a speaker"
           top.addArrangedSubview(split)
+          if passage.speaker.wholeMatch(of: /Speaker [0-9]+/) != nil {
+            let rename = NSButton(title: "Rename throughout…", target: delegate,
+              action: #selector(EditorActions.rename(_:)))
+            rename.tag = index
+            top.addArrangedSubview(rename)
+          }
           row.addArrangedSubview(top)
           let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 620, height: 62))
           view.string = passage.text
@@ -125,9 +131,32 @@
       }
       refreshRows()
       defer {
+        delegate.onRename = nil
         delegate.onSplit = nil
         delegate.onSave = nil
         delegate.onCancel = nil
+      }
+      delegate.onRename = { index in
+        let original = document.passages[index].speaker
+        let alert = NSAlert()
+        alert.messageText = "Rename " + original + " throughout this transcript"
+        alert.informativeText = "Passages you already assigned to someone else will stay unchanged."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.placeholderString = "Speaker name"
+        field.stringValue = nameFields[index].stringValue == original ? "" : nameFields[index].stringValue
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        for i in document.passages.indices where i != index {
+          document.passages[i].speaker = nameFields[i].stringValue
+        }
+        document.rename(original, to: field.stringValue)
+        for i in document.passages.indices {
+          nameFields[i].stringValue = document.passages[i].speaker
+        }
       }
       delegate.onSplit = { index in
         guard document.passages.indices.contains(index) else { return }
@@ -210,6 +239,8 @@
   private final class EditorActions: NSObject, NSWindowDelegate {
     var onSave: (() -> Void)?
     var onCancel: (() -> Void)?
+    var onRename: ((Int) -> Void)?
+    @objc func rename(_ sender: NSButton) { onRename?(sender.tag) }
     var onSplit: ((Int) -> Void)?
     func windowShouldClose(_ sender: NSWindow) -> Bool {
       onCancel?()

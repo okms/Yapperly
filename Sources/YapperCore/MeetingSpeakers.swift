@@ -18,6 +18,14 @@ public enum MeetingSpeakers {
     public var prefix: String
     public var passages: [Passage]
 
+    public mutating func rename(_ original: String, to newName: String) {
+      let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !name.isEmpty, !name.contains(where: { $0.isNewline }) else { return }
+      for index in passages.indices where passages[index].speaker == original {
+        passages[index].speaker = name
+      }
+    }
+
     public func markdown() -> String {
       let body = passages.map { "**\($0.speaker)** · \($0.timestamp)\n\($0.text)" }
         .joined(separator: "\n\n")
