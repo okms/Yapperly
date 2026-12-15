@@ -16,6 +16,7 @@
 		0AE0F7DDA84CC07B96344C9E /* YapperCore in Frameworks */ = {isa = PBXBuildFile; productRef = BD6D692F1ED28298585908DF /* YapperCore */; };
 		0C0B8A5D288A61FFAF74B5A7 /* Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 844C014D42236759946E6459 /* Actions.swift */; };
 		0FB289ED24BFF2D4287CC8E7 /* ListeningActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0176B588421F830A3BF5207 /* ListeningActivity.swift */; };
+		18F19572D4DA44F899D64217 /* MeetingSpeakerEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 644EC14EBF531C323BFAFC65 /* MeetingSpeakerEditor.swift */; };
 		1ABF2BF5706F804F51152A22 /* Songbird.png in Resources */ = {isa = PBXBuildFile; fileRef = 74EBBD195211FFDF736345B0 /* Songbird.png */; };
 		1C97C012B1A9C7DB5284902A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E2DB21B540A7B89A4F0A8104 /* Assets.xcassets */; };
 		1D44A1B77713A08FD930EE59 /* KeyboardController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03951BAE6E41F91CA55ABDD2 /* KeyboardController.swift */; };
@@ -153,6 +154,7 @@
 		56525A2D744DB5576B75DAE8 /* Welcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Welcome.swift; sourceTree = "<group>"; };
 		61FB3F16EB347668B7B0C49B /* MacMeeting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMeeting.swift; sourceTree = "<group>"; };
 		628DB2439515132DF2B2F234 /* MicrophoneWaveform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneWaveform.swift; sourceTree = "<group>"; };
+		644EC14EBF531C323BFAFC65 /* MeetingSpeakerEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingSpeakerEditor.swift; sourceTree = "<group>"; };
 		674EFC0CB80FB68CCE86168B /* Bridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bridge.swift; sourceTree = "<group>"; };
 		6E010F9D13C546142F81511C /* MacWelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWelcomeView.swift; sourceTree = "<group>"; };
 		74EBBD195211FFDF736345B0 /* Songbird.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = Songbird.png; sourceTree = "<group>"; };
@@ -353,6 +355,7 @@
 				37EBE3FD734653C0C01577AA /* MacStudioWindow.swift */,
 				E1E6DD37454064071036948E /* MacUpdates.swift */,
 				6E010F9D13C546142F81511C /* MacWelcomeView.swift */,
+				644EC14EBF531C323BFAFC65 /* MeetingSpeakerEditor.swift */,
 				5DD1E4E8E62AAD3380AEB64A /* Resources */,
 			);
 			path = Mac;
@@ -720,6 +723,7 @@
 				427CFE3D52F82155E1CB10F9 /* MacStudioWindow.swift in Sources */,
 				D3E4E2CC04A5AF1CA4E4003B /* MacUpdates.swift in Sources */,
 				566F39968DD2A19CFA85151E /* MacWelcomeView.swift in Sources */,
+				18F19572D4DA44F899D64217 /* MeetingSpeakerEditor.swift in Sources */,
 				4F77B6D6564B451DB5E0DFE7 /* Recorder.swift in Sources */,
 				73E4D625BDF1F0BFC5C02CB4 /* WaveformRenderer.swift in Sources */,
 			);
