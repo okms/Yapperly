@@ -245,10 +245,10 @@ private func seconds(_ turn: MeetingTurn) -> ClosedRange<Double> {
   #expect(watch.update(active: [], at: 40).isEmpty)
   #expect(watch.update(active: [], at: 46) == [.ended("Teams")])
   // The same call is not offered again right away, but a later one is.
-  #expect(watch.update(active: teams, at: 50).isEmpty)
+  #expect(watch.update(active: teams, at: 50) == [.resumed("Teams")])
   #expect(watch.update(active: teams, at: 60).isEmpty)
-  #expect(watch.update(active: [], at: 70).isEmpty)
-  #expect(watch.update(active: [], at: 140).isEmpty)
+  #expect(watch.update(active: [], at: 70) == [.ended("Teams")])
+  #expect(watch.update(active: [], at: 140) == [.finished("Teams")])
   #expect(watch.update(active: teams, at: 141).isEmpty)
   #expect(watch.update(active: teams, at: 145) == [.started("Teams")])
 
@@ -423,4 +423,52 @@ private func meetingTurns(_ count: Int) -> [MeetingTurn] {
   }
   let frame = MacPanelGeometry.meetingFrame(size: size, corner: CGPoint(x: -50, y: 800), visible: visible)
   #expect(frame.maxX == -50 && frame.maxY == 800)
+}
+
+@Test func meetingEndAllowsReconnectionAndRearmsForNextCall() {
+  var watch = CallWatch(own: "org.yapperly.Yapperly")
+  let zoom: Set<String> = ["us.zoom.xos"]
+  _ = watch.update(active: zoom, at: 0)
+  #expect(watch.update(active: zoom, at: 4) == [.started("Zoom")])
+  #expect(watch.update(active: [], at: 14) == [.ended("Zoom")])
+  #expect(watch.update(active: zoom, at: 24) == [.resumed("Zoom")])
+  #expect(watch.update(active: [], at: 34) == [.ended("Zoom")])
+  #expect(watch.update(active: [], at: 54) == [.finished("Zoom")])
+  #expect(watch.update(active: zoom, at: 56).isEmpty)
+  #expect(watch.update(active: zoom, at: 60) == [.started("Zoom")])
+}
+
+@Test func teamsWindowTitleSkipsChatsAndAmbiguousMeetings() {
+  let chat = "Chat | Project updates | Microsoft Teams"
+  #expect(MeetingTranscript.teamsTitle([chat, "Microsoft Teams"]) == nil)
+  #expect(MeetingTranscript.teamsTitle([chat, "Planning | Microsoft Teams"]) == "Planning")
+  #expect(MeetingTranscript.teamsTitle(["Meeting | Budget | Microsoft Teams"]) == "Budget")
+  #expect(MeetingTranscript.teamsTitle(["A | Microsoft Teams", "B | Microsoft Teams"]) == nil)
+}
+
+@Test func movingMeetingTranscriptPreservesExistingFiles() throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let folder = root.appendingPathComponent("archive")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  let source = root.appendingPathComponent("Call.md")
+  let other = folder.appendingPathComponent("Call.md")
+  try Data("new".utf8).write(to: source)
+  try Data("existing".utf8).write(to: other)
+  let moved = try MeetingTranscript.move(source, to: folder)
+  #expect(moved.lastPathComponent == "Call 2.md")
+  #expect(try String(contentsOf: other, encoding: .utf8) == "existing")
+  #expect(try String(contentsOf: moved, encoding: .utf8) == "new")
+  #expect(!FileManager.default.fileExists(atPath: source.path))
+  #expect(try MeetingTranscript.move(moved, to: folder) == moved)
+}
+
+@Test func meetingNamesOnlyClearShortIntroductions() {
+  func label(_ text: String) -> String {
+    MeetingTranscript.plain([MeetingLine(speaker: .them, seconds: 0, text: text)], recorder: "Me")
+  }
+  #expect(label("Hi, my name is Alex Lee.").hasPrefix("Alex Lee · "))
+  #expect(label("Hei, jeg heter Kari.").hasPrefix("Kari · "))
+  #expect(label("Alex said hello.").hasPrefix("Others · "))
+  #expect(label("My name is Alex. Hi, my name is Pat.").hasPrefix("Others · "))
 }

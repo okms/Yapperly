@@ -7,7 +7,18 @@
   @MainActor
   final class MacMeetingSession {
     static let shared = MacMeetingSession()
-    static let offerKey = "meetingOffer"
+    enum Mode: Int { case manual, ask, automatic }
+    static var mode: Mode {
+      get {
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: "meetingAutoRecord") { return .automatic }
+        return defaults.bool(forKey: "meetingOffer") ? .ask : .manual
+      }
+      set {
+        UserDefaults.standard.set(newValue == .automatic, forKey: "meetingAutoRecord")
+        UserDefaults.standard.set(newValue == .ask, forKey: "meetingOffer")
+      }
+    }
     static let summaryKey = "meetingSummary"
     private static let disclosureKey = "meetingDisclosureSeen"
     /// A forgotten recording stops here. Its audio is kept until the user decides.
@@ -19,7 +30,7 @@
       case offering(app: String)
       case starting
       case recording(MeetingRecord, since: Date, hint: String?)
-      case processing(MeetingRecord, String)
+      case processing(MeetingRecord, String, Double? = nil)
       case ready(URL, text: String, note: String?)
       case kept(MeetingRecord, String)
       case notice(String)
@@ -67,10 +78,17 @@
     private var phase = Phase.idle {
       didSet {
         confirmingDiscard = false
+        if case .recording = oldValue, !isRecording {
+          linkedApp = nil
+          applyOfferSetting()
+        }
         render()
         onChange?()
       }
     }
+    private var linkedApp: String?
+    private var transcription: Task<Void, Never>?
+    private var inFlight = Set<UUID>()
     private var confirmingDiscard = false
     private var ticker: Task<Void, Never>?
     private var offerTimeout: Task<Void, Never>?
@@ -115,7 +133,7 @@
     /// The newest recording whose audio is still waiting for a transcript.
     var unfinished: MeetingRecord? {
       guard !isBusy else { return nil }
-      return store.unfinished().first
+      return store.unfinished().first { !inFlight.contains($0.id) }
     }
 
     // MARK: Launch
@@ -127,24 +145,30 @@
     }
 
     func applyOfferSetting() {
-      if UserDefaults.standard.bool(forKey: Self.offerKey) {
+      if Self.mode != .manual || linkedApp != nil {
         watcher.onEvent = { [weak self] in self?.call($0) }
         watcher.start()
       } else {
         watcher.stop()
-        if case .offering = phase { phase = .idle }
       }
+      if case .offering = phase, Self.mode != .ask { phase = .idle }
     }
 
     private func call(_ event: CallWatch.Event) {
       switch event {
       case .started(let app):
-        // A finished transcript or a notice may still be showing. A new call replaces it.
+        guard Self.mode != .manual else { return }
         switch phase {
-        case .idle, .ready, .notice: break
+        case .idle, .ready, .notice, .kept: break
+        case .processing(let record, _, _) where Self.mode == .automatic && inFlight.contains(record.id):
+          break
         default: return
         }
         guard recorder.consent.next != .provider else { return }
+        if Self.mode == .automatic {
+          start(app: app)
+          return
+        }
         phase = .offering(app: app)
         offerTimeout?.cancel()
         offerTimeout = Task { [weak self] in
@@ -156,9 +180,25 @@
         switch phase {
         case .offering(let offered) where offered == app:
           phase = .idle
-        case .recording(let record, let since, _) where record.app == app:
-          phase = .recording(record, since: since, hint: "The call seems to have ended.")
+        case .recording(let record, let since, _) where linkedApp == app:
+          if !confirmingDiscard {
+            phase = .recording(record, since: since, hint: "Call ended? Stopping in about 20 seconds.")
+          }
         default: break
+        }
+      case .resumed(let app):
+        if !confirmingDiscard, linkedApp == app, case .recording(let record, let since, _) = phase {
+          phase = .recording(record, since: since, hint: nil)
+        }
+      case .finished(let app):
+        guard linkedApp == app else { return }
+        if case .starting = phase {
+          linkedApp = nil
+        } else if confirmingDiscard {
+          linkedApp = nil
+          applyOfferSetting()
+        } else {
+          stop()
         }
       }
     }
@@ -191,6 +231,7 @@
 
     private func start(app: String?) {
       UserDefaults.standard.set(true, forKey: Self.disclosureKey)
+      linkedApp = app
       phase = .starting
       Task {
         var created: MeetingRecord?
@@ -198,18 +239,36 @@
           guard await AccessGuide.requestMicrophone() == .allowed else {
             throw Problem("Allow microphone access for Yapperly in System Settings, then try again.")
           }
-          let record = try store.create(app: app)
+          let source = app ?? MacCallWatcher.currentCall()
+          if app != nil, linkedApp == nil { throw Problem("The call ended before recording started.") }
+          linkedApp = source
+          applyOfferSetting()
+          let subject = source == "Teams" ? MacCallWatcher.teamsTitle() : nil
+          let record = try store.create(app: source, subject: subject)
           created = record
           let id = record.id
           try await MacExtrasLoader.startMeetingCapture(
-            system: store.audio(.them, for: record), microphone: store.audio(.me, for: record)
+            system: store.audio(.them, for: record), microphone: store.audio(.me, for: record),
+            onLevel: { level in
+              Task { @MainActor in
+                let session = MacMeetingSession.shared
+                guard case .recording(let active, _, _) = session.phase, active.id == id else { return }
+                session.pill.append(level)
+              }
+            }
           ) { message in
             Task { @MainActor in MacMeetingSession.shared.interrupted(id, message) }
+          }
+          if source != nil, linkedApp == nil {
+            await MacExtrasLoader.stopMeetingCapture()
+            throw Problem("The call ended before recording started.")
           }
           MacAccess.play("Tink")
           phase = .recording(record, since: Date(), hint: nil)
           startTicker()
         } catch {
+          linkedApp = nil
+          applyOfferSetting()
           if let created { try? store.remove(created) }
           phase = .notice(error.localizedDescription)
         }
@@ -262,7 +321,7 @@
     }
 
     func transcribeUnfinished() {
-      guard !isBusy, let record = store.unfinished().first else { return }
+      guard let record = unfinished else { return }
       transcribe(record)
     }
 
@@ -294,12 +353,19 @@
         phase = .kept(record, error.localizedDescription)
         return
       }
-      phase = .processing(record, "Preparing audio…")
       let id = record.id
-      Task {
+      inFlight.insert(id)
+      let previous = transcription
+      phase = .processing(record, previous == nil ? "Preparing audio…" : "Waiting to transcribe…")
+      transcription = Task {
+        await previous?.value
+        defer {
+          inFlight.remove(id)
+          if inFlight.isEmpty { transcription = nil }
+        }
         do {
-          let outcome = try await Self.run(job) { status in
-            Task { @MainActor in MacMeetingSession.shared.progress(id, status) }
+          let outcome = try await Self.run(job) { status, fraction in
+            Task { @MainActor in MacMeetingSession.shared.progress(id, status, fraction) }
           }
           // The transcript is on disk. Only now does the audio go.
           try? store.remove(record)
@@ -308,18 +374,20 @@
             recorder.original = outcome.text
             recorder.text = outcome.text
           }
+          guard case .processing(let current, _, _) = phase, current.id == id else { return }
           MacAccess.play("Glass")
           phase = .ready(outcome.file, text: outcome.text, note: outcome.note)
         } catch {
+          guard case .processing(let current, _, _) = phase, current.id == id else { return }
           MacAccess.play("Basso")
           phase = .kept(record, error.localizedDescription)
         }
       }
     }
 
-    private func progress(_ id: UUID, _ status: String) {
-      guard case .processing(let record, _) = phase, record.id == id else { return }
-      phase = .processing(record, status)
+    private func progress(_ id: UUID, _ status: String, _ fraction: Double?) {
+      guard case .processing(let record, _, let last) = phase, record.id == id else { return }
+      phase = .processing(record, status, fraction ?? last)
     }
 
     /// History keeps the words when it is on. Meeting audio is never kept.
@@ -340,7 +408,7 @@
     // MARK: Transcription
 
     nonisolated private static func run(
-      _ job: Job, status: @escaping @Sendable (String) -> Void
+      _ job: Job, status: @escaping @Sendable (String, Double?) -> Void
     ) async throws -> Outcome {
       let record = job.record
       var decoded: [URL] = []
@@ -388,17 +456,18 @@
       let config = job.config
       let key = job.key
       let audio = tracks
-      status("Transcribing…")
+      let saved = batches.filter { known[$0.turn.key] != nil }.count
+      status("Transcribing", Double(saved) / Double(total))
       let parts = try await MeetingTranscriber.run(
         batches.map(\.turn), known: known, concurrent: 1,
         pause: { seconds in
-          if seconds >= 10 { status("Provider busy · retrying in \(seconds)s") }
+          if seconds >= 10 { status("Provider busy · retrying in \(seconds)s", nil) }
           try await Task.sleep(for: .seconds(seconds))
-          if seconds >= 10 { status("Retrying transcription…") }
+          if seconds >= 10 { status("Retrying transcription…", nil) }
         },
         finished: { turn, text, done in
           await progress.add(turn.key, text)
-          status("Transcribing \(done) of \(total)")
+          status("Transcribing", Double(done) / Double(total))
         }
       ) { turn in
         let track = audio[turn.speaker] ?? Data()
@@ -434,7 +503,7 @@
       var summary: String?
       var note: String?
       if let options = job.summary {
-        status("Summarizing…")
+        status("Summarizing…", 1)
         do {
           let reply = try await Client.polish(plain, options: options, key: job.summaryKey)
           (topic, summary) = MeetingTranscript.parseSummary(reply)
@@ -443,6 +512,7 @@
         }
       }
 
+      topic = record.subject ?? topic
       let minutes = max(1, max(myLevels.count, theirLevels.count) / 600)
       let markdown = MeetingTranscript.markdown(
         title: topic ?? MeetingTranscript.title(app: record.app),
@@ -450,13 +520,7 @@
       try FileManager.default.createDirectory(
         at: job.transcripts, withIntermediateDirectories: true)
       let name = MeetingTranscript.fileName(started: record.started, app: record.app, topic: topic)
-      var file = job.transcripts.appendingPathComponent(name)
-      var copy = 2
-      while FileManager.default.fileExists(atPath: file.path) {
-        file = job.transcripts.appendingPathComponent(
-          String(name.dropLast(3)) + " \(copy).md")
-        copy += 1
-      }
+      let file = MeetingTranscript.availableFile(name, in: job.transcripts)
       try Data(markdown.utf8).write(to: file, options: .atomic)
       let text = [topic, summary.map { "Summary\n" + $0 }, plain].compactMap { $0 }.joined(separator: "\n\n")
       return Outcome(file: file, text: text, note: note)
@@ -507,6 +571,34 @@
       phase = .idle
     }
 
+    func editSpeakers(_ file: URL) {
+      if let revised = MeetingSpeakerEditor.edit(file),
+        case .ready(let current, _, let note) = phase, current == file
+      {
+        phase = .ready(file, text: revised, note: note)
+      }
+    }
+
+    private func move(_ file: URL, text: String, note: String?) {
+      let panel = NSOpenPanel()
+      panel.canChooseFiles = false
+      panel.canChooseDirectories = true
+      panel.canCreateDirectories = true
+      panel.prompt = "Move"
+      panel.message = "Choose a folder for " + file.lastPathComponent
+      NSApp.activate(ignoringOtherApps: true)
+      guard panel.runModal() == .OK, let folder = panel.url else { return }
+      do {
+        let moved = try MeetingTranscript.move(file, to: folder)
+        if case .ready(let current, _, _) = phase, current == file {
+          phase = .ready(moved, text: text, note: note)
+          pill.setTitle("Transcript moved")
+        }
+      } catch {
+        NSAlert(error: error).runModal()
+      }
+    }
+
     private func render() {
       typealias Action = MeetingPill.Action
       switch phase {
@@ -538,31 +630,37 @@
           ])
       case .starting:
         pill.show(lead: .spinner, title: "Starting meeting recording…")
-      case .recording(_, let since, let hint):
+      case .recording(let record, let since, let hint):
+        let keep = Action("Keep recording", .plain) { [weak self] in
+          guard let self else { return }
+          if hint != nil {
+            self.linkedApp = nil
+            self.applyOfferSetting()
+          }
+          self.phase = .recording(record, since: since, hint: nil)
+        }
         if confirmingDiscard {
           pill.show(
             lead: .dot, title: "Discard this recording?",
             detail: "The audio is deleted and nothing is transcribed.",
             actions: [
               Action("Discard", .stop) { [weak self] in self?.discardRecording() },
-              Action("Keep recording", .plain) { [weak self] in
-                self?.confirmingDiscard = false
-                self?.render()
-              },
+              keep,
             ])
         } else {
           pill.show(
             lead: .dot, title: Self.recordingTitle(Int(Date().timeIntervalSince(since))),
             detail: hint,
-            actions: [Action("Stop", .stop) { [weak self] in self?.stop() }],
+            actions: [Action("Stop", .stop) { [weak self] in self?.stop() }]
+              + (hint == nil ? [] : [keep]),
             closeLabel: "Discard meeting recording",
             close: { [weak self] in
               self?.confirmingDiscard = true
               self?.render()
             })
         }
-      case .processing(_, let status):
-        pill.show(lead: .spinner, title: status)
+      case .processing(_, let status, let fraction):
+        pill.show(lead: fraction == nil ? .spinner : .none, title: status, progress: fraction)
       case .ready(let file, let text, let note):
         pill.show(
           title: "Meeting transcript saved", detail: note,
@@ -571,6 +669,12 @@
             Action("Copy", .plain) { [weak self] in
               copyText(text)
               self?.pill.setTitle("Copied")
+            },
+            Action("Speakers…", .plain) { [weak self] in
+              self?.editSpeakers(file)
+            },
+            Action("Move…", .plain) { [weak self] in
+              self?.move(file, text: text, note: note)
             },
             Action("Show in Finder", .plain) {
               NSWorkspace.shared.activateFileViewerSelecting([file])
@@ -652,6 +756,11 @@
     private var row: NSStackView?
     private var titleLabel: NSTextField?
     private var spinner: MacSpinnerView?
+    private var waveform: MacWaveformView?
+
+    func append(_ level: Float) {
+      waveform?.history.append(rms: level)
+    }
 
     private func makePanel() -> NSPanel {
       let panel = NSPanel(
@@ -681,6 +790,7 @@
     func hide() {
       spinner?.stopAnimating()
       spinner = nil
+      waveform = nil
       titleLabel = nil
       row = nil
       panel?.orderOut(nil)
@@ -688,7 +798,7 @@
     }
 
     func show(
-      lead: Lead = .none, title: String, detail: String? = nil, actions: [Action] = [],
+      lead: Lead = .none, title: String, detail: String? = nil, progress: Double? = nil, actions: [Action] = [],
       closeLabel: String = "Close", close: (() -> Void)? = nil
     ) {
       let panel = self.panel ?? makePanel()
@@ -756,6 +866,17 @@
         body.heightAnchor.constraint(equalToConstant: ceil(fitted.height)).isActive = true
         text.addArrangedSubview(body)
       }
+      if let progress {
+        let bar = NSProgressIndicator()
+        bar.style = .bar
+        bar.isIndeterminate = false
+        bar.maxValue = 1
+        bar.doubleValue = progress
+        bar.controlSize = .small
+        bar.setAccessibilityLabel("Meeting transcription")
+        bar.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        text.addArrangedSubview(bar)
+      }
       row.addArrangedSubview(text)
 
       for action in actions {
@@ -807,10 +928,26 @@
       }
       // The window sizes the background. The row follows it once the frame is set.
       background.addSubview(row)
+      let extra: CGFloat = lead == .dot ? 32 : 0
+      if lead == .dot {
+        let view = waveform ?? MacWaveformView()
+        waveform = view
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.setAccessibilityLabel("Recorded audio level")
+        background.addSubview(view)
+        NSLayoutConstraint.activate([
+          view.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 6),
+          view.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+          view.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+          view.heightAnchor.constraint(equalToConstant: 26),
+        ])
+      } else {
+        waveform = nil
+      }
       let trailing = row.trailingAnchor.constraint(
         equalTo: background.trailingAnchor, constant: -Self.insets.right)
       let bottom = row.bottomAnchor.constraint(
-        equalTo: background.bottomAnchor, constant: -Self.insets.bottom)
+        equalTo: background.bottomAnchor, constant: -Self.insets.bottom - extra)
       trailing.priority = .defaultHigh
       bottom.priority = .defaultHigh
       NSLayoutConstraint.activate([
@@ -821,6 +958,7 @@
       ])
       self.row = row
       let wasVisible = panel.isVisible
+      panel.contentView = nil
       fit(initial: !wasVisible)
       panel.contentView = background
       if !wasVisible { panel.orderFrontRegardless() }
@@ -832,7 +970,7 @@
       let content = row.fittingSize
       let size = NSSize(
         width: content.width + Self.insets.left + Self.insets.right,
-        height: content.height + Self.insets.top + Self.insets.bottom)
+        height: content.height + Self.insets.top + Self.insets.bottom + (waveform == nil ? 0 : 32))
       let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
       guard let screen = (initial ? pointer : panel.screen) ?? NSScreen.main ?? pointer else { return }
       let visible = screen.visibleFrame

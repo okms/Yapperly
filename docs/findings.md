@@ -174,6 +174,12 @@ The public download follows the latest GitHub release with a Yapperly-macOS.zip 
 
 Debug versus Release and the signing certificate cannot distinguish local release builds from distribution. The app targets default to development. The TestFlight and notarized Mac archive scripts override YAPPER_BUILD_CHANNEL and verify the archived channel and revision. For local source snapshots without Git metadata, set YAPPER_REVISION to the base SHA with a trailing * for local edits.
 
+## Mac meeting mode · 2026-12-15
+
+- Core Audio input activity is a heuristic. A browser voice field can look like a call and an app may release its microphone on mute. The grace period and override reduce the risk of ending a recording early.
+- A Teams window title is best effort. No meeting roster or active speaker feed is available from the mixed audio track. Names from self-introductions apply to a single passage only. The speaker editor supports corrections and splits without fabricating more precise times.
+- Synthetic Mac UI checks exercised the recording waveform, determinate progress display and saving an edited name in a multi-passage transcript.
+
 ## Mac meeting mode · 2026-12-13
 
 - **One file per source:** a fragmented QuickTime file with two audio tracks could not be opened after an unclean exit when one track started late. Only `mdat` had reached the disk. With one fragmented file per source and a five-second fragment interval, a process that exited mid-recording left both files readable up to their last fragment, about 20 of 24 seconds in the test.

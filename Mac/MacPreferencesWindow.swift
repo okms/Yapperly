@@ -22,7 +22,7 @@
     private var playSoundEffects: Bool
     private var panelStyle: MacPanelStyle
     private var launchAtLogin: Bool
-    private var meetingOffer: Bool
+    private var meetingMode: MacMeetingSession.Mode
     private var meetingSummary: Bool
     private var message = ""
     private var failed = false
@@ -59,8 +59,7 @@
       checkboxWithTitle: "Play recording sounds", target: nil, action: nil)
     private let launchCheck = NSButton(
       checkboxWithTitle: "Launch at login", target: nil, action: nil)
-    private let meetingOfferCheck = NSButton(
-      checkboxWithTitle: "Offer to record when a call starts", target: nil, action: nil)
+    private let meetingPopup = NSPopUpButton()
     private let meetingSummaryCheck = NSButton(
       checkboxWithTitle: "Add a title and summary to meeting transcripts", target: nil, action: nil)
 
@@ -134,7 +133,7 @@
         UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
       self.panelStyle = MacAccess.panelStyle
       self.launchAtLogin = MacAccess.launchAtLogin
-      self.meetingOffer = UserDefaults.standard.bool(forKey: MacMeetingSession.offerKey)
+      self.meetingMode = MacMeetingSession.mode
       self.meetingSummary = UserDefaults.standard.bool(forKey: MacMeetingSession.summaryKey)
       (instructionScroll, instructionView) = makeLeanTextView(font: .systemFont(ofSize: 12))
 
@@ -381,12 +380,15 @@
         makeMacLabel(
           "Record meeting in the menu bar captures your microphone and your Mac’s sound, then writes a transcript with your Mac account name for the microphone and Others for Mac audio. The audio stays on this Mac until the transcript is saved and is then deleted. Get everyone’s permission first.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
-      meetingOfferCheck.target = self
-      meetingOfferCheck.action = #selector(checkboxChanged)
-      stack.addArrangedSubview(meetingOfferCheck)
+      meetingPopup.addItems(withTitles: [
+        "Record manually", "Ask before recording", "Automatically record detected meetings",
+      ])
+      meetingPopup.target = self
+      meetingPopup.action = #selector(checkboxChanged)
+      addLabeledRow("When calls start", control: meetingPopup, to: stack)
       stack.addArrangedSubview(
         makeMacLabel(
-          "Checks on this Mac which calling app holds the microphone. Nothing is recorded until you choose Record.",
+          "Detection checks microphone use in calling apps and browsers. It can miss the first 3–20 seconds or mistake other activity for a call. Automatic mode records without asking and transcribes with your selected speech provider. Detected meetings stop after 30 seconds without microphone use by the calling app unless you choose Keep recording.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
       meetingSummaryCheck.target = self
       meetingSummaryCheck.action = #selector(checkboxChanged)
@@ -567,7 +569,7 @@
       pasteCheck.state = pasteFallback ? .on : .off
       soundCheck.state = playSoundEffects ? .on : .off
       launchCheck.state = launchAtLogin ? .on : .off
-      meetingOfferCheck.state = meetingOffer ? .on : .off
+      meetingPopup.selectItem(at: meetingMode.rawValue)
       meetingSummaryCheck.state = meetingSummary ? .on : .off
 
       if let idx = Route.allCases.firstIndex(of: options.route) {
@@ -672,7 +674,7 @@
       pasteFallback = pasteCheck.state == .on
       playSoundEffects = soundCheck.state == .on
       launchAtLogin = launchCheck.state == .on
-      meetingOffer = meetingOfferCheck.state == .on
+      meetingMode = MacMeetingSession.Mode(rawValue: meetingPopup.indexOfSelectedItem) ?? .manual
       meetingSummary = meetingSummaryCheck.state == .on
     }
 
@@ -887,7 +889,7 @@
         let oldPaste = UserDefaults.standard.object(forKey: "pasteFallback") as? Bool
         let oldSounds = UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
         let oldPanelStyle = UserDefaults.standard.string(forKey: MacPanelStyle.storageKey)
-        let oldMeetingOffer = UserDefaults.standard.bool(forKey: MacMeetingSession.offerKey)
+        let oldMeetingMode = MacMeetingSession.mode
         let oldMeetingSummary = UserDefaults.standard.bool(forKey: MacMeetingSession.summaryKey)
 
         var operations: [() throws -> Void] = [
@@ -922,14 +924,14 @@
           UserDefaults.standard.set(self.pasteFallback, forKey: "pasteFallback")
           UserDefaults.standard.set(self.playSoundEffects, forKey: "playSoundEffects")
           UserDefaults.standard.set(self.panelStyle.rawValue, forKey: MacPanelStyle.storageKey)
-          UserDefaults.standard.set(self.meetingOffer, forKey: MacMeetingSession.offerKey)
+          MacMeetingSession.mode = self.meetingMode
           UserDefaults.standard.set(self.meetingSummary, forKey: MacMeetingSession.summaryKey)
         }
         rollback.append {
           UserDefaults.standard.set(oldPaste, forKey: "pasteFallback")
           UserDefaults.standard.set(oldSounds, forKey: "playSoundEffects")
           UserDefaults.standard.set(oldPanelStyle, forKey: MacPanelStyle.storageKey)
-          UserDefaults.standard.set(oldMeetingOffer, forKey: MacMeetingSession.offerKey)
+          MacMeetingSession.mode = oldMeetingMode
           UserDefaults.standard.set(oldMeetingSummary, forKey: MacMeetingSession.summaryKey)
         }
         try TransactionalCommit.run(operations: operations, rollback: rollback)

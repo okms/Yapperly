@@ -1,10 +1,11 @@
 #if os(macOS)
+  import AppKit
   import CoreAudio
   import Foundation
   import YapperCore
 
   /// Notices when a calling app holds the microphone. It reads bundle IDs from Core Audio on this
-  /// Mac and nothing else, and it runs only while the offer is turned on in Settings.
+  /// Mac while detection is enabled. Only look up a Teams window title when recording starts.
   @MainActor
   final class MacCallWatcher {
     var onEvent: ((CallWatch.Event) -> Void)?
@@ -24,12 +25,35 @@
     func stop() {
       timer?.invalidate()
       timer = nil
+      watch = CallWatch(own: Bundle.main.bundleIdentifier ?? "org.yapperly.Yapperly")
     }
 
     private func poll() {
+      guard let apps = Self.recordingApps() else { return }
       let events = watch.update(
-        active: Self.recordingApps(), at: ProcessInfo.processInfo.systemUptime)
+        active: apps, at: ProcessInfo.processInfo.systemUptime)
       for event in events { onEvent?(event) }
+    }
+
+    static func currentCall() -> String? {
+      let names = Set((recordingApps() ?? []).compactMap { CallWatch.call(for: $0)?.name })
+      return names.count == 1 ? names.first : nil
+    }
+
+    static func teamsTitle() -> String? {
+      let teams = Set(NSWorkspace.shared.runningApplications.compactMap { app -> pid_t? in
+        guard let id = app.bundleIdentifier, CallWatch.call(for: id)?.name == "Teams" else { return nil }
+        return app.processIdentifier
+      })
+      guard !teams.isEmpty,
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+          kCGNullWindowID) as? [[String: Any]]
+      else { return nil }
+      return MeetingTranscript.teamsTitle(windows.compactMap { info in
+        guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, teams.contains(pid),
+          info[kCGWindowLayer as String] as? Int == 0 else { return nil }
+        return info[kCGWindowName as String] as? String
+      })
     }
 
     private static func address(_ selector: AudioObjectPropertySelector)
@@ -41,17 +65,17 @@
     }
 
     /// Bundle IDs of the processes reading from an input device right now.
-    static func recordingApps() -> Set<String> {
+    static func recordingApps() -> Set<String>? {
       let system = AudioObjectID(kAudioObjectSystemObject)
       var list = address(kAudioHardwarePropertyProcessObjectList)
       var size: UInt32 = 0
       guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &size) == noErr, size > 0 else {
-        return []
+        return nil
       }
       var processes = [AudioObjectID](
         repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
       guard AudioObjectGetPropertyData(system, &list, 0, nil, &size, &processes) == noErr else {
-        return []
+        return nil
       }
       var result = Set<String>()
       for process in processes.prefix(Int(size) / MemoryLayout<AudioObjectID>.size) {

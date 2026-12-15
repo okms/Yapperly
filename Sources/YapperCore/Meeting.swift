@@ -333,6 +333,17 @@ public struct MeetingLine: Equatable, Sendable {
     self.seconds = seconds
     self.text = text
   }
+
+  /// A remote track may contain multiple people. Never carry a name into another passage.
+  func label(recorder: String) -> String {
+    if speaker == .them, text.count <= 100,
+      let match = text.wholeMatch(
+        of: /(?i:(?:(?:hi|hello|hei)[,!.]? )?(?:my name is|jeg heter)) (\p{Lu}[\p{L}’'-]+(?: \p{Lu}[\p{L}’'-]+){0,3})[.!]?/)
+    {
+      return String(match.1)
+    }
+    return speaker.label(recorder: recorder)
+  }
 }
 
 public enum MeetingTranscript {
@@ -361,7 +372,7 @@ public enum MeetingTranscript {
   }
 
   public static func plain(_ lines: [MeetingLine], recorder: String) -> String {
-    lines.map { "\($0.speaker.label(recorder: recorder)) · \(clock($0.seconds))\n\($0.text)" }
+    lines.map { "\($0.label(recorder: recorder)) · \(clock($0.seconds))\n\($0.text)" }
       .joined(separator: "\n\n")
   }
 
@@ -375,8 +386,46 @@ public enum MeetingTranscript {
       sections.append(summary)
     }
     sections.append("## Transcript")
-    sections += lines.map { "**\($0.speaker.label(recorder: recorder))** · \(clock($0.seconds))\n\($0.text)" }
+    sections += lines.map { "**\($0.label(recorder: recorder))** · \(clock($0.seconds))\n\($0.text)" }
     return sections.joined(separator: "\n\n") + "\n"
+  }
+
+  /// A Teams chat or channel can be visible beside the call. Ignore multi-part navigation titles.
+  public static func teamsTitle(_ titles: [String]) -> String? {
+    let candidates = Set(titles.compactMap { title -> String? in
+      var parts = title.components(separatedBy: " | ")
+      guard parts.popLast() == "Microsoft Teams" else { return nil }
+      if let first = parts.first, ["meeting", "møte", "call"].contains(first.lowercased()) {
+        parts.removeFirst()
+      }
+      guard parts.count == 1, let subject = parts.first, !subject.isEmpty,
+        subject.utf8.count <= 200, subject.rangeOfCharacter(from: .controlCharacters) == nil,
+        !["chat", "teams", "calendar", "activity", "calls", "files", "settings", "kalender",
+          "aktivitet", "anrop", "microsoft teams"].contains(subject.lowercased())
+      else { return nil }
+      return subject
+    })
+    return candidates.count == 1 ? candidates.first : nil
+  }
+
+  public static func availableFile(_ name: String, in folder: URL) -> URL {
+    let first = folder.appendingPathComponent(name)
+    var target = first
+    var copy = 2
+    while FileManager.default.fileExists(atPath: target.path) {
+      target = folder.appendingPathComponent(
+        first.deletingPathExtension().lastPathComponent + " \(copy).md")
+      copy += 1
+    }
+    return target
+  }
+
+  public static func move(_ file: URL, to folder: URL) throws -> URL {
+    if file.deletingLastPathComponent().resolvingSymlinksInPath().path
+      == folder.resolvingSymlinksInPath().path { return file }
+    let target = availableFile(file.lastPathComponent, in: folder)
+    try FileManager.default.moveItem(at: file, to: target)
+    return target
   }
 
   public static func title(app: String?) -> String {
@@ -435,6 +484,7 @@ public struct MeetingRecord: Codable, Sendable, Equatable, Identifiable {
   public let id: UUID
   public let started: Date
   public let app: String?
+  public let subject: String?
 }
 
 /// Meeting audio lives in its own folder until the transcript is safe. Then the folder is removed.
@@ -456,8 +506,8 @@ public struct MeetingStore: Sendable {
     return Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
   }
 
-  public func create(app: String?, started: Date = Date()) throws -> MeetingRecord {
-    let record = MeetingRecord(id: UUID(), started: started, app: app)
+  public func create(app: String?, subject: String? = nil, started: Date = Date()) throws -> MeetingRecord {
+    let record = MeetingRecord(id: UUID(), started: started, app: app, subject: subject)
     var location = folder(record)
     try FileManager.default.createDirectory(
       at: location, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -511,6 +561,8 @@ public struct CallWatch: Sendable {
   public enum Event: Equatable, Sendable {
     case started(String)
     case ended(String)
+    case resumed(String)
+    case finished(String)
   }
   public struct Call: Equatable, Sendable {
     public let name: String
@@ -566,7 +618,11 @@ public struct CallWatch: Sendable {
     for (name, call) in calls {
       var sighting = seen[name] ?? Sighting(first: time, last: time)
       let away = time - sighting.last
-      if away >= 60 {
+      if sighting.ended {
+        events.append(.resumed(name))
+        sighting.ended = false
+      }
+      if !sighting.offered, away >= 60 {
         sighting = Sighting(first: time, last: time)
       } else if !sighting.offered, away > 5 {
         sighting.first = time
@@ -581,7 +637,8 @@ public struct CallWatch: Sendable {
     }
     for (name, var sighting) in seen where calls[name] == nil {
       let away = time - sighting.last
-      if away >= 60 {
+      if away >= 30 {
+        if sighting.offered { events.append(.finished(name)) }
         seen[name] = nil
         continue
       }

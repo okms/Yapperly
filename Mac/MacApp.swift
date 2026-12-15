@@ -2,6 +2,7 @@
   import AppKit
   import Carbon
   import QuartzCore
+  import UniformTypeIdentifiers
   import YapperCore
 
   /// Custom `NSButtonCell` for the menu bar status item that draws our crisp vector icon directly
@@ -350,6 +351,11 @@
           keyEquivalent: "")
         item.target = self
         menu.addItem(item)
+        let editSpeakers = NSMenuItem(
+          title: "Edit transcript speakers…", action: #selector(editMeetingSpeakers),
+          keyEquivalent: "")
+        editSpeakers.target = self
+        menu.addItem(editSpeakers)
       }
 
       menu.addItem(.separator())
@@ -533,6 +539,15 @@
     }
     @objc private func showMeetingTranscripts() {
       NSWorkspace.shared.open(MacMeetingSession.shared.transcriptsFolder)
+    }
+    @objc private func editMeetingSpeakers() {
+      let panel = NSOpenPanel()
+      panel.title = "Choose a meeting transcript"
+      panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText, .plainText]
+      panel.directoryURL = MacMeetingSession.shared.transcriptsFolder
+      panel.allowsMultipleSelection = false
+      guard panel.runModal() == .OK, let file = panel.url else { return }
+      MacMeetingSession.shared.editSpeakers(file)
     }
 
     @objc private func closeActiveWindow(_ sender: Any?) {
