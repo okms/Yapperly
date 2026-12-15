@@ -510,3 +510,23 @@ private func meetingTurns(_ count: Int) -> [MeetingTurn] {
   #expect(result.flatMap(\.frames) == Array(turn.frames))
   #expect(MeetingVoice.assign(voices, to: [turn], lead: 200) == [turn])
 }
+
+@Test func backToBackMeetingsKeepBackgroundProgressAndEveryResult() {
+  var jobs = MeetingJobs<String>()
+  let first = UUID()
+  let second = UUID()
+  jobs.enqueue(first, "Preparing first")
+  jobs.update(first, "First half done")
+  #expect(jobs.current == "First half done")
+  jobs.enqueue(second, "Waiting for first")
+  #expect(jobs.current == "First half done")
+  jobs.finish(first, "First saved")
+  jobs.update(first, "Stale progress")
+  #expect(jobs.current == "Waiting for first")
+  #expect(!jobs.contains(first) && jobs.contains(second))
+  jobs.finish(second, "Second failed")
+  #expect(jobs.current == nil)
+  #expect(jobs.nextResult() == "First saved")
+  #expect(jobs.nextResult() == "Second failed")
+  #expect(jobs.nextResult() == nil)
+}

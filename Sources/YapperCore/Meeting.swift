@@ -657,3 +657,34 @@ public struct CallWatch: Sendable {
     return events.sorted { "\($0)" < "\($1)" }
   }
 }
+
+/// Transcription runs in order, independently of the microphone and the foreground controls.
+/// Keep completed results until the recording UI is free to show them.
+public struct MeetingJobs<State> {
+  private var pending: [(id: UUID, state: State)] = []
+  private var results: [State] = []
+
+  public init() {}
+  public var current: State? { pending.first?.state }
+  public func contains(_ id: UUID) -> Bool { pending.contains { $0.id == id } }
+  public func state(for id: UUID) -> State? { pending.first { $0.id == id }?.state }
+
+  public mutating func enqueue(_ id: UUID, _ state: State) {
+    pending.append((id, state))
+  }
+
+  public mutating func update(_ id: UUID, _ state: State) {
+    guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
+    pending[index].state = state
+  }
+
+  public mutating func finish(_ id: UUID, _ state: State) {
+    guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
+    pending.remove(at: index)
+    results.append(state)
+  }
+
+  public mutating func nextResult() -> State? {
+    results.isEmpty ? nil : results.removeFirst()
+  }
+}

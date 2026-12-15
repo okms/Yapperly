@@ -48,6 +48,8 @@ Choose **Record meeting** from Yapperly’s menu bar icon. Yapperly records your
 
 The indicator shows elapsed time and separate waveforms for the **Mic** and **Mac** tracks. Press **Stop** to transcribe. Yapperly labels the microphone with your Mac account name and distinguishes remote voices as **Speaker 1**, **Speaker 2** and so on. Choose **Speakers** to correct individual passages or **Rename throughout** to name a numbered voice across the transcript. Open or copy it from the indicator, or choose **Meeting transcripts** in the menu bar to see all of them.
 
+For back-to-back meetings, choose **Record new meeting** on the progress panel or in the menu bar. Transcription continues in the background. When the new recording stops, its transcript joins the queue.
+
 The audio stays on your Mac until the transcript is saved, and is then deleted. If the Mac restarts, the app quits or the provider fails midway, Yapperly keeps the audio and offers to transcribe it again.
 
 Under **Settings → Meetings**, **Distinguish remote speakers on this Mac** is on by default. It downloads a model once, then analyzes the Mac audio locally. Speaker changes may increase the number of requests to your selected transcription provider. Very brief or overlapping speech can be misattributed. Without usable speaker information, remote voices appear as **Others**.

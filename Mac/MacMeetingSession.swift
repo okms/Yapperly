@@ -34,6 +34,7 @@
       case offering(app: String)
       case starting
       case recording(MeetingRecord, since: Date, hint: String?)
+      case finishing(String)
       case processing(MeetingRecord, String, Double? = nil)
       case ready(URL, text: String, note: String?)
       case kept(MeetingRecord, String)
@@ -93,7 +94,7 @@
     }
     private var linkedApp: String?
     private var transcription: Task<Void, Never>?
-    private var inFlight = Set<UUID>()
+    private var jobs = MeetingJobs<Phase>()
     private var confirmingDiscard = false
     private var ticker: Task<Void, Never>?
     private var offerTimeout: Task<Void, Never>?
@@ -114,7 +115,7 @@
     }
     var isBusy: Bool {
       switch phase {
-      case .starting, .recording, .processing: true
+      case .starting, .recording, .finishing, .processing: true
       default: false
       }
     }
@@ -122,13 +123,14 @@
       switch phase {
       case .recording: "Stop meeting and transcribe"
       case .starting: "Starting meeting recording…"
-      case .processing: "Transcribing meeting…"
+      case .finishing: "Finishing recording…"
+      case .processing: "Record new meeting"
       default: "Record meeting"
       }
     }
     var menuEnabled: Bool {
       switch phase {
-      case .starting, .processing: false
+      case .starting, .finishing: false
       default: true
       }
     }
@@ -138,7 +140,7 @@
     /// The newest recording whose audio is still waiting for a transcript.
     var unfinished: MeetingRecord? {
       guard !isBusy else { return nil }
-      return store.unfinished().first { !inFlight.contains($0.id) }
+      return store.unfinished().first { !jobs.contains($0.id) }
     }
 
     // MARK: Launch
@@ -156,7 +158,7 @@
       } else {
         watcher.stop()
       }
-      if case .offering = phase, Self.mode != .ask { phase = .idle }
+      if case .offering = phase, Self.mode != .ask { showBackgroundWork() }
     }
 
     private func call(_ event: CallWatch.Event) {
@@ -164,9 +166,7 @@
       case .started(let app):
         guard Self.mode != .manual else { return }
         switch phase {
-        case .idle, .ready, .notice, .kept: break
-        case .processing(let record, _, _) where Self.mode == .automatic && inFlight.contains(record.id):
-          break
+        case .idle, .ready, .notice, .kept, .processing: break
         default: return
         }
         guard recorder.consent.next != .provider else { return }
@@ -179,12 +179,12 @@
         offerTimeout = Task { [weak self] in
           try? await Task.sleep(for: .seconds(20))
           guard !Task.isCancelled, let self, case .offering = self.phase else { return }
-          self.phase = .idle
+          self.showBackgroundWork()
         }
       case .ended(let app):
         switch phase {
         case .offering(let offered) where offered == app:
-          phase = .idle
+          showBackgroundWork()
         case .recording(let record, let since, _) where linkedApp == app:
           if !confirmingDiscard {
             phase = .recording(record, since: since, hint: "Call ended? Stopping in about 20 seconds.")
@@ -213,7 +213,7 @@
     func toggle() {
       switch phase {
       case .recording: stop()
-      case .starting, .processing: break
+      case .starting, .finishing: break
       default: begin(app: nil)
       }
     }
@@ -222,7 +222,7 @@
       offerTimeout?.cancel()
       recorder.refreshAccess()
       guard recorder.consent.next != .provider else {
-        phase = .idle
+        showBackgroundWork()
         recorder.showingSetup = true
         showSetup?()
         return
@@ -283,7 +283,7 @@
     func stop() {
       guard case .recording(let record, _, _) = phase else { return }
       ticker?.cancel()
-      phase = .processing(record, "Finishing recording…")
+      phase = .finishing("Finishing recording…")
       Task {
         await MacExtrasLoader.stopMeetingCapture()
         transcribe(record)
@@ -296,7 +296,7 @@
       ticker?.cancel()
       MacAccess.play("Basso")
       recorder.notice = message
-      phase = .processing(record, "Recording stopped early…")
+      phase = .finishing("Recording stopped early…")
       Task {
         await MacExtrasLoader.stopMeetingCapture()
         transcribe(record)
@@ -306,7 +306,7 @@
     private func stopAtLimit() {
       guard case .recording(let record, _, _) = phase else { return }
       ticker?.cancel()
-      phase = .processing(record, "Finishing recording…")
+      phase = .finishing("Finishing recording…")
       Task {
         await MacExtrasLoader.stopMeetingCapture()
         MacAccess.play("Basso")
@@ -317,11 +317,11 @@
     private func discardRecording() {
       guard case .recording(let record, _, _) = phase else { return }
       ticker?.cancel()
-      phase = .processing(record, "Discarding…")
+      phase = .finishing("Discarding…")
       Task {
         await MacExtrasLoader.stopMeetingCapture()
         try? store.remove(record)
-        phase = .idle
+        showBackgroundWork()
       }
     }
 
@@ -360,15 +360,12 @@
         return
       }
       let id = record.id
-      inFlight.insert(id)
+      guard !jobs.contains(id) else { return }
       let previous = transcription
-      phase = .processing(record, previous == nil ? "Preparing audio…" : "Waiting to transcribe…")
+      jobs.enqueue(id, .processing(record, "Preparing audio…"))
+      showBackgroundWork()
       transcription = Task {
         await previous?.value
-        defer {
-          inFlight.remove(id)
-          if inFlight.isEmpty { transcription = nil }
-        }
         do {
           let outcome = try await Self.run(job) { status, fraction in
             Task { @MainActor in MacMeetingSession.shared.progress(id, status, fraction) }
@@ -380,20 +377,31 @@
             recorder.original = outcome.text
             recorder.text = outcome.text
           }
-          guard case .processing(let current, _, _) = phase, current.id == id else { return }
-          MacAccess.play("Glass")
-          phase = .ready(outcome.file, text: outcome.text, note: outcome.note)
+          jobs.finish(id, .ready(outcome.file, text: outcome.text, note: outcome.note))
         } catch {
-          guard case .processing(let current, _, _) = phase, current.id == id else { return }
-          MacAccess.play("Basso")
-          phase = .kept(record, error.localizedDescription)
+          jobs.finish(id, .kept(record, error.localizedDescription))
+        }
+        if jobs.current == nil { transcription = nil }
+        // Never replace an offer, a live recording or its discard confirmation.
+        if case .processing = phase {
+          showBackgroundWork()
+          switch phase {
+          case .ready: MacAccess.play("Glass")
+          case .kept: MacAccess.play("Basso")
+          default: break
+          }
         }
       }
     }
 
+    private func showBackgroundWork() {
+      phase = jobs.current ?? jobs.nextResult() ?? .idle
+    }
+
     private func progress(_ id: UUID, _ status: String, _ fraction: Double?) {
-      guard case .processing(let record, _, let last) = phase, record.id == id else { return }
-      phase = .processing(record, status, fraction ?? last)
+      guard case .processing(let record, _, let last) = jobs.state(for: id) else { return }
+      jobs.update(id, .processing(record, status, fraction ?? last))
+      if case .processing = phase { showBackgroundWork() }
     }
 
     /// History keeps the words when it is on. Meeting audio is never kept.
@@ -595,7 +603,7 @@
 
     private func discard(_ record: MeetingRecord) {
       try? store.remove(record)
-      phase = .idle
+      showBackgroundWork()
     }
 
     func editSpeakers(_ file: URL) {
@@ -636,7 +644,7 @@
           title: "Record this meeting?", detail: disclosure,
           actions: [
             Action("Record", .primary) { [weak self] in self?.start(app: app) },
-            Action("Cancel", .plain) { [weak self] in self?.phase = .idle },
+            Action("Cancel", .plain) { [weak self] in self?.showBackgroundWork() },
           ])
       case .offering(let app):
         let seen = UserDefaults.standard.bool(forKey: Self.disclosureKey)
@@ -652,7 +660,7 @@
             },
             Action("Not now", .plain) { [weak self] in
               self?.offerTimeout?.cancel()
-              self?.phase = .idle
+              self?.showBackgroundWork()
             },
           ])
       case .starting:
@@ -686,11 +694,16 @@
               self?.render()
             })
         }
+      case .finishing(let status):
+        pill.show(lead: .spinner, title: status)
       case .processing(_, let status, let fraction):
-        pill.show(lead: fraction == nil ? .spinner : .none, title: status, progress: fraction)
+        pill.show(
+          lead: fraction == nil ? .spinner : .none, title: status, progress: fraction,
+          actions: [Action("Record new meeting", .plain) { [weak self] in self?.toggle() }])
       case .ready(let file, let text, let note):
         pill.show(
-          title: "Meeting transcript saved", detail: note,
+          title: "Meeting transcript saved",
+          detail: [file.lastPathComponent, note].compactMap { $0 }.joined(separator: "\n"),
           actions: [
             Action("Open", .primary) { NSWorkspace.shared.open(file) },
             Action("Copy", .plain) { [weak self] in
@@ -707,7 +720,7 @@
               NSWorkspace.shared.activateFileViewerSelecting([file])
             },
           ],
-          closeLabel: "Close", close: { [weak self] in self?.phase = .idle })
+          closeLabel: "Close", close: { [weak self] in self?.showBackgroundWork() })
       case .kept(let record, let message):
         if confirmingDiscard {
           pill.show(
@@ -730,12 +743,12 @@
                 self?.render()
               },
             ],
-            closeLabel: "Later", close: { [weak self] in self?.phase = .idle })
+            closeLabel: "Later", close: { [weak self] in self?.showBackgroundWork() })
         }
       case .notice(let message):
         pill.show(
           title: "Meeting recording", detail: message,
-          closeLabel: "Close", close: { [weak self] in self?.phase = .idle })
+          closeLabel: "Close", close: { [weak self] in self?.showBackgroundWork() })
       }
     }
   }

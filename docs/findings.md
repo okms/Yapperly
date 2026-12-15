@@ -176,6 +176,8 @@ Debug versus Release and the signing certificate cannot distinguish local releas
 
 ## Mac meeting mode · 2026-12-15
 
+- Closing the recording stream briefly occupies the recorder. Decoding, diarization, transcription and summary work use saved files and can run while another meeting records. Separate queued progress and results keep old callbacks from replacing a new meeting’s controls.
+
 - A single maximum hid quieter microphone activity under system sound. The two meters now read independent PCM levels from recorded buffers. Synthetic mono Int16 and both interleaved and planar stereo Float32 buffers produced the expected RMS. The meeting scale renders signals below the dictation meter’s 0.002 cutoff.
 - A local synthetic test with two alternating system voices produced three segments in A/B/A order through the built Mac plug-in. This checks repeated voice grouping, not accuracy on live calls. The Core ML model cache occupied about 22 MB on this Mac. Numbered voices are scoped to one recording, with no identity matching across calls.
 
