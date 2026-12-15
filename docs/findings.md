@@ -184,3 +184,7 @@ Debug versus Release and the signing certificate cannot distinguish local releas
 - **Meeting rate limits:** HTTP 429 alone does not distinguish short request bursts from exhausted quota. Shortening silence reduces audio volume, while batching consecutive turns reduces request count without combining speakers. Saved turns remain separate to keep older recordings resumable.
 - **Call detection:** Core Audio process objects report which processes read from an input device. Calling apps often capture in helper processes, so known apps are matched by bundle ID prefix. Browsers and chat apps need a longer hold than calling apps because dictation fields and voice notes open the microphone briefly.
 - **Still assumed:** ScreenCaptureKit capture, the permission prompts and provider transcription of short turns were not exercised by automated checks.
+
+## iOS keyboard waveform
+
+At 0.005 RMS the standard curve gives a 2.1-point bar in the 16-point keyboard meter, comparable to the rounded baseline dot. The keyboard curve gives 6 points at the same input and keeps the 0.002 noise floor. Only the display uses this curve.

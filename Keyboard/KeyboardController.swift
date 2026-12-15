@@ -854,7 +854,7 @@ import YapperCore
   private var history = MicrophoneHistory()
 
   func receive(rms: Float) {
-    history.append(rms: rms)
+    history.append(rms: rms, scale: .keyboard)
     if isHidden { isHidden = false }
     setNeedsDisplay()
   }

@@ -15,10 +15,22 @@ public struct MicrophoneHistory: Sendable {
 
   public mutating func reset() { self = Self() }
 
-  public mutating func append(rms: Float) {
+  public enum DisplayScale: Sendable {
+    case standard, keyboard
+  }
+
+  public mutating func append(rms: Float, scale: DisplayScale = .standard) {
     guard rms.isFinite, rms >= 0 else { return }
     // Compress the dynamic range so quiet speech is visible above a low noise floor.
-    let height = min(1, sqrt(max(0, rms - 0.002)) * 2.4)
+    let signal = max(0, rms - 0.002)
+    let height: Float
+    switch scale {
+    case .standard:
+      height = min(1, sqrt(signal) * 2.4)
+    case .keyboard:
+      // Reach half the 16-point meter at 0.008 RMS, then ease toward full height.
+      height = sqrt(signal / (signal + 0.018))
+    }
     if height > 0 { hadSignal = true }
     bars.removeFirst()
     bars.append(height)

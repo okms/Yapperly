@@ -118,3 +118,16 @@ import AVFoundation
   #expect(burstStandard == Data(expectedPrefix) + loud)
   #expect(burstPrecomputed == burstStandard)
 }
+
+@Test func keyboardWaveformMakesQuietSpeechVisible() {
+  var history = MicrophoneHistory()
+  for level: Float in [0, 0.002, 0.005, 0.01, 0.03, 0.1, 1] {
+    history.append(rms: level, scale: .keyboard)
+  }
+  let bars = Array(history.bars.suffix(7))
+  #expect(bars[0] == 0 && bars[1] == 0)
+  #expect(bars[2] * 16 >= 5)
+  #expect(bars[3] * 16 >= 8)
+  #expect(bars[3] < bars[4] && bars[4] < bars[5])
+  #expect(bars[5] < bars[6] && bars[6] <= 1)
+}
