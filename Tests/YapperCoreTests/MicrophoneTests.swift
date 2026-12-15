@@ -147,3 +147,26 @@ import AVFoundation
 }
 
 #endif
+
+@Test func meetingMeterReadsPacked24BitStereoAndPaddedMicrophones() {
+  // Two signed 24-bit samples (+0.25, -0.25) in a 6-byte USB microphone frame.
+  let stereo: [UInt8] = [0, 0, 0x20, 0, 0, 0xe0]
+  for (bytes, stride, offset) in [
+    (stereo, 3, 0),
+    ([0, 0, 0x20, 0, 0, 0, 0xe0, 0xff], 4, 0),
+    ([0, 0, 0, 0x20, 0, 0, 0, 0xe0], 4, 1),
+  ] {
+    let rms = bytes.withUnsafeBytes {
+      MeetingAudio.rms24($0, stride: stride, offset: offset, bigEndian: false)
+    }
+    #expect(abs(rms - 0.25) < 0.00001)
+  }
+  let bigEndian = Array(stereo.reversed()).withUnsafeBytes {
+    MeetingAudio.rms24($0, stride: 3, offset: 0, bigEndian: true)
+  }
+  #expect(abs(bigEndian - 0.25) < 0.00001)
+  let silent = [UInt8](repeating: 0, count: 7).withUnsafeBytes {
+    MeetingAudio.rms24($0, stride: 3, offset: 0, bigEndian: false)
+  }
+  #expect(silent == 0)
+}

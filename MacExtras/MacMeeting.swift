@@ -28,7 +28,7 @@ final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
   func start(
     system: URL, microphone micURL: URL, onInterrupted: @escaping @Sendable (String) -> Void
-  ) async throws {
+  ) async throws -> String {
     guard !isRecording, stream == nil else { throw Problem("Meeting capture is already running.") }
     guard #available(macOS 15.0, *) else {
       throw Problem("Meeting capture needs macOS 15 or later.")
@@ -46,6 +46,9 @@ final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
       throw Problem("No display is available for system audio capture.")
     }
 
+    guard let device = AVCaptureDevice.default(for: .audio) else {
+      throw Problem("No microphone is available. Check Sound settings and try again.")
+    }
     try systemAudio.prepare(system)
     try microphone.prepare(micURL)
 
@@ -58,6 +61,7 @@ final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     configuration.capturesAudio = true
     configuration.excludesCurrentProcessAudio = true
     configuration.captureMicrophone = true
+    configuration.microphoneCaptureDeviceID = device.uniqueID
     configuration.sampleRate = 48_000
     configuration.channelCount = 2
 
@@ -69,6 +73,7 @@ final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
       stream = capture
       self.onInterrupted = onInterrupted
       isRecording = true
+      return device.localizedName
     } catch {
       systemAudio.discard()
       microphone.discard()
@@ -132,14 +137,28 @@ private final class MeetingTrackWriter: @unchecked Sendable {
       format.mFormatID == kAudioFormatLinearPCM
     else { return 0 }
     let floating = format.mFormatFlags & kAudioFormatFlagIsFloat != 0
-    let bytes = Int(format.mBitsPerChannel / 8)
-    guard bytes == 4 || (!floating && bytes == 2) else { return 0 }
+    let planar = format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
+    let channels = planar ? 1 : max(1, Int(format.mChannelsPerFrame))
+    let bytes = Int(format.mBytesPerFrame) / channels
+    let pcm24 = !floating && format.mBitsPerChannel == 24
+    guard (pcm24 && (3...4).contains(bytes)) || bytes == 4 || (!floating && bytes == 2)
+    else { return 0 }
     return (try? sample.withAudioBufferList { buffers, _ -> Float in
       var sum = 0.0
       var count = 0
       for buffer in buffers {
         guard let data = buffer.mData else { continue }
         let samples = Int(buffer.mDataByteSize) / bytes
+        if pcm24 {
+          let bigEndian = format.mFormatFlags & kAudioFormatFlagIsBigEndian != 0
+          let high = format.mFormatFlags & kAudioFormatFlagIsAlignedHigh != 0
+          let rms = MeetingAudio.rms24(
+            UnsafeRawBufferPointer(start: data, count: Int(buffer.mDataByteSize)),
+            stride: bytes, offset: high == bigEndian ? 0 : bytes - 3, bigEndian: bigEndian)
+          sum += rms * rms * Double(samples)
+          count += samples
+          continue
+        }
         for index in 0..<samples {
           let offset = index * bytes
           let value: Double

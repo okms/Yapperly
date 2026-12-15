@@ -43,7 +43,7 @@
       microphoneURL: URL,
       onLevel: @escaping @Sendable (Float, Float) -> Void,
       onInterrupted: @escaping @Sendable (String) -> Void,
-      completion: @escaping @Sendable (NSError?) -> Void
+      completion: @escaping @Sendable (String?, NSError?) -> Void
     )
     func stopMeetingCapture(completion: @escaping @Sendable () -> Void)
 

@@ -129,22 +129,22 @@ final class MacExtrasPluginImpl: NSObject, YapperlyMacExtrasPlugin {
     microphoneURL: URL,
     onLevel: @escaping @Sendable (Float, Float) -> Void,
     onInterrupted: @escaping @Sendable (String) -> Void,
-    completion: @escaping @Sendable (NSError?) -> Void
+    completion: @escaping @Sendable (String?, NSError?) -> Void
   ) {
     guard meetingCapture?.isRecording != true else {
-      completion(Self.encodeError(Problem("Meeting capture is already running.")))
+      completion(nil, Self.encodeError(Problem("Meeting capture is already running.")))
       return
     }
     let capture = MeetingCapture(onLevel: onLevel)
     meetingCapture = capture
     Task {
       do {
-        try await capture.start(
+        let deviceName = try await capture.start(
           system: systemURL, microphone: microphoneURL, onInterrupted: onInterrupted)
-        completion(nil)
+        completion(deviceName, nil)
       } catch {
         self.meetingCapture = nil
-        completion(Self.encodeError(error))
+        completion(nil, Self.encodeError(error))
       }
     }
   }

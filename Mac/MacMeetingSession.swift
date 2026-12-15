@@ -86,6 +86,7 @@
         confirmingDiscard = false
         if case .recording = oldValue, !isRecording {
           linkedApp = nil
+          microphoneName = nil
           applyOfferSetting()
         }
         render()
@@ -93,6 +94,7 @@
       }
     }
     private var linkedApp: String?
+    private var microphoneName: String?
     private var transcription: Task<Void, Never>?
     private var jobs = MeetingJobs<Phase>()
     private var confirmingDiscard = false
@@ -252,7 +254,7 @@
           let record = try store.create(app: source, subject: subject)
           created = record
           let id = record.id
-          try await MacExtrasLoader.startMeetingCapture(
+          microphoneName = try await MacExtrasLoader.startMeetingCapture(
             system: store.audio(.them, for: record), microphone: store.audio(.me, for: record),
             onLevel: { mic, system in
               Task { @MainActor in
@@ -685,7 +687,7 @@
         } else {
           pill.show(
             lead: .dot, title: Self.recordingTitle(Int(Date().timeIntervalSince(since))),
-            detail: hint,
+            detail: [microphoneName.map { "Mic · " + $0 }, hint].compactMap { $0 }.joined(separator: " · "),
             actions: [Action("Stop", .stop) { [weak self] in self?.stop() }]
               + (hint == nil ? [] : [keep]),
             closeLabel: "Discard meeting recording",

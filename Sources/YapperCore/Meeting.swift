@@ -45,6 +45,26 @@ public enum MeetingAudio {
   public static let frameSamples = 1_600
   private static let frameBytes = frameSamples * 2
 
+  /// Signed 24-bit PCM can be packed in three bytes or aligned within a four-byte slot.
+  /// Read just the three significant bytes, including the last sample of an unaligned buffer.
+  public static func rms24(
+    _ bytes: UnsafeRawBufferPointer, stride: Int, offset: Int, bigEndian: Bool
+  ) -> Double {
+    guard (3...4).contains(stride), (0...(stride - 3)).contains(offset) else { return 0 }
+    let count = bytes.count / stride
+    guard count > 0 else { return 0 }
+    var energy = 0.0
+    for sample in 0..<count {
+      let i = sample * stride + offset
+      let low = Int32(bytes[i + (bigEndian ? 2 : 0)])
+      let middle = Int32(bytes[i + 1]) << 8
+      let high = Int32(Int8(bitPattern: bytes[i + (bigEndian ? 0 : 2)])) << 16
+      let value = Double(high | middle | low) / 8_388_608
+      energy += value * value
+    }
+    return (energy / Double(count)).squareRoot()
+  }
+
   /// Signal level per 100 ms of 16-bit PCM, from 0 to 1. A trailing partial frame counts.
   public static func levels(_ pcm: Data) -> [Float] {
     let samples = pcm.count / 2
