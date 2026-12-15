@@ -131,3 +131,19 @@ import AVFoundation
   #expect(bars[3] < bars[4] && bars[4] < bars[5])
   #expect(bars[5] < bars[6] && bars[6] <= 1)
 }
+
+#if os(macOS)
+@Test func meetingWaveformShowsQuietMicrophoneSignalAndBoundsLoudAudio() {
+  var history = MicrophoneHistory()
+  for level: Float in [0, 0.001, 0.003, 0.008, 0.02, 0.1, 0.8] {
+    history.append(rms: level, scale: .meeting)
+  }
+  let bars = Array(history.bars.suffix(7))
+  #expect(bars[0] == 0)
+  #expect(bars[1] > 0)
+  #expect(bars[1] < bars[2] && bars[2] < bars[3])
+  #expect(bars[3] < bars[4] && bars[4] < bars[5])
+  #expect(bars[5] < bars[6] && bars[6] <= 1)
+}
+
+#endif

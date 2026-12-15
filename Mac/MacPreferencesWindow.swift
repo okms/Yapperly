@@ -23,6 +23,7 @@
     private var panelStyle: MacPanelStyle
     private var launchAtLogin: Bool
     private var meetingMode: MacMeetingSession.Mode
+    private var meetingVoices = MacMeetingSession.identifyVoices
     private var meetingSummary: Bool
     private var message = ""
     private var failed = false
@@ -60,6 +61,8 @@
     private let launchCheck = NSButton(
       checkboxWithTitle: "Launch at login", target: nil, action: nil)
     private let meetingPopup = NSPopUpButton()
+    private let meetingVoicesCheck = NSButton(
+      checkboxWithTitle: "Distinguish remote speakers on this Mac", target: nil, action: nil)
     private let meetingSummaryCheck = NSButton(
       checkboxWithTitle: "Add a title and summary to meeting transcripts", target: nil, action: nil)
 
@@ -390,6 +393,13 @@
         makeMacLabel(
           "Detection checks microphone use in calling apps and browsers. It can miss the first 3–20 seconds or mistake other activity for a call. Automatic mode records without asking and transcribes with your selected speech provider. Detected meetings stop after 30 seconds without microphone use by the calling app unless you choose Keep recording.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+      meetingVoicesCheck.target = self
+      meetingVoicesCheck.action = #selector(checkboxChanged)
+      stack.addArrangedSubview(meetingVoicesCheck)
+      stack.addArrangedSubview(
+        makeMacLabel(
+          "Labels voices in Mac audio as Speaker 1, Speaker 2 and so on. Downloads a model once. Speaker changes can increase transcription requests. You can correct names in Speakers.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
       meetingSummaryCheck.target = self
       meetingSummaryCheck.action = #selector(checkboxChanged)
       stack.addArrangedSubview(meetingSummaryCheck)
@@ -570,6 +580,7 @@
       soundCheck.state = playSoundEffects ? .on : .off
       launchCheck.state = launchAtLogin ? .on : .off
       meetingPopup.selectItem(at: meetingMode.rawValue)
+      meetingVoicesCheck.state = meetingVoices ? .on : .off
       meetingSummaryCheck.state = meetingSummary ? .on : .off
 
       if let idx = Route.allCases.firstIndex(of: options.route) {
@@ -675,6 +686,7 @@
       playSoundEffects = soundCheck.state == .on
       launchAtLogin = launchCheck.state == .on
       meetingMode = MacMeetingSession.Mode(rawValue: meetingPopup.indexOfSelectedItem) ?? .manual
+      meetingVoices = meetingVoicesCheck.state == .on
       meetingSummary = meetingSummaryCheck.state == .on
     }
 
@@ -890,6 +902,7 @@
         let oldSounds = UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
         let oldPanelStyle = UserDefaults.standard.string(forKey: MacPanelStyle.storageKey)
         let oldMeetingMode = MacMeetingSession.mode
+        let oldMeetingVoices = MacMeetingSession.identifyVoices
         let oldMeetingSummary = UserDefaults.standard.bool(forKey: MacMeetingSession.summaryKey)
 
         var operations: [() throws -> Void] = [
@@ -925,6 +938,7 @@
           UserDefaults.standard.set(self.playSoundEffects, forKey: "playSoundEffects")
           UserDefaults.standard.set(self.panelStyle.rawValue, forKey: MacPanelStyle.storageKey)
           MacMeetingSession.mode = self.meetingMode
+          UserDefaults.standard.set(self.meetingVoices, forKey: MacMeetingSession.voicesKey)
           UserDefaults.standard.set(self.meetingSummary, forKey: MacMeetingSession.summaryKey)
         }
         rollback.append {
@@ -932,6 +946,7 @@
           UserDefaults.standard.set(oldSounds, forKey: "playSoundEffects")
           UserDefaults.standard.set(oldPanelStyle, forKey: MacPanelStyle.storageKey)
           MacMeetingSession.mode = oldMeetingMode
+          UserDefaults.standard.set(oldMeetingVoices, forKey: MacMeetingSession.voicesKey)
           UserDefaults.standard.set(oldMeetingSummary, forKey: MacMeetingSession.summaryKey)
         }
         try TransactionalCommit.run(operations: operations, rollback: rollback)

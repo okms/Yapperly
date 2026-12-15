@@ -127,7 +127,7 @@ final class MacExtrasPluginImpl: NSObject, YapperlyMacExtrasPlugin {
   func startMeetingCapture(
     systemURL: URL,
     microphoneURL: URL,
-    onLevel: @escaping @Sendable (Float) -> Void,
+    onLevel: @escaping @Sendable (Float, Float) -> Void,
     onInterrupted: @escaping @Sendable (String) -> Void,
     completion: @escaping @Sendable (NSError?) -> Void
   ) {

@@ -11,9 +11,9 @@ import YapperCore
 final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   private(set) var isRecording = false
   private var onInterrupted: (@Sendable (String) -> Void)?
-  nonisolated let onLevel: @Sendable (Float) -> Void
+  nonisolated let onLevel: @Sendable (Float, Float) -> Void
 
-  init(onLevel: @escaping @Sendable (Float) -> Void) {
+  init(onLevel: @escaping @Sendable (Float, Float) -> Void) {
     self.onLevel = onLevel
     super.init()
   }
@@ -96,18 +96,16 @@ final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     if lastLevelUpdate == 0 {
       lastLevelUpdate = now
     } else if now - lastLevelUpdate >= 0.05 {
-      onLevel(max(systemLevel, microphoneLevel))
+      onLevel(microphoneLevel, systemLevel)
       systemLevel = 0
       microphoneLevel = 0
       lastLevelUpdate = now
     }
     switch type {
     case .audio:
-      guard let level = systemAudio.append(sampleBuffer) else { return }
-      systemLevel = max(systemLevel, level)
+      if let level = systemAudio.append(sampleBuffer) { systemLevel = max(systemLevel, level) }
     case .microphone:
-      guard let level = microphone.append(sampleBuffer) else { return }
-      microphoneLevel = max(microphoneLevel, level)
+      if let level = microphone.append(sampleBuffer) { microphoneLevel = max(microphoneLevel, level) }
     default: break
     }
   }
@@ -126,52 +124,38 @@ final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 /// Writes one track as a fragmented QuickTime file. Fragments reach the disk every few seconds, so
 /// a crash or power loss costs only the last moments.
 private final class MeetingTrackWriter: @unchecked Sendable {
+  // Visit each PCM plane directly. ScreenCaptureKit can supply planar stereo system audio
+  // and a microphone with a different channel count or sample representation.
   static func level(_ sample: CMSampleBuffer) -> Float {
-    guard
-      let description = CMSampleBufferGetFormatDescription(sample),
-      let streamDescription = CMAudioFormatDescriptionGetStreamBasicDescription(description),
-      let format = AVAudioFormat(streamDescription: streamDescription),
-      let buffer = AVAudioPCMBuffer(
-        pcmFormat: format, frameCapacity: AVAudioFrameCount(CMSampleBufferGetNumSamples(sample)))
+    guard let description = sample.formatDescription,
+      let format = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
+      format.mFormatID == kAudioFormatLinearPCM
     else { return 0 }
-
-    buffer.frameLength = AVAudioFrameCount(CMSampleBufferGetNumSamples(sample))
-    guard
-      CMSampleBufferCopyPCMDataIntoAudioBufferList(
-        sample, at: 0, frameCount: Int32(buffer.frameLength),
-        into: buffer.mutableAudioBufferList) == noErr
-    else { return 0 }
-    let frames = Int(buffer.frameLength)
-    guard frames > 0 else { return 0 }
-    var sum: Double = 0
-    var samples = 0
-    if let channels = buffer.floatChannelData {
-      for channel in 0..<Int(format.channelCount) {
-        for frame in 0..<frames {
-          let value = Double(channels[channel][frame * buffer.stride])
+    let floating = format.mFormatFlags & kAudioFormatFlagIsFloat != 0
+    let bytes = Int(format.mBitsPerChannel / 8)
+    guard bytes == 4 || (!floating && bytes == 2) else { return 0 }
+    return (try? sample.withAudioBufferList { buffers, _ -> Float in
+      var sum = 0.0
+      var count = 0
+      for buffer in buffers {
+        guard let data = buffer.mData else { continue }
+        let samples = Int(buffer.mDataByteSize) / bytes
+        for index in 0..<samples {
+          let offset = index * bytes
+          let value: Double
+          if floating {
+            value = Double(data.loadUnaligned(fromByteOffset: offset, as: Float.self))
+          } else if bytes == 2 {
+            value = Double(data.loadUnaligned(fromByteOffset: offset, as: Int16.self)) / 32_768
+          } else {
+            value = Double(data.loadUnaligned(fromByteOffset: offset, as: Int32.self)) / 2_147_483_648
+          }
           sum += value * value
-          samples += 1
         }
+        count += samples
       }
-    } else if let channels = buffer.int16ChannelData {
-      for channel in 0..<Int(format.channelCount) {
-        for frame in 0..<frames {
-          let value = Double(channels[channel][frame * buffer.stride]) / Double(Int16.max)
-          sum += value * value
-          samples += 1
-        }
-      }
-    } else if let channels = buffer.int32ChannelData {
-      for channel in 0..<Int(format.channelCount) {
-        for frame in 0..<frames {
-          let value = Double(channels[channel][frame * buffer.stride]) / Double(Int32.max)
-          sum += value * value
-          samples += 1
-        }
-      }
-    }
-    guard samples > 0 else { return 0 }
-    return Float(min(1, sqrt(sum / Double(samples))))
+      return count == 0 ? 0 : Float(min(1, sqrt(sum / Double(count))))
+    }) ?? 0
   }
 
   private let lock = NSLock()

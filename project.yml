@@ -5,6 +5,9 @@ options:
     macOS: "15.0"
   createIntermediateGroups: true
 packages:
+  FluidAudio:
+    url: https://github.com/FluidInference/FluidAudio.git
+    exactVersion: 0.15.5
   YapperCore:
     path: .
 settings:
@@ -48,9 +51,12 @@ targets:
     platform: macOS
     sources:
       - MacExtras
+      - path: Mac/Resources/DiarizationNotices.txt
+        buildPhase: resources
       - Mac/MacExtrasBridge.swift
     dependencies:
       - package: YapperCore
+      - package: FluidAudio
     info:
       path: Config/MacExtras.plist
       properties:

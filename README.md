@@ -46,11 +46,13 @@ Stay at the original cursor until insertion finishes. If you switch apps, change
 
 Choose **Record meeting** from Yapperly’s menu bar icon. Yapperly records your microphone and your Mac’s sound, so it works with Teams, Zoom, FaceTime or a call in the browser. macOS asks for **Screen & System Audio Recording** the first time. No video is recorded. Get everyone’s permission before you record.
 
-A small indicator shows the elapsed time. Dictation keeps working while it records. Press **Stop** to get a transcript with your Mac account’s full name for your microphone and **Others** for everyone else. Open or copy it from the indicator, or choose **Meeting transcripts** in the menu bar to see all of them.
+The indicator shows elapsed time and separate waveforms for the **Mic** and **Mac** tracks. Press **Stop** to transcribe. Yapperly labels the microphone with your Mac account name and distinguishes remote voices as **Speaker 1**, **Speaker 2** and so on. Choose **Speakers** to correct individual passages or **Rename throughout** to name a numbered voice across the transcript. Open or copy it from the indicator, or choose **Meeting transcripts** in the menu bar to see all of them.
 
 The audio stays on your Mac until the transcript is saved, and is then deleted. If the Mac restarts, the app quits or the provider fails midway, Yapperly keeps the audio and offers to transcribe it again.
 
-Under **Settings → Meetings** you can let Yapperly offer to record when a call starts, and add a title and summary written by your text model. Summaries send the transcript, including your account name, to the text model. Both features are off by default.
+Under **Settings → Meetings**, **Distinguish remote speakers on this Mac** is on by default. It downloads a model once, then analyzes the Mac audio locally. Speaker changes may increase the number of requests to your selected transcription provider. Very brief or overlapping speech can be misattributed. Without usable speaker information, remote voices appear as **Others**.
+
+You can also have Yapperly ask or automatically record detected calls and add a title and summary written by your text model. Summaries send the transcript, including your account name, to the text model. Call detection and summaries are off by default.
 
 ### iPhone
 
@@ -89,7 +91,7 @@ For an iPhone, select your Apple development team for YapperlyPhone, YapperlyKey
 
 ## Build and test
 
-Run `Scripts/verify.sh` for the full offline build and test pass. The generated project is committed. XcodeGen 2.49.1 is needed only to regenerate it from `project.yml`. The app has no third-party runtime packages.
+Run `Scripts/verify.sh` for the full build and test pass. The generated project is committed. XcodeGen 2.49.1 is needed only to regenerate it from `project.yml`. The Mac extras bundle uses [FluidAudio](https://github.com/FluidInference/FluidAudio) for local speaker diarization. Xcode fetches the pinned package on first build. See [credits](Mac/Resources/DiarizationNotices.txt).
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer

@@ -19,6 +19,10 @@
         UserDefaults.standard.set(newValue == .ask, forKey: "meetingOffer")
       }
     }
+    static let voicesKey = "meetingVoices"
+    static var identifyVoices: Bool {
+      UserDefaults.standard.object(forKey: voicesKey) as? Bool ?? true
+    }
     static let summaryKey = "meetingSummary"
     private static let disclosureKey = "meetingDisclosureSeen"
     /// A forgotten recording stops here. Its audio is kept until the user decides.
@@ -42,6 +46,7 @@
       let transcripts: URL
       let config: Options
       let key: String
+      let identifyVoices: Bool
       let rules: WritingRules?
       let summary: Options?
       let summaryKey: String
@@ -249,11 +254,11 @@
           let id = record.id
           try await MacExtrasLoader.startMeetingCapture(
             system: store.audio(.them, for: record), microphone: store.audio(.me, for: record),
-            onLevel: { level in
+            onLevel: { mic, system in
               Task { @MainActor in
                 let session = MacMeetingSession.shared
                 guard case .recording(let active, _, _) = session.phase, active.id == id else { return }
-                session.pill.append(level)
+                session.pill.append(mic: mic, system: system)
               }
             }
           ) { message in
@@ -348,7 +353,8 @@
         }
         job = Job(
           record: record, store: store, transcripts: transcriptsFolder, config: config, key: key,
-          rules: try? WritingRules(recorder.style.rules), summary: summary, summaryKey: summaryKey)
+          identifyVoices: Self.identifyVoices, rules: try? WritingRules(recorder.style.rules),
+          summary: summary, summaryKey: summaryKey)
       } catch {
         phase = .kept(record, error.localizedDescription)
         return
@@ -445,10 +451,31 @@
       let leads = [MeetingSpeaker.me: lead(.me), .them: lead(.them)]
       let myLevels = [Float](repeating: 0, count: lead(.me)) + MeetingAudio.levels(mine)
       let theirLevels = [Float](repeating: 0, count: lead(.them)) + MeetingAudio.levels(theirs)
-      let turns = MeetingTurns.detect(me: myLevels, them: theirLevels)
+      var turns = MeetingTurns.detect(me: myLevels, them: theirLevels)
       guard !turns.isEmpty else { throw Problem("No speech was found in this recording.") }
 
       let known = job.store.progress(for: record)
+      // Reuse the original segmentation on retry. Changing boundaries would resend paid work.
+      let voiceFile = job.store.folder(record).appendingPathComponent("voices.json")
+      var note: String?
+      if let data = try? Data(contentsOf: voiceFile),
+        let voices = try? JSONDecoder().decode([MeetingVoice].self, from: data)
+      {
+        turns = MeetingVoice.assign(voices, to: turns, lead: lead(.them))
+      } else if job.identifyVoices, known.isEmpty, turns.contains(where: { $0.speaker == .them }) {
+        status("Distinguishing speakers…", nil)
+        let data = await MacExtrasLoader.identifyVoices(theirs) { fraction in
+          status("Distinguishing speakers…", fraction)
+        }
+        if let data,
+          let voices = try? JSONDecoder().decode([MeetingVoice].self, from: data), !voices.isEmpty,
+          (try? data.write(to: voiceFile, options: .atomic)) != nil
+        {
+          turns = MeetingVoice.assign(voices, to: turns, lead: lead(.them))
+        } else {
+          note = "Couldn’t distinguish remote speakers. Use Speakers to label them."
+        }
+      }
       let progress = Progress(known, store: job.store, record: record)
       let batches = MeetingBatch.plan(turns, known: known)
       let byTurn = Dictionary(uniqueKeysWithValues: batches.map { ($0.turn.key, $0) })
@@ -492,7 +519,8 @@
         lines = lines.map { line in
           let corrected = rules.apply(line.text)
           return corrected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? line : MeetingLine(speaker: line.speaker, seconds: line.seconds, text: corrected)
+            ? line : MeetingLine(
+              speaker: line.speaker, seconds: line.seconds, text: corrected, voice: line.voice)
         }
       }
       guard !lines.isEmpty else { throw Problem("No speech was recognized in this recording.") }
@@ -501,14 +529,13 @@
 
       var topic: String?
       var summary: String?
-      var note: String?
       if let options = job.summary {
         status("Summarizing…", 1)
         do {
           let reply = try await Client.polish(plain, options: options, key: job.summaryKey)
           (topic, summary) = MeetingTranscript.parseSummary(reply)
         } catch {
-          note = "The summary failed. " + error.localizedDescription
+          note = [note, "The summary failed. " + error.localizedDescription].compactMap { $0 }.joined(separator: " ")
         }
       }
 
@@ -756,10 +783,12 @@
     private var row: NSStackView?
     private var titleLabel: NSTextField?
     private var spinner: MacSpinnerView?
-    private var waveform: MacWaveformView?
+    private var meters: (mic: MacWaveformView, system: MacWaveformView)?
+    private static let meterHeight: CGFloat = 58
 
-    func append(_ level: Float) {
-      waveform?.history.append(rms: level)
+    func append(mic: Float, system: Float) {
+      meters?.mic.history.append(rms: mic, scale: .meeting)
+      meters?.system.history.append(rms: system, scale: .meeting)
     }
 
     private func makePanel() -> NSPanel {
@@ -790,7 +819,7 @@
     func hide() {
       spinner?.stopAnimating()
       spinner = nil
-      waveform = nil
+      meters = nil
       titleLabel = nil
       row = nil
       panel?.orderOut(nil)
@@ -928,21 +957,29 @@
       }
       // The window sizes the background. The row follows it once the frame is set.
       background.addSubview(row)
-      let extra: CGFloat = lead == .dot ? 32 : 0
+      let extra: CGFloat = lead == .dot ? Self.meterHeight : 0
       if lead == .dot {
-        let view = waveform ?? MacWaveformView()
-        waveform = view
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.setAccessibilityLabel("Recorded audio level")
-        background.addSubview(view)
-        NSLayoutConstraint.activate([
-          view.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 6),
-          view.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-          view.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-          view.heightAnchor.constraint(equalToConstant: 26),
-        ])
+        let pair = meters ?? (mic: MacWaveformView(), system: MacWaveformView())
+        meters = pair
+        pair.mic.barColor = CGColor(srgbRed: 0.39, green: 0.88, blue: 0.78, alpha: 1)
+        for (label, view, offset) in [("Mic", pair.mic, 6.0), ("Mac", pair.system, 34.0)] {
+          let source = makeMacLabel(label, font: .systemFont(ofSize: 11, weight: .medium),
+            color: MacTheme.hudSecondary(dark: true))
+          view.translatesAutoresizingMaskIntoConstraints = false
+          view.setAccessibilityLabel(label == "Mic" ? "Microphone level" : "Mac audio level")
+          background.addSubview(source)
+          background.addSubview(view)
+          NSLayoutConstraint.activate([
+            source.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            source.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            view.topAnchor.constraint(equalTo: row.bottomAnchor, constant: offset),
+            view.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 32),
+            view.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            view.heightAnchor.constraint(equalToConstant: 24),
+          ])
+        }
       } else {
-        waveform = nil
+        meters = nil
       }
       let trailing = row.trailingAnchor.constraint(
         equalTo: background.trailingAnchor, constant: -Self.insets.right)
@@ -970,7 +1007,7 @@
       let content = row.fittingSize
       let size = NSSize(
         width: content.width + Self.insets.left + Self.insets.right,
-        height: content.height + Self.insets.top + Self.insets.bottom + (waveform == nil ? 0 : 32))
+        height: content.height + Self.insets.top + Self.insets.bottom + (meters == nil ? 0 : Self.meterHeight))
       let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
       guard let screen = (initial ? pointer : panel.screen) ?? NSScreen.main ?? pointer else { return }
       let visible = screen.visibleFrame

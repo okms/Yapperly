@@ -16,7 +16,7 @@ public struct MicrophoneHistory: Sendable {
   public mutating func reset() { self = Self() }
 
   public enum DisplayScale: Sendable {
-    case standard, keyboard
+    case standard, keyboard, meeting
   }
 
   public mutating func append(rms: Float, scale: DisplayScale = .standard) {
@@ -30,6 +30,10 @@ public struct MicrophoneHistory: Sendable {
     case .keyboard:
       // Reach half the 16-point meter at 0.008 RMS, then ease toward full height.
       height = sqrt(signal / (signal + 0.018))
+    case .meeting:
+      // Meeting sources can be quiet after ScreenCaptureKit's gain and channel mixing.
+      let meetingSignal = max(0, rms - 0.00015)
+      height = sqrt(meetingSignal / (meetingSignal + 0.006))
     }
     if height > 0 { hadSignal = true }
     bars.removeFirst()

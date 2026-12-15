@@ -119,8 +119,17 @@
       }
     }
 
+    static func identifyVoices(
+      _ pcm: Data, progress: @escaping @Sendable (Double) -> Void
+    ) async -> Data? {
+      guard let plugin = try? load() else { return nil }
+      return await withCheckedContinuation { continuation in
+        plugin.identifyVoices(pcm: pcm, progress: progress) { continuation.resume(returning: $0) }
+      }
+    }
+
     static func startMeetingCapture(
-      system: URL, microphone: URL, onLevel: @escaping @Sendable (Float) -> Void,
+      system: URL, microphone: URL, onLevel: @escaping @Sendable (Float, Float) -> Void,
       onInterrupted: @escaping @Sendable (String) -> Void
     ) async throws {
       let plugin = try load()

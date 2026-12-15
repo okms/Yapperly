@@ -176,6 +176,9 @@ Debug versus Release and the signing certificate cannot distinguish local releas
 
 ## Mac meeting mode · 2026-12-15
 
+- A single maximum hid quieter microphone activity under system sound. The two meters now read independent PCM levels from recorded buffers. Synthetic mono Int16 and both interleaved and planar stereo Float32 buffers produced the expected RMS. The meeting scale renders signals below the dictation meter’s 0.002 cutoff.
+- A local synthetic test with two alternating system voices produced three segments in A/B/A order through the built Mac plug-in. This checks repeated voice grouping, not accuracy on live calls. The Core ML model cache occupied about 22 MB on this Mac. Numbered voices are scoped to one recording, with no identity matching across calls.
+
 - Core Audio input activity is a heuristic. A browser voice field can look like a call and an app may release its microphone on mute. The grace period and override reduce the risk of ending a recording early.
 - A Teams window title is best effort. No meeting roster or active speaker feed is available from the mixed audio track. Names from self-introductions apply to a single passage only. The speaker editor supports corrections and splits without fabricating more precise times.
 - Synthetic Mac UI checks exercised the recording waveform, determinate progress display and saving an edited name in a multi-passage transcript.

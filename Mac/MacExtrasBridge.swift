@@ -32,12 +32,16 @@
     func decodeMedia(
       fileURL: URL, toPCMFile outputURL: URL, completion: @escaping @Sendable (NSError?) -> Void)
 
+    func identifyVoices(
+      pcm: Data, progress: @escaping @Sendable (Double) -> Void,
+      completion: @escaping @Sendable (Data?) -> Void)
+
     // Meeting capture (ScreenCaptureKit + AVAssetWriter). One file per source.
     // The files stay on disk when capture ends or is interrupted.
     func startMeetingCapture(
       systemURL: URL,
       microphoneURL: URL,
-      onLevel: @escaping @Sendable (Float) -> Void,
+      onLevel: @escaping @Sendable (Float, Float) -> Void,
       onInterrupted: @escaping @Sendable (String) -> Void,
       completion: @escaping @Sendable (NSError?) -> Void
     )
