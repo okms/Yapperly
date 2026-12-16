@@ -36,6 +36,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [build, onboarding]
     runs-on: xcode-27
     timeout-minutes: 35
     steps:
@@ -59,8 +63,10 @@ jobs:
           else
             Scripts/testflight-tag.sh
           fi
-      - run: Scripts/verify.sh
-      - run: Scripts/test-onboarding.sh CODE_SIGN_IDENTITY=-
+      - if: matrix.check == 'build'
+        run: Scripts/verify.sh
+      - if: matrix.check == 'onboarding'
+        run: Scripts/test-onboarding.sh CODE_SIGN_IDENTITY=-
   upload:
     if: >-
       (github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')) ||

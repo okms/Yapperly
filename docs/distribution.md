@@ -28,7 +28,7 @@ Use a dedicated Apple Distribution certificate and include it in all three profi
 
 ### Release from main
 
-Pushing iOS-relevant changes (`App/`, `Keyboard/`, `Widget/`, `Shared/`, `Sources/`, `Config/`, `project.yml`, etc.) to `main` automatically runs **TestFlight** verification on `xcode-27` and uploads a new TestFlight build. CI computes a monotonic build number (`CURRENT_PROJECT_VERSION + GITHUB_RUN_NUMBER`) at archive time and verifies all three bundles (`Yapperly.app`, `YapperlyKeyboard.appex`, `YapperlyActivity.appex`) before upload.
+Pushing iOS-relevant changes (`App/`, `Keyboard/`, `Widget/`, `Shared/`, `Sources/`, `Config/`, `project.yml`, etc.) to `main` automatically runs **TestFlight** verification on `xcode-27` and uploads a new TestFlight build. Build verification and simulator onboarding run in parallel on separate runners. Both must pass before the upload job can access signing credentials. CI computes a monotonic build number (`CURRENT_PROJECT_VERSION + GITHUB_RUN_NUMBER`) at archive time and verifies all three bundles (`Yapperly.app`, `YapperlyKeyboard.appex`, `YapperlyActivity.appex`) before upload.
 
 In GitHub Actions, **TestFlight → Run workflow** runs verification only by default, or also uploads when **Upload verified build to TestFlight** is enabled on `main`.
 
