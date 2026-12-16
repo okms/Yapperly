@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run only on a disposable macOS runner. Xcode may provision signing assets.
+# Run only on a disposable macOS runner.
 set -euo pipefail
 umask 077
 : "${APPLE_TEAM_ID:?}" "${ASC_KEY_ID:?}" "${ASC_ISSUER_ID:?}" "${ASC_PRIVATE_KEY:?}"
@@ -26,24 +26,7 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
-key="$work/AuthKey_$ASC_KEY_ID.p8"
-printf '%s\n' "$ASC_PRIVATE_KEY" > "$key"
-unset ASC_PRIVATE_KEY
-auth=(-allowProvisioningUpdates -authenticationKeyPath "$key"
-      -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
-archive="$work/Yapperly.xcarchive"
-xcodebuild -quiet -project Yapperly.xcodeproj -scheme YapperlyPhone \
-  -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" \
-  "${auth[@]}" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$expected_build" YAPPER_BUILD_CHANNEL=testflight archive
-app="$archive/Products/Applications/Yapperly.app"
-[[ "$(plutil -extract YapperBuildChannel raw "$app/Info.plist")" == testflight ]]
-[[ "$(cat "$app/Revision.txt")" == "$(git rev-parse HEAD)" ]]
-for bundle in "$app" "$app"/PlugIns/*.appex; do
-  version=$(plutil -extract CFBundleShortVersionString raw "$bundle/Info.plist")
-  build=$(plutil -extract CFBundleVersion raw "$bundle/Info.plist")
-  [[ "testflight-$version-$build" == "$release_tag" ]]
-done
-# Xcode's automatic archive uses development signing. Export with the CI distribution identity.
+export -n ASC_PRIVATE_KEY
 password=$(openssl rand -hex 32)
 security create-keychain -p "$password" "$keychain"
 security set-keychain-settings -lut 1800 "$keychain"
@@ -73,5 +56,33 @@ for target in APP KEYBOARD ACTIVITY; do
   [[ "$uuid" =~ ^[0-9A-Fa-f-]{36}$ ]]
   cp "$work/$target.mobileprovision" "$profiles/$uuid.mobileprovision"
 done
+
+# Use the same validated bundle-to-profile mapping for archive and export.
+# TARGET_NAME expands separately for the phone app and each embedded extension.
+profile_for() {
+  /usr/libexec/PlistBuddy -c "Print :provisioningProfiles:$1" "$options"
+}
+archive="$work/Yapperly.xcarchive"
+xcodebuild -quiet -project Yapperly.xcodeproj -scheme YapperlyPhone \
+  -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" \
+  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" \
+  'PROVISIONING_PROFILE_SPECIFIER=$(PROFILE_$(TARGET_NAME))' \
+  "PROFILE_YapperlyPhone=$(profile_for org.yapperly.Yapperly)" \
+  "PROFILE_YapperlyKeyboard=$(profile_for org.yapperly.Yapperly.Keyboard)" \
+  "PROFILE_YapperlyActivity=$(profile_for org.yapperly.Yapperly.Activity)" \
+  DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$expected_build" YAPPER_BUILD_CHANNEL=testflight archive
+app="$archive/Products/Applications/Yapperly.app"
+[[ "$(plutil -extract YapperBuildChannel raw "$app/Info.plist")" == testflight ]]
+[[ "$(cat "$app/Revision.txt")" == "$(git rev-parse HEAD)" ]]
+for bundle in "$app" "$app"/PlugIns/*.appex; do
+  version=$(plutil -extract CFBundleShortVersionString raw "$bundle/Info.plist")
+  build=$(plutil -extract CFBundleVersion raw "$bundle/Info.plist")
+  [[ "testflight-$version-$build" == "$release_tag" ]]
+done
+key="$work/AuthKey_$ASC_KEY_ID.p8"
+printf '%s\n' "$ASC_PRIVATE_KEY" > "$key"
+unset ASC_PRIVATE_KEY
+auth=(-authenticationKeyPath "$key"
+      -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \
   -exportPath "$work/export" "${auth[@]}"

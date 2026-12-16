@@ -24,7 +24,7 @@ If App Store Connect shows **Request Access** under Users and Access → Integra
 - `DIST_P12_BASE64` with the base64-encoded password-protected Apple Distribution identity and `DIST_P12_PASSWORD` with its password
 - `PROFILE_APP_BASE64`, `PROFILE_KEYBOARD_BASE64` and `PROFILE_ACTIVITY_BASE64` with the base64-encoded App Store Connect profiles for the corresponding targets
 
-Use a dedicated Apple Distribution certificate and include it in all three profiles. Renew the certificate and profiles before expiration. Xcode archives with automatic development signing. The export step imports the distribution identity into a temporary keychain on a disposable runner and selects each profile by UUID. Keep a private backup of the encrypted identity outside the repository. The API key needs access to provisioning and uploads. [Team keys apply across apps](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/). Keep all credentials out of Git. Revoke unused keys.
+Use a dedicated Apple Distribution certificate and include it in all three profiles. Renew the certificate and profiles before expiration. CI imports the existing distribution identity into a temporary keychain on the disposable runner before archiving. Both archive and export use manual signing with the same profile UUID for each bundle. The archive runs without App Store Connect credentials or automatic provisioning. Keep a private backup of the encrypted identity outside the repository. The API key authenticates the upload. [Team keys apply across apps](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/). Keep all credentials out of Git. Revoke unused keys.
 
 ### Release from main
 
