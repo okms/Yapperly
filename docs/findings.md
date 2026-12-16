@@ -177,6 +177,8 @@ Debug versus Release and the signing certificate cannot distinguish local releas
 
 ## Mac meeting mode · 2026-12-15
 
+- The compact meeting indicator removes both waveform views while leaving capture and the elapsed timer running. The expanded and compact layouts share the same Stop action and top-right window anchor.
+
 - Meeting capture previously pinned both the microphone ID and its label at startup. A change in Sound settings now triggers an in-place stream update. If the update fails, the recorder retains the previous label and retries. Switching between physical devices with different audio formats still needs a hardware check.
 
 - A USB microphone supplied packed signed 24-bit stereo at 48 kHz. The recorder encoded the sound, but the meter rejected its six-byte frames. A synthetic signal at 0.25 RMS reproduced a zero reading before the fix and 0.25 afterwards. A direct two-second test with the physical device returned 188 buffers with varying levels. The meter reads three significant bytes per sample, including 24-bit data padded to four bytes.

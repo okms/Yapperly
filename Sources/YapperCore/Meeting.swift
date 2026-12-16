@@ -708,3 +708,15 @@ public struct MeetingJobs<State> {
     results.isEmpty ? nil : results.removeFirst()
   }
 }
+
+public struct MeetingIndicator: Sendable {
+  public let isCompact: Bool
+
+  public init(prefersCompact: Bool, hasWarning: Bool) {
+    isCompact = prefersCompact && !hasWarning
+  }
+
+  public func title(seconds: Int) -> String {
+    (isCompact ? "" : "Meeting · ") + MeetingTranscript.clock(seconds)
+  }
+}

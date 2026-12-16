@@ -539,3 +539,14 @@ private func meetingTurns(_ count: Int) -> [MeetingTurn] {
   #expect(capture.contains("try await stream.updateConfiguration("))
   #expect(session.contains("onMicrophoneChanged:"))
 }
+
+@Test func compactMeetingIndicatorKeepsTimeAndRevealsWarnings() {
+  let compact = MeetingIndicator(prefersCompact: true, hasWarning: false)
+  #expect(compact.isCompact)
+  #expect(compact.title(seconds: 175) == "02:55")
+  #expect(compact.title(seconds: 3601) == "1:00:01")
+  let warning = MeetingIndicator(prefersCompact: true, hasWarning: true)
+  #expect(!warning.isCompact)
+  #expect(warning.title(seconds: 175) == "Meeting · 02:55")
+  #expect(!MeetingIndicator(prefersCompact: false, hasWarning: false).isCompact)
+}

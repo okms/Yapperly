@@ -87,6 +87,7 @@
         if case .recording = oldValue, !isRecording {
           linkedApp = nil
           microphoneName = nil
+          revealInputUntil = nil
           applyOfferSetting()
         }
         render()
@@ -95,6 +96,15 @@
     }
     private var linkedApp: String?
     private var microphoneName: String?
+    private var revealInputUntil: Date?
+    private var prefersCompact: Bool {
+      get { UserDefaults.standard.bool(forKey: "meetingIndicatorCompact") }
+      set { UserDefaults.standard.set(newValue, forKey: "meetingIndicatorCompact") }
+    }
+
+    private func indicator(hint: String?) -> MeetingIndicator {
+      MeetingIndicator(prefersCompact: prefersCompact, hasWarning: hint != nil || revealInputUntil != nil)
+    }
     private var transcription: Task<Void, Never>?
     private var jobs = MeetingJobs<Phase>()
     private var confirmingDiscard = false
@@ -268,6 +278,7 @@
                 let session = MacMeetingSession.shared
                 guard case .recording(let active, _, _) = session.phase, active.id == id else { return }
                 session.microphoneName = name
+                if session.prefersCompact { session.revealInputUntil = Date().addingTimeInterval(4) }
                 session.render()
               }
             }
@@ -585,20 +596,21 @@
       ticker = Task { [weak self] in
         while !Task.isCancelled {
           try? await Task.sleep(for: .seconds(1))
-          guard !Task.isCancelled, let self, case .recording(_, let since, _) = self.phase
+          guard !Task.isCancelled, let self, case .recording(_, let since, let hint) = self.phase
           else { return }
           let elapsed = Int(Date().timeIntervalSince(since))
           if elapsed >= Self.longestRecording {
             self.stopAtLimit()
             return
           }
-          if !self.confirmingDiscard { self.pill.setTitle(Self.recordingTitle(elapsed)) }
+          if let until = self.revealInputUntil, Date() >= until {
+            self.revealInputUntil = nil
+            self.render()
+          } else if !self.confirmingDiscard {
+            self.pill.setTitle(self.indicator(hint: hint).title(seconds: elapsed))
+          }
         }
       }
-    }
-
-    private static func recordingTitle(_ seconds: Int) -> String {
-      "Meeting · " + MeetingTranscript.clock(seconds)
     }
 
     private var disclosure: String {
@@ -684,6 +696,14 @@
           }
           self.phase = .recording(record, since: since, hint: nil)
         }
+        let display = indicator(hint: hint)
+        let title = display.title(seconds: Int(Date().timeIntervalSince(since)))
+        let stop = Action("Stop", .stop) { [weak self] in self?.stop() }
+        let toggle: () -> Void = { [weak self] in
+          self?.revealInputUntil = nil
+          self?.prefersCompact = !display.isCompact
+          self?.render()
+        }
         if confirmingDiscard {
           pill.show(
             lead: .dot, title: "Discard this recording?",
@@ -692,12 +712,14 @@
               Action("Discard", .stop) { [weak self] in self?.discardRecording() },
               keep,
             ])
+        } else if display.isCompact {
+          pill.show(lead: .dot, title: title, actions: [stop], compact: true, toggle: toggle)
         } else {
           pill.show(
-            lead: .dot, title: Self.recordingTitle(Int(Date().timeIntervalSince(since))),
+            lead: .dot, title: title,
             detail: [microphoneName.map { "Mic · " + $0 }, hint].compactMap { $0 }.joined(separator: " · "),
-            actions: [Action("Stop", .stop) { [weak self] in self?.stop() }]
-              + (hint == nil ? [] : [keep]),
+            actions: [stop] + (hint == nil ? [] : [keep]),
+            toggle: hint == nil ? toggle : nil,
             closeLabel: "Discard meeting recording",
             close: { [weak self] in
               self?.confirmingDiscard = true
@@ -801,7 +823,7 @@
       override var isOpaque: Bool { false }
     }
 
-    private static let insets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 12)
+    private var insets = NSEdgeInsets()
     private var panel: NSPanel?
     private var row: NSStackView?
     private var titleLabel: NSTextField?
@@ -839,7 +861,11 @@
       fit()
     }
 
+    private var expand: (() -> Void)?
+    @objc private func expandTimer() { expand?() }
+
     func hide() {
+      expand = nil
       spinner?.stopAnimating()
       spinner = nil
       meters = nil
@@ -851,8 +877,12 @@
 
     func show(
       lead: Lead = .none, title: String, detail: String? = nil, progress: Double? = nil, actions: [Action] = [],
+      compact: Bool = false, toggle: (() -> Void)? = nil,
       closeLabel: String = "Close", close: (() -> Void)? = nil
     ) {
+      insets = compact
+        ? NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 8)
+        : NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 12)
       let panel = self.panel ?? makePanel()
       self.panel = panel
       spinner?.stopAnimating()
@@ -931,6 +961,25 @@
       }
       row.addArrangedSubview(text)
 
+      if let toggle {
+        let label = compact ? "Expand meeting recording" : "Collapse meeting recording"
+        let button = MacClickButton(
+          title: compact ? "⌃" : "⌄", font: .systemFont(ofSize: 16, weight: .medium),
+          textColor: { _, _ in MacTheme.hudSecondary(dark: true) },
+          fill: { _, active in active ? MacTheme.hudControlFillCG(dark: true, active: true) : MacTheme.clearCG },
+          cornerRadius: 9, useAutoLayout: true, onClick: toggle)
+        button.toolTip = label
+        button.accessibilityText = label
+        button.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        row.addArrangedSubview(button)
+        if compact {
+          heading.toolTip = label
+          text.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(expandTimer)))
+        }
+      }
+      self.expand = compact ? toggle : nil
+
       for action in actions {
         let button = MacClickButton(
           title: action.title, font: .systemFont(ofSize: 12, weight: .medium),
@@ -980,8 +1029,8 @@
       }
       // The window sizes the background. The row follows it once the frame is set.
       background.addSubview(row)
-      let extra: CGFloat = lead == .dot ? Self.meterHeight : 0
-      if lead == .dot {
+      let extra: CGFloat = lead == .dot && !compact ? Self.meterHeight : 0
+      if extra > 0 {
         let pair = meters ?? (mic: MacWaveformView(), system: MacWaveformView())
         meters = pair
         pair.mic.barColor = CGColor(srgbRed: 0.39, green: 0.88, blue: 0.78, alpha: 1)
@@ -1005,15 +1054,15 @@
         meters = nil
       }
       let trailing = row.trailingAnchor.constraint(
-        equalTo: background.trailingAnchor, constant: -Self.insets.right)
+        equalTo: background.trailingAnchor, constant: -insets.right)
       let bottom = row.bottomAnchor.constraint(
-        equalTo: background.bottomAnchor, constant: -Self.insets.bottom - extra)
+        equalTo: background.bottomAnchor, constant: -insets.bottom - extra)
       trailing.priority = .defaultHigh
       bottom.priority = .defaultHigh
       NSLayoutConstraint.activate([
         row.leadingAnchor.constraint(
-          equalTo: background.leadingAnchor, constant: Self.insets.left),
-        row.topAnchor.constraint(equalTo: background.topAnchor, constant: Self.insets.top),
+          equalTo: background.leadingAnchor, constant: insets.left),
+        row.topAnchor.constraint(equalTo: background.topAnchor, constant: insets.top),
         trailing, bottom,
       ])
       self.row = row
@@ -1029,8 +1078,8 @@
       guard let panel, let row else { return }
       let content = row.fittingSize
       let size = NSSize(
-        width: content.width + Self.insets.left + Self.insets.right,
-        height: content.height + Self.insets.top + Self.insets.bottom + (meters == nil ? 0 : Self.meterHeight))
+        width: content.width + insets.left + insets.right,
+        height: content.height + insets.top + insets.bottom + (meters == nil ? 0 : Self.meterHeight))
       let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
       guard let screen = (initial ? pointer : panel.screen) ?? NSScreen.main ?? pointer else { return }
       let visible = screen.visibleFrame
