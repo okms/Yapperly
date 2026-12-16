@@ -1164,7 +1164,9 @@
     private func setupCapsuleLayout() {
       stack.spacing = 7
 
-      waveform.heightAnchor.constraint(equalToConstant: 18).isActive = true
+      waveform.heightScale = style.waveformLevel
+      waveform.heightAnchor.constraint(equalToConstant: MacPanelStyle.capsuleWaveformHeight)
+        .isActive = true
       waveform.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
       waveform.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 

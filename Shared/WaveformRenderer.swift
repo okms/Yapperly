@@ -12,7 +12,8 @@ enum WaveformRenderer {
     _ history: MicrophoneHistory,
     in context: CGContext,
     size: CGSize,
-    color: CGColor? = nil
+    color: CGColor? = nil,
+    heightScale: (Float) -> Float = { $0 }
   ) {
     guard size.width > 0, size.height > 0 else { return }
     let count = history.bars.count
@@ -28,7 +29,7 @@ enum WaveformRenderer {
     for (index, level) in history.bars.enumerated() {
       let position = (CGFloat(index) + 0.5) * invCount
       let x = size.width * position
-      let halfSpan = max(0, (CGFloat(level) * size.height - width) * 0.5)
+      let halfSpan = max(0, (CGFloat(heightScale(level)) * size.height - width) * 0.5)
       // Fade the oldest samples. Keep the newest sample easy to spot at the right.
       let fade = min(1, 0.16 + position * 5)
       context.setAlpha(fade * (0.36 + min(0.64, CGFloat(level) * 2)))

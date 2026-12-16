@@ -565,6 +565,8 @@
 
   /// Pure CoreGraphics scrolling microphone waveform view for macOS.
   final class MacWaveformView: NSView {
+    var heightScale: (Float) -> Float = { $0 }
+
     var history = MicrophoneHistory() {
       didSet { needsDisplay = true }
     }
@@ -580,7 +582,8 @@
       guard let ctx = NSGraphicsContext.current?.cgContext else { return }
       let color = barColor ?? MacTheme.whiteCG
       ctx.setFillColor(color)
-      WaveformRenderer.draw(history, in: ctx, size: bounds.size, color: color)
+      WaveformRenderer.draw(
+        history, in: ctx, size: bounds.size, color: color, heightScale: heightScale)
     }
   }
 

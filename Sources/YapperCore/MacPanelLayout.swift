@@ -17,6 +17,14 @@ public enum MacPanelStyle: String, Codable, CaseIterable, Sendable {
   public var anchorsAtTop: Bool { self == .notch || self == .topCenter }
   public var isCompact: Bool { self == .bottomCapsule }
 
+  public static let capsuleWaveformHeight: Double = 28
+
+  /// Lift quiet bars in the capsule while easing into full height at the loudest peaks.
+  public func waveformLevel(_ level: Float) -> Float {
+    guard self == .bottomCapsule, level > 0, level < 1 else { return level }
+    return 1.8 * level / (1 + 2.24 * level * level).squareRoot()
+  }
+
   public var summary: String {
     switch self {
     case .bottomPanel: "Floating glass panel near the bottom of the active display."

@@ -3,6 +3,17 @@ import Testing
 import YapperCore
 
 @Suite struct MacPanelLayoutTests {
+  @Test func capsuleLiftsSpeechWithoutChangingSilenceOrPeaks() {
+    let capsule = MacPanelStyle.bottomCapsule
+    #expect(MacPanelStyle.capsuleWaveformHeight == 28)
+    #expect(capsule.waveformLevel(0) == 0)
+    #expect(abs(capsule.waveformLevel(0.5) - 0.720577) < 0.00001)
+    #expect(capsule.waveformLevel(1) == 1)
+    for style in MacPanelStyle.allCases where style != capsule {
+      #expect(style.waveformLevel(0.5) == 0.5)
+    }
+  }
+
   // MARK: Fixtures
 
   /// 14" MacBook Pro: 1512×982, menu bar + notch strip of 37pt, 656pt on each side of the notch.
