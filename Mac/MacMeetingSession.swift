@@ -262,6 +262,14 @@
                 guard case .recording(let active, _, _) = session.phase, active.id == id else { return }
                 session.pill.append(mic: mic, system: system)
               }
+            },
+            onMicrophoneChanged: { name in
+              Task { @MainActor in
+                let session = MacMeetingSession.shared
+                guard case .recording(let active, _, _) = session.phase, active.id == id else { return }
+                session.microphoneName = name
+                session.render()
+              }
             }
           ) { message in
             Task { @MainActor in MacMeetingSession.shared.interrupted(id, message) }

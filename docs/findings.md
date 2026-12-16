@@ -177,6 +177,8 @@ Debug versus Release and the signing certificate cannot distinguish local releas
 
 ## Mac meeting mode · 2026-12-15
 
+- Meeting capture previously pinned both the microphone ID and its label at startup. A change in Sound settings now triggers an in-place stream update. If the update fails, the recorder retains the previous label and retries. Switching between physical devices with different audio formats still needs a hardware check.
+
 - A USB microphone supplied packed signed 24-bit stereo at 48 kHz. The recorder encoded the sound, but the meter rejected its six-byte frames. A synthetic signal at 0.25 RMS reproduced a zero reading before the fix and 0.25 afterwards. A direct two-second test with the physical device returned 188 buffers with varying levels. The meter reads three significant bytes per sample, including 24-bit data padded to four bytes.
 
 - Closing the recording stream briefly occupies the recorder. Decoding, diarization, transcription and summary work use saved files and can run while another meeting records. Separate queued progress and results keep old callbacks from replacing a new meeting’s controls.

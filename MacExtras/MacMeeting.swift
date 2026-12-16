@@ -23,11 +23,14 @@ final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   nonisolated(unsafe) private var systemLevel: Float = 0
   nonisolated(unsafe) private var microphoneLevel: Float = 0
   nonisolated(unsafe) private var lastLevelUpdate: TimeInterval = 0
+  private var inputMonitor: Task<Void, Never>?
   private var stream: SCStream?
   private let sampleQueue = DispatchQueue(label: "app.yapperly.meeting-audio")
 
   func start(
-    system: URL, microphone micURL: URL, onInterrupted: @escaping @Sendable (String) -> Void
+    system: URL, microphone micURL: URL,
+    onMicrophoneChanged: @escaping @Sendable (String) -> Void,
+    onInterrupted: @escaping @Sendable (String) -> Void
   ) async throws -> String {
     guard !isRecording, stream == nil else { throw Problem("Meeting capture is already running.") }
     guard #available(macOS 15.0, *) else {
@@ -53,18 +56,7 @@ final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     try microphone.prepare(micURL)
 
     let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
-    let configuration = SCStreamConfiguration()
-    configuration.width = 2
-    configuration.height = 2
-    configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
-    configuration.queueDepth = 1
-    configuration.capturesAudio = true
-    configuration.excludesCurrentProcessAudio = true
-    configuration.captureMicrophone = true
-    configuration.microphoneCaptureDeviceID = device.uniqueID
-    configuration.sampleRate = 48_000
-    configuration.channelCount = 2
-
+    let configuration = Self.configuration(inputID: device.uniqueID)
     let capture = SCStream(filter: filter, configuration: configuration, delegate: self)
     do {
       try capture.addStreamOutput(self, type: .audio, sampleHandlerQueue: sampleQueue)
@@ -73,6 +65,7 @@ final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
       stream = capture
       self.onInterrupted = onInterrupted
       isRecording = true
+      followInput(on: capture, initialID: device.uniqueID, changed: onMicrophoneChanged)
       return device.localizedName
     } catch {
       systemAudio.discard()
@@ -83,8 +76,50 @@ final class MeetingCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
   }
 
+  @available(macOS 15.0, *)
+  private static func configuration(inputID: String) -> SCStreamConfiguration {
+    let configuration = SCStreamConfiguration()
+    configuration.width = 2
+    configuration.height = 2
+    configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+    configuration.queueDepth = 1
+    configuration.capturesAudio = true
+    configuration.excludesCurrentProcessAudio = true
+    configuration.captureMicrophone = true
+    configuration.microphoneCaptureDeviceID = inputID
+    configuration.sampleRate = 48_000
+    configuration.channelCount = 2
+
+    return configuration
+  }
+
+  @available(macOS 15.0, *)
+  private func followInput(
+    on stream: SCStream, initialID: String, changed: @escaping @Sendable (String) -> Void
+  ) {
+    inputMonitor = Task {
+      var activeID = initialID
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        guard let device = AVCaptureDevice.default(for: .audio),
+          device.uniqueID != activeID else { continue }
+        do {
+          try await stream.updateConfiguration(Self.configuration(inputID: device.uniqueID))
+          guard !Task.isCancelled else { return }
+          activeID = device.uniqueID
+          changed(device.localizedName)
+        } catch {
+          // Keep the last accepted name and retry the current default on the next tick.
+          continue
+        }
+      }
+    }
+  }
+
   /// Stops both sources and closes the files. Whatever was captured stays readable.
   func stop() async {
+    inputMonitor?.cancel()
+    inputMonitor = nil
     onInterrupted = nil
     if let stream { try? await stream.stopCapture() }
     stream = nil

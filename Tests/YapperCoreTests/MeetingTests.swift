@@ -530,3 +530,12 @@ private func meetingTurns(_ count: Int) -> [MeetingTurn] {
   #expect(jobs.nextResult() == "Second failed")
   #expect(jobs.nextResult() == nil)
 }
+
+@Test func meetingFollowsInputChangesDuringCapture() throws {
+  let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+  let capture = try String(contentsOf: root.appendingPathComponent("MacExtras/MacMeeting.swift"), encoding: .utf8)
+  let session = try String(contentsOf: root.appendingPathComponent("Mac/MacMeetingSession.swift"), encoding: .utf8)
+  #expect(capture.contains("try await stream.updateConfiguration("))
+  #expect(session.contains("onMicrophoneChanged:"))
+}

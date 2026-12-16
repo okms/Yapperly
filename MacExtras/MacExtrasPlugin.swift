@@ -128,6 +128,7 @@ final class MacExtrasPluginImpl: NSObject, YapperlyMacExtrasPlugin {
     systemURL: URL,
     microphoneURL: URL,
     onLevel: @escaping @Sendable (Float, Float) -> Void,
+    onMicrophoneChanged: @escaping @Sendable (String) -> Void,
     onInterrupted: @escaping @Sendable (String) -> Void,
     completion: @escaping @Sendable (String?, NSError?) -> Void
   ) {
@@ -140,7 +141,8 @@ final class MacExtrasPluginImpl: NSObject, YapperlyMacExtrasPlugin {
     Task {
       do {
         let deviceName = try await capture.start(
-          system: systemURL, microphone: microphoneURL, onInterrupted: onInterrupted)
+          system: systemURL, microphone: microphoneURL,
+          onMicrophoneChanged: onMicrophoneChanged, onInterrupted: onInterrupted)
         completion(deviceName, nil)
       } catch {
         self.meetingCapture = nil

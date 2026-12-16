@@ -42,6 +42,7 @@
       systemURL: URL,
       microphoneURL: URL,
       onLevel: @escaping @Sendable (Float, Float) -> Void,
+      onMicrophoneChanged: @escaping @Sendable (String) -> Void,
       onInterrupted: @escaping @Sendable (String) -> Void,
       completion: @escaping @Sendable (String?, NSError?) -> Void
     )
