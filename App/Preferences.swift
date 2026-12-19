@@ -143,10 +143,20 @@ struct Preferences: View {
     .accessibilityIdentifier("textModelReminder")
   }
 
+  /// A custom provider is a protocol, so its summary also names the server that receives.
+  private var endpointHost: String? {
+    (try? options.compatibleAccount).flatMap { URL(string: $0)?.host() }
+  }
+  private func summary(_ provider: String, custom: Bool, model: String) -> String {
+    var text = provider
+    if custom, let endpointHost { text += " (" + endpointHost + ")" }
+    let id = model.trimmingCharacters(in: .whitespacesAndNewlines)
+    return id.isEmpty ? text : text + ": " + id
+  }
   private var speechSummary: String {
     if options.route.isLocal { return options.route.label }
-    let model = options.model.trimmingCharacters(in: .whitespacesAndNewlines)
-    return model.isEmpty ? options.route.label : options.route.label + ": " + model
+    return summary(
+      options.route.label, custom: options.route == .compatible, model: options.model)
   }
   private var speechWarning: String? {
     guard !options.route.isLocal else { return nil }
@@ -155,8 +165,8 @@ struct Preferences: View {
     return options.model.isBlank ? "Model ID needed" : nil
   }
   private var textSummary: String {
-    let model = options.textModel.trimmingCharacters(in: .whitespacesAndNewlines)
-    return model.isEmpty ? options.editor.label : options.editor.label + ": " + model
+    summary(
+      options.editor.label, custom: options.editor == .compatible, model: options.textModel)
   }
   private var textWarning: String? {
     guard let account = try? options.editorAccount else { return "Endpoint address needed" }
@@ -191,9 +201,11 @@ struct Preferences: View {
           Text("Include cursor context")
           if options.cursorContext {
             Group {
-              Text("Speech: " + options.route.cursorContextSupport.summary)
+              // On iPhone and iPad only direct keyboard dictation reads the cursor, and it
+              // passes the context to speech alone. Recorder gives cleanup none here.
+              Text("Speech on the keyboard: " + options.route.cursorContextSupport.summary)
               if options.polish {
-                Text("Cleanup: your text model receives the surrounding text.")
+                Text("Cleanup: never included on this device.")
               }
               if options.translate {
                 Text("Keyboard translation: never included.")
@@ -254,7 +266,10 @@ struct Preferences: View {
         Text("Translation")
       } footer: {
         Text(
-          "While you dictate on the keyboard, a second button finishes and inserts the text in the language you choose. Translation also tidies the wording, with or without cleanup. The text provider’s key is shared with the keyboard through Keychain."
+          "While you dictate on the keyboard, a second button finishes and inserts the text in the language you choose. Translation also tidies the wording, with or without cleanup. "
+            + (options.translate
+              ? "The text provider’s key is shared with the keyboard through Keychain."
+              : "Turning this on shares your text provider’s key with the keyboard through Keychain.")
         )
       }
     }
@@ -486,11 +501,11 @@ extension Options {
     return speech.disclosure
   }
   /// The disclosure without its audio sentence, for the text model page.
-  /// The root shows the complete text. Only cleanup receives cursor context, so the
-  /// sentence about it is kept for cleanup and replaced for translation.
+  /// The root shows the complete text. On iPhone and iPad the text model never receives
+  /// cursor context, so the shared sentence about it is replaced.
   fileprivate var textDisclosure: String {
     var text = self
-    if !polish { text.cursorContext = false }
+    text.cursorContext = false
     var speech = self
     speech.polish = false
     speech.translate = false
@@ -499,7 +514,7 @@ extension Options {
     let audio = speech.disclosure
     guard all.hasPrefix(audio), all.count > audio.count else { return all }
     var rest = String(all.dropFirst(audio.count)).trimmingCharacters(in: .whitespaces)
-    if cursorContext && translate { rest += " Keyboard translation never includes cursor context." }
+    if cursorContext { rest += " Cursor context is never sent to the text model on this device." }
     return rest
   }
 
@@ -637,7 +652,9 @@ private struct TextModelPage: View {
           ? "Also used for the speech model." : nil,
         options: $options, keys: $keys, stored: $stored, problem: $problem, forget: forget)
       Section("Model") {
-        TextModelPicker(options: options, model: $options.textModel, hasKey: hasKey) {
+        TextModelPicker(
+          options: options, model: $options.textModel, hasKey: hasKey, needsEndpoint: account == nil
+        ) {
           try read(options.editorAccount)
         }
         if options.textModel.isBlank { Attention(text: "Model ID needed") }
@@ -933,6 +950,8 @@ struct TextModelPicker: View {
   @Binding var model: String
   /// Whether a key is saved or typed. Without one there is nothing to load the list with.
   var hasKey = true
+  /// A custom provider without a valid address has no key field yet.
+  var needsEndpoint = false
   let key: () throws -> String
   @State private var catalog: TextCatalog?
   @State private var loading = false
@@ -989,9 +1008,11 @@ struct TextModelPicker: View {
       if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
       else if catalog == nil && !loading {
         Text(
-          hasKey
-            ? "Tap Load models to list what this key can use, or type a model ID."
-            : "Add the key to list the models it can use. You can also type a model ID."
+          needsEndpoint
+            ? "Enter a valid HTTPS endpoint above to add its API key. You can also type a model ID."
+            : hasKey
+              ? "Tap Load models to list what this key can use, or type a model ID."
+              : "Add the key to list the models it can use. You can also type a model ID."
         )
         .font(.footnote).foregroundStyle(.secondary)
       } else if let catalog, catalog.all.isEmpty {
@@ -1175,13 +1196,16 @@ struct CursorContextInfoSheet: View {
             .font(.subheadline)
         }
         Section("How it works") {
-          Text(CursorContextInfo.cleanupNote)
-            .font(.subheadline)
+          Text(
+            "Cleanup and keyboard translation: On iPhone and iPad the text model never receives cursor context. Cleanup uses it only in Mac cursor dictation."
+          )
+          .font(.subheadline)
           Text(CursorContextInfo.keyboardNote)
             .font(.subheadline)
         }
         Section("Provider support") {
-          ForEach(CursorContextInfo.providerRows) { row in
+          // The cleanup row describes Mac cursor dictation, which this device does not do.
+          ForEach(CursorContextInfo.providerRows.filter { $0.id != "cleanup" }) { row in
             VStack(alignment: .leading, spacing: 4) {
               HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(row.provider)

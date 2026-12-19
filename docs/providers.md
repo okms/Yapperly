@@ -37,7 +37,7 @@ Cleanup sends your transcript to a text model. Choose a Google or compatible cha
 
 | Target | How opt-in cursor context is used |
 | --- | --- |
-| Cleanup (Google Gemini & OpenAI-compatible) | Receives the full bounded before/selected/after window (works with any speech provider) |
+| Cleanup (Google Gemini & OpenAI-compatible) | In Mac cursor dictation, receives the full bounded before/selected/after window (works with any speech provider). On iPhone and iPad the text model never receives cursor context |
 | OpenAI Live & Batch | Sends a short preceding snippet in `prompt` |
 | Google Gemini Live & Batch | Sends salient terms around the cursor in `customVocabulary` / `custom_vocabulary` |
 | Deepgram Live & Batch (`nova-3` / `nova-3-general`) | Sends salient terms around the cursor as `keyterm` query parameters |
