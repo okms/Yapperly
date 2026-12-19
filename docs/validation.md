@@ -35,6 +35,36 @@ On a physical iPhone with a short Auto-Lock time (30 seconds), also check that t
 
 Interrupted takes have core tests for the offer rules only. On a physical iPhone, still check: locking the phone with the side button while listening, then unlocking, shows **Transcribing…** and then the spoken sentence with **Insert**, and one tap inserts it once; the same after switching to another keyboard and back, and after dismissing the keyboard and tapping the field again; tapping a different field or app during a take offers **Copy** there and never inserts, and going back to the first field offers **Insert**; the dismiss button discards the result; a Batch take locked without network runs again and completes after unlocking with network; a Live take locked mid-sentence offers the words already shown; and locking during **Translating…** offers the translation, or the spoken text if it failed. Note for each host app whether returning to the same field gives **Insert** or **Copy**, since that depends on whether iOS keeps the document identifier.
 
+## Voice isolation checks on physical devices
+
+Core tests cover the option, its default, older saved settings, the keyboard payload, the constraints the keyboard page requests, and Apple's sound isolation unit on synthetic noise: that it puts steady noise under the quiet-frame cutoff, keeps a take's length for any frame size, and that capture neither waits for it nor loses audio when it never loads. Nothing below is covered by automated checks: no test opens a microphone, and the simulator proves nothing about one. Use a short nonsensitive phrase and compare **Voice isolation** on and off for each item.
+
+iPhone and iPad app:
+
+1. With the setting on, a take starts as fast as with it off, the waveform moves and the transcript matches quiet, normal and loud speech, with the device held in front of you and lying on a desk. No first or last word is lost. Repeat with the setting off.
+2. Soft speech is not trimmed: with the setting on, the 0.002 RMS quiet-frame filter (`PauseFilter`) still passes word onsets and phrase ends, in Live and Batch, on a quiet iPad as well as an iPhone.
+3. Background noise (fan, café, music from another device) is removed from the take, and no words are dropped when the noise is loud. Note what happens to a second person talking nearby.
+4. A take of several minutes on the oldest available device stays isolated to the end, the device does not get hot, and Live results do not fall behind speech. If background noise returns partway through a take, the effect could not keep up: note the device.
+5. Wired, AirPods and car Bluetooth inputs still record, a preferred microphone under **Microphones** is still honored, and music playing before a take resumes afterwards as it did before.
+6. A keyboard recording started in the app or with the Shortcut still records in the background and delivers. The nearby phone microphone still delivers a take to the Mac.
+
+iOS keyboard (iOS 26 or later):
+
+7. With the setting on, direct dictation still starts within the usual time, the keyboard meter moves and the result matches, for a cloud Live route, a Batch route and On-device. Repeat with the setting off after saving it in the app.
+8. Turning the setting off in the app takes effect on the next take without reopening the keyboard twice, and the keyboard's own model choice behaves as after any other settings change.
+9. Soft speech on the keyboard with the setting on: voice processing adds automatic gain, so check that the level does not drop a few seconds into a take and that the meter is neither pinned nor flat.
+10. Whether Control Center offers Mic Mode during a keyboard take, and under which app name.
+
+Mac:
+
+11. Time from pressing the shortcut to **Listening** is the same with the setting on and off, for the first take after launch and for later takes. The first word of a held-key take is kept.
+12. The last word before releasing the shortcut is kept, in Live and Batch.
+13. With a fan, music from another device or typing nearby, the transcript with the setting on has fewer stray words than with it off, and soft speech is still transcribed.
+14. Other audio on the Mac keeps its volume while dictating. The start and finish sounds are still audible and are not transcribed.
+15. A preferred microphone under **Microphones** is the one captured, with the built-in microphone, a USB microphone and AirPods.
+16. Studio recording follows the setting. Meeting recording is unchanged with the setting on or off.
+17. Memory in Activity Monitor returns to its earlier level after a take.
+
 ## Onboarding checks
 
 `Scripts/test-onboarding.sh` runs the first-use path on a disposable simulator. It checks that setup can be skipped, saved settings survive relaunch, and microphone denial leads to the app Settings action. The test types a placeholder key into the simulator and never contacts a provider. It does not verify permission acceptance, hardware capture, or keyboard settings on a physical iPhone.

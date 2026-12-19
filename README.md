@@ -24,6 +24,8 @@ Unzip the download, drag Yapperly into Applications and open it. The signed, not
 
 **Live** sends audio to your provider as you speak. **Batch** waits until you finish. Optional **Cleanup** sends the transcript to a text model using instructions you can edit. You can restore the original wording. Optional **Include cursor context** (off by default in Settings → Text, with an `ⓘ` provider-support popover) lets Mac cursor dictation and iOS keyboard dictation share a small bounded window around your cursor with supported speech and cleanup providers, while always skipping password fields. Current source also supports Apple on-device speech, audio/video file import, short-lived failed batch retry, and optional local history. [See providers and data handling](docs/providers.md).
 
+**Voice isolation** is on by default, on Mac under **Settings → Voice** and on iPhone and iPad under **Settings → Dictation**. Yapperly then keeps your voice and removes background sound on the device, before anything is sent. The app and Mac dictation use Apple’s sound isolation. The Yapperly keyboard uses Apple’s voice processing, which reduces steady noise and echo. This is Yapperly’s own setting: it does not change the Mic Mode in Control Center, which only you can choose. Turn it off to record the unprocessed microphone, for example if soft words go missing. It changes how audio is captured, not where it is sent. Mac meeting recordings are not affected.
+
 ## Dictate in other apps
 
 ### Mac
