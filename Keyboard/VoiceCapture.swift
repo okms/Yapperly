@@ -46,6 +46,7 @@ final class ScreenWake {
     player.allowsExternalPlayback = false
     player.preventsDisplaySleepDuringVideoPlayback = true
     looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: film))
+    // Under the action button, in a layer the button does not rebuild when its title changes.
     let layer = AVPlayerLayer(player: player)
     layer.frame = CGRect(x: 8, y: 8, width: 2, height: 2)
     view.layer.insertSublayer(layer, at: 0)

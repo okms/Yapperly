@@ -547,7 +547,7 @@ import YapperCore
     handoffObserver = nil
     // A lock or a dismissal must not cost the user what they said.
     if take.id != nil, !hold(), take.id != nil { reset(hasFullAccess ? Bridge.keyboardNotice : nil) }
-    wake.set(false, behind: action)
+    wake.set(false, behind: actionRow)
     HeldTake.changed = nil
     revert = nil
     note = nil
@@ -619,7 +619,7 @@ import YapperCore
         reset(.destination)
       }
     }
-    wake.set(take.id != nil, behind: action)
+    wake.set(take.id != nil, behind: actionRow)
     let active = current != nil || take.id != nil
     if active && !fastPolling && poll != nil { startPoll() }
     let choices = menu?.choices ?? []
@@ -868,7 +868,7 @@ import YapperCore
     provider = nil
     stopCapture?()
     stopCapture = nil
-    wake.set(false, behind: action)
+    wake.set(false, behind: actionRow)
     revert = nil
     note = nil
   }
