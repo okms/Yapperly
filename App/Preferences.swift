@@ -18,12 +18,10 @@ struct Preferences: View {
   @State private var failed = false
   /// Why the last Save did not go through. Shown first on the root, above everything else.
   @State private var saveProblem = ""
-  @State private var failedSaves = 0
   /// Why a key could not be removed. Shown beside the key on its model page.
   @State private var keyProblem = ""
   @State private var showingCursorContextInfo = false
   @State private var keyboardNotice: KeyboardNotice?
-  private static let problemID = "saveProblem"
 
   private var usesOther: Bool {
     options.route == .compatible || (options.usesTextProvider && options.editor == .compatible)
@@ -39,42 +37,42 @@ struct Preferences: View {
 
   var body: some View {
     NavigationStack {
-      ScrollViewReader { proxy in
-        Form {
-          if !saveProblem.isEmpty {
-            Section("Not saved") {
-              Label {
-                Text(saveProblem)
-              } icon: {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-              }
-              .id(Self.problemID)
+      Form {
+        models
+        connection
+        dictation
+        cursorContext
+        cleanup
+        translation
+        writingRules
+        keyboard
+        Section("Access") {
+          ExtrasGuide(showSpeech: options.route.isLocal, part: .permissions)
+        }
+      }
+      .formStyle(.grouped)
+      .disabled(checking)
+      .navigationTitle("Settings")
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(checking) }
+      }
+      // Save is in the toolbar, so its failure is pinned under the bar wherever the list is.
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if !saveProblem.isEmpty {
+          HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+              .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+              Text("Not saved").font(.subheadline.weight(.semibold))
+              Text(saveProblem).font(.subheadline)
             }
+            Spacer(minLength: 0)
           }
-          models
-          connection
-          dictation
-          cursorContext
-          cleanup
-          translation
-          writingRules
-          keyboard
-          Section("Access") {
-            ExtrasGuide(showSpeech: options.route.isLocal, part: .permissions)
-          }
-        }
-        .formStyle(.grouped)
-        .disabled(checking)
-        .navigationTitle("Settings")
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-          ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(checking) }
-        }
-        .onChange(of: failedSaves) {
-          // Save is in the toolbar, so the reason has to come to the top where it is seen.
-          Task { @MainActor in
-            withAnimation { proxy.scrollTo(Self.problemID, anchor: .top) }
-          }
+          .padding(.horizontal, 20).padding(.vertical, 10)
+          .background(.bar)
+          .accessibilityElement(children: .combine)
+          .accessibilityIdentifier("saveProblem")
         }
       }
     }
@@ -108,9 +106,7 @@ struct Preferences: View {
       .accessibilityIdentifier("speechModelSettings")
       if options.usesTextProvider {
         NavigationLink {
-          TextModelPage(
-            options: $options, keys: $keys, stored: $stored, problem: $keyProblem,
-            read: { try key($0) }, forget: { remove($0) })
+          textModelPage
         } label: {
           SettingSummary(title: "Text model", detail: textSummary, warning: textWarning)
         }
@@ -124,6 +120,24 @@ struct Preferences: View {
       Text("Models")
     } footer: {
       Text(options.disclosure)
+    }
+  }
+
+  private var textModelPage: some View {
+    TextModelPage(
+      options: $options, keys: $keys, stored: $stored, problem: $keyProblem,
+      read: { try key($0) }, forget: { remove($0) })
+  }
+  /// Shown under the toggle that has just made a text model necessary, because the
+  /// Models section is usually off screen by then.
+  @ViewBuilder private var textModelReminder: some View {
+    if let textWarning {
+      NavigationLink {
+        textModelPage
+      } label: {
+        Attention(text: "Text model: " + textWarning)
+      }
+      .accessibilityIdentifier("textModelReminder")
     }
   }
 
@@ -196,6 +210,7 @@ struct Preferences: View {
     Section {
       Toggle("Clean up after dictation", isOn: $options.polish)
       if options.polish {
+        textModelReminder
         VStack(alignment: .leading, spacing: 4) {
           Text("Instructions").font(.caption).foregroundStyle(.secondary)
           TextField("Cleanup instructions", text: $options.instruction, axis: .vertical)
@@ -220,6 +235,7 @@ struct Preferences: View {
       Section {
         Toggle("Offer translation on the keyboard", isOn: $options.translate)
         if options.translate {
+          textModelReminder
           Picker("Translate to", selection: $options.translationTarget) {
             ForEach(TranslationTarget.allCases, id: \.self) { Text($0.name).tag($0) }
           }
@@ -308,9 +324,9 @@ struct Preferences: View {
       return options.hasKeyboardShortcut(candidate.route)
     }.count
     switch extra {
-    case 0: return "Your current provider only"
-    case 1: return "Your current provider and 1 more model"
-    default: return "Your current provider and \(extra) more models"
+    case 0: return "Your provider’s models only"
+    case 1: return "Your provider’s models and 1 more"
+    default: return "Your provider’s models and \(extra) more"
     }
   }
 
@@ -390,7 +406,7 @@ struct Preferences: View {
       dismiss()
     } catch {
       saveProblem = error.localizedDescription
-      failedSaves += 1
+      AccessibilityNotification.Announcement("Not saved. " + saveProblem).post()
     }
   }
   private func check() async {
@@ -451,18 +467,22 @@ extension String {
 }
 
 extension Options {
-  /// Only the audio sentence of the disclosure, for the speech model page.
-  fileprivate var audioDisclosure: String {
+  /// The disclosure as it applies to speech alone, for the speech model page.
+  fileprivate var speechDisclosure: String {
+    var speech = self
+    speech.polish = false
+    speech.translate = false
+    return speech.disclosure
+  }
+  /// The disclosure without its audio sentence, for the text model page.
+  /// The root shows the complete text.
+  fileprivate var textDisclosure: String {
     var speech = self
     speech.polish = false
     speech.translate = false
     speech.cursorContext = false
-    return speech.disclosure
-  }
-  /// The rest of the disclosure, for the text model page. The root shows the complete text.
-  fileprivate var textDisclosure: String {
     let all = disclosure
-    let audio = audioDisclosure
+    let audio = speech.disclosure
     guard all.hasPrefix(audio), all.count > audio.count else { return all }
     return String(all.dropFirst(audio.count)).trimmingCharacters(in: .whitespaces)
   }
@@ -549,7 +569,7 @@ private struct SpeechModelPage: View {
         Text(
           options.route.isLocal
             ? "On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets."
-            : options.audioDisclosure)
+            : options.speechDisclosure)
       }
       ProviderAccess(
         account: account, endpoint: options.route == .compatible,
@@ -648,14 +668,19 @@ private struct ProviderAccess: View {
       }
     }
     if let account {
-      let provider = name(account)
+      // A custom endpoint's account is its address, which is in the field above the key.
+      let provider = endpoint ? "endpoint" : name(account)
       let saved = stored.contains(account)
       Section {
         SecureField(
-          saved ? "Replace saved \(provider) key" : "\(provider) API key",
+          saved
+            ? "Replace saved \(provider) key"
+            : endpoint ? "Endpoint API key" : "\(provider) API key",
           text: Binding(get: { keys[account] ?? "" }, set: { keys[account] = $0 }))
         if saved {
           Button("Forget \(provider) key", role: .destructive) { forget(account) }
+        } else if (keys[account] ?? "").isBlank {
+          Attention(text: "API key needed")
         }
         if !problem.isEmpty {
           Text(problem).foregroundStyle(.red)
@@ -663,7 +688,9 @@ private struct ProviderAccess: View {
       } header: {
         Text("Key on this device")
       } footer: {
-        if let shared { Text(shared) }
+        let notes = [shared, saved ? "Forget removes the key right away, without Save." : nil]
+          .compactMap { $0 }
+        if !notes.isEmpty { Text(notes.joined(separator: " ")) }
       }
     }
   }
@@ -688,9 +715,9 @@ private struct KeyboardModelsPage: View {
   var body: some View {
     Form {
       Section {
-        LabeledContent(included, value: "Included")
+        Text(included)
       } header: {
-        Text("Your provider")
+        Text("Always available")
       } footer: {
         Text(
           "Tap the model on the keyboard to switch before recording. Your current provider includes Live and batch where available."
@@ -718,7 +745,7 @@ private struct KeyboardModelsPage: View {
           }
         }
       } header: {
-        Text("Other providers")
+        Text("Other saved providers")
       } footer: {
         if !saved.isEmpty {
           Text(
@@ -883,7 +910,7 @@ private struct LanguageList: View {
 struct TextModelPicker: View {
   let options: Options
   @Binding var model: String
-  /// Whether a key is saved or typed, so loading the list has something to ask with.
+  /// Whether a key is saved or typed. Without one there is nothing to load the list with.
   var hasKey = true
   let key: () throws -> String
   @State private var catalog: TextCatalog?
@@ -908,7 +935,7 @@ struct TextModelPicker: View {
     Group {
       if catalog != nil {
         Picker(
-          "Text model",
+          "Model",
           selection: Binding(
             get: { manual ? Self.other : model },
             set: { choice in
@@ -918,7 +945,6 @@ struct TextModelPicker: View {
           ForEach(choices, id: \.self) { Text($0).tag($0) }
           Text("Other…").tag(Self.other)
         }
-        .pickerStyle(.menu)
         .accessibilityIdentifier("textModelPicker")
       }
       if catalog == nil {
@@ -931,11 +957,13 @@ struct TextModelPicker: View {
       if let catalog, catalog.preferred.count != catalog.all.count {
         Toggle("Show all models", isOn: $showAll)
       }
-      Button(
-        catalog == nil ? "Load models" : "Refresh models", systemImage: "arrow.clockwise"
-      ) { refresh += 1 }
-      .disabled(loading || !hasKey)
-      .accessibilityIdentifier("loadTextModels")
+      if hasKey {
+        Button(
+          catalog == nil ? "Load models" : "Refresh models", systemImage: "arrow.clockwise"
+        ) { refresh += 1 }
+        .disabled(loading)
+        .accessibilityIdentifier("loadTextModels")
+      }
       if loading { ProgressView("Loading models…") }
       if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
       else if catalog == nil && !loading {
