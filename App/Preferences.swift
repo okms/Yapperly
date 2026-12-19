@@ -136,7 +136,7 @@ struct Preferences: View {
               Text("Google Gemini").tag(Editor.google)
               Text("OpenAI compatible").tag(Editor.compatible)
             }
-            TextField("Text model", text: $options.textModel)
+            TextModelPicker(options: options, model: $options.textModel) { try key(options.editorAccount) }
           }
           if options.polish {
             TextField("Instructions", text: $options.instruction, axis: .vertical).lineLimit(3...7)
@@ -555,6 +555,94 @@ private struct LanguageList: View {
     .disabled(!onDevice && id != nil && !checked && selection.count >= 2)
     .accessibilityAddTraits(checked ? .isSelected : [])
     .accessibilityIdentifier("spokenLanguage." + (id ?? "auto"))
+  }
+}
+
+/// Text model chooser fed by the text provider's own model list for the saved or typed key,
+/// so a key restricted to a few models only offers those. Free text stays available.
+struct TextModelPicker: View {
+  let options: Options
+  @Binding var model: String
+  let key: () throws -> String
+  @State private var catalog: TextCatalog?
+  @State private var loading = false
+  @State private var problem: String?
+  @State private var manual = false
+  @State private var showAll = false
+  @State private var refresh = 0
+  private static let other = "\u{1}other"
+
+  private var loadID: String {
+    "\(options.editor.rawValue)|\(options.editor == .compatible ? options.base : "")|\(refresh)"
+  }
+  private var choices: [String] {
+    guard let catalog else { return [] }
+    var list = showAll ? catalog.all : catalog.preferred
+    if !model.isEmpty, !list.contains(model) { list.insert(model, at: 0) }
+    return list
+  }
+
+  var body: some View {
+    Group {
+      if catalog != nil {
+        Picker(
+          "Text model",
+          selection: Binding(
+            get: { manual ? Self.other : model },
+            set: { choice in
+              if choice == Self.other { manual = true } else { manual = false; model = choice }
+            })
+        ) {
+          ForEach(choices, id: \.self) { Text($0).tag($0) }
+          Text("Other…").tag(Self.other)
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("textModelPicker")
+      }
+      if catalog == nil || manual {
+        TextField("Text model", text: $model).accessibilityIdentifier("textModelField")
+      }
+      if let catalog, catalog.preferred.count != catalog.all.count {
+        Toggle("Show all models", isOn: $showAll)
+      }
+      Button(
+        catalog == nil ? "Load models" : "Refresh models", systemImage: "arrow.clockwise"
+      ) { refresh += 1 }
+      .disabled(loading)
+      .accessibilityIdentifier("loadTextModels")
+      if loading { ProgressView("Loading models…") }
+      if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
+      else if catalog == nil && !loading {
+        Text("Add the key to list the models it can use. You can also type a model ID.")
+          .font(.footnote).foregroundStyle(.secondary)
+      } else if let catalog, catalog.all.isEmpty {
+        Text("The provider returned no models. Type a model ID.")
+          .font(.footnote).foregroundStyle(.secondary)
+      }
+    }
+    .task(id: loadID) { await load() }
+  }
+
+  private func load() async {
+    problem = nil
+    guard let secret = try? key(), !secret.isEmpty else {
+      catalog = nil
+      return
+    }
+    loading = true
+    defer { loading = false }
+    do {
+      let loaded = try await Client.textCatalog(options, key: secret)
+      guard !Task.isCancelled else { return }
+      catalog = loaded.all.isEmpty ? nil : loaded
+      manual = false
+    } catch is CancellationError {
+      return
+    } catch {
+      catalog = nil
+      problem = error is Problem
+        ? error.localizedDescription : "Couldn’t load models. Check your connection or type a model ID."
+    }
   }
 }
 

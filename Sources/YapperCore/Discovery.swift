@@ -276,3 +276,92 @@ extension Client {
     try await catalog(options, key: key).compatible
   }
 }
+
+/// Models a text provider reports for cleanup and translation.
+/// `all` is exactly what the provider returned. `suggested` leaves out models that are
+/// plainly for speech, images, embeddings or live audio, and is a hint, not a guarantee.
+public struct TextCatalog: Sendable, Equatable {
+  public let all: [String]
+  public let suggested: [String]
+
+  public init(all: [String], suggested: [String]) {
+    self.all = ModelDiscovery.sortedUnique(all)
+    self.suggested = ModelDiscovery.sortedUnique(suggested)
+  }
+
+  /// What a picker shows first. Never empty when the provider returned anything.
+  public var preferred: [String] { suggested.isEmpty ? all : suggested }
+}
+
+extension ModelDiscovery {
+  static func textRequest(_ options: Options, key: String) throws -> URLRequest {
+    switch options.editor {
+    case .google:
+      return try Client.authorize(URLRequest(url: googleURL()), key: key, google: true)
+    case .compatible:
+      var request = URLRequest(url: try Wire.endpoint(options.base).appending(path: "models"))
+      request.httpMethod = "GET"
+      return try Client.authorize(request, key: key, google: false)
+    }
+  }
+
+  private static let notChat = [
+    "embed", "whisper", "transcrib", "tts", "speech", "dall-e", "image", "imagen", "veo", "moderation",
+    "realtime", "audio", "live", "aqa", "rerank", "robotics",
+  ]
+
+  static func textCatalog(_ object: [String: Any], editor: Editor) throws -> TextCatalog {
+    switch editor {
+    case .google:
+      guard let models = object["models"] as? [[String: Any]] else {
+        throw Problem("Google returned an invalid model catalog.")
+      }
+      var all: [String] = []
+      var suggested: [String] = []
+      for model in models {
+        guard let resource = model["name"] as? String else { continue }
+        let id = resource.hasPrefix("models/") ? String(resource.dropFirst(7)) : resource
+        all.append(id)
+        let methods = (model["supportedGenerationMethods"] as? [String] ?? []).map { $0.lowercased() }
+        let value = id.lowercased()
+        if methods.contains("generatecontent"), !notChat.contains(where: value.contains) {
+          suggested.append(id)
+        }
+      }
+      return TextCatalog(all: all, suggested: suggested)
+    case .compatible:
+      let all = try compatible(object)
+      return TextCatalog(
+        all: all, suggested: all.filter { id in !notChat.contains(where: id.lowercased().contains) })
+    }
+  }
+}
+
+extension Client {
+  public static func textCatalog(_ options: Options, key: String) async throws -> TextCatalog {
+    try await textCatalog(options, key: key, fetch: { try await send($0) })
+  }
+
+  static func textCatalog(
+    _ options: Options, key: String, fetch: @Sendable (URLRequest) async throws -> Data
+  ) async throws -> TextCatalog {
+    var request = try ModelDiscovery.textRequest(options, key: key)
+    var all: [String] = []
+    var suggested: [String] = []
+    var tokens = Set<String>()
+    while true {
+      try Task.checkCancellation()
+      let object = try ModelDiscovery.jsonObject(try await fetch(request))
+      let page = try ModelDiscovery.textCatalog(object, editor: options.editor)
+      all += page.all
+      suggested += page.suggested
+      guard options.editor == .google, let next = ModelDiscovery.googleNextPage(object), !next.isEmpty
+      else { break }
+      guard tokens.insert(next).inserted, tokens.count < 100 else {
+        throw Problem("Couldn’t retrieve the complete catalog. Try again.")
+      }
+      request.url = ModelDiscovery.googleURL(pageToken: next)
+    }
+    return TextCatalog(all: all, suggested: suggested)
+  }
+}
