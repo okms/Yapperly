@@ -16,10 +16,13 @@ import YapperCore
   private let actionRow = UIStackView()
   private var translateTarget: TranslationTarget?
   private var translateWidth: NSLayoutConstraint?
-  /// Swaps the last translated insertion back to the spoken wording.
+  /// Swaps the last translated insertion with the spoken wording, back and forth.
   private let revertChip = UIButton(type: .system)
   private let revertRow = UIView()
   private var revert: KeyboardRevert?
+  private var revertTarget: TranslationTarget?
+  /// Whether the translation, rather than the spoken wording, is in the document now.
+  private var showsTranslation = true
   /// Neutral outcome of the last take. Unlike `message`, it does not ask for a retry.
   private var note: String?
   private let cancel = UIButton(type: .system)
@@ -99,18 +102,16 @@ import YapperCore
     stageStack.addArrangedSubview(revertRow)
     stageStack.addArrangedSubview(meter)
     var chip = UIButton.Configuration.gray()
-    chip.title = "Original"
-    chip.image = UIImage(systemName: "arrow.uturn.backward")
     chip.imagePadding = 6
     chip.cornerStyle = .capsule
     chip.buttonSize = .small
     chip.baseForegroundColor = .label
     chip.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
     revertChip.configuration = chip
-    revertChip.accessibilityLabel = "Restore the original wording"
     revertChip.accessibilityIdentifier = "voiceOriginal"
+    updateRevertChip()
     revertChip.maximumContentSizeCategory = .extraExtraLarge
-    revertChip.addTarget(self, action: #selector(restoreOriginal), for: .touchUpInside)
+    revertChip.addTarget(self, action: #selector(swapTranslation), for: .touchUpInside)
     revertChip.translatesAutoresizingMaskIntoConstraints = false
     revertRow.addSubview(revertChip)
     revertRow.isHidden = true
@@ -719,21 +720,38 @@ import YapperCore
     translateAction.accessibilityLabel = "Finish and translate to \(target.name)"
   }
 
-  /// Puts the spoken wording back when the translated insertion is provably intact.
-  /// Otherwise the original goes to the clipboard and the field is left alone.
-  @objc private func restoreOriginal() {
-    guard let revert, take.phase == .idle, canApplyEditingAction() else { refresh(); return }
-    self.revert = nil
+  /// The chip names the wording it will put in the document.
+  private func updateRevertChip() {
+    let language = revertTarget?.name ?? "Translation"
+    let title = showsTranslation ? "Original" : language
+    guard var chip = revertChip.configuration, chip.title != title else { return }
+    chip.title = title
+    chip.image = UIImage(systemName: showsTranslation ? "arrow.uturn.backward" : "arrow.uturn.forward")
+    revertChip.configuration = chip
+    revertChip.accessibilityLabel =
+      showsTranslation ? "Restore the original wording" : "Restore the \(language) translation"
+  }
+
+  /// Swaps the translation and the spoken wording while the insertion is provably intact,
+  /// as often as the user likes. Otherwise the other wording goes to the clipboard, the
+  /// field is left alone and the offer ends.
+  @objc private func swapTranslation() {
+    guard take.phase == .idle, canApplyEditingAction(), let revert else { refresh(); return }
     let proxy = textDocumentProxy
     if let count = revert.deletions(
       document: proxy.documentIdentifier, before: proxy.documentContextBeforeInput)
     {
       for _ in 0..<count { proxy.deleteBackward() }
       proxy.insertText(revert.original)
-      note = nil
+      self.revert = revert.swapped
+      showsTranslation.toggle()
+      updateRevertChip()
+      note = showsTranslation
+        ? "Translated to \(revertTarget?.name ?? "the chosen language")" : "Original wording restored"
     } else {
+      self.revert = nil
       UIPasteboard.general.string = revert.original.trimmingCharacters(in: .whitespaces)
-      note = "The text has changed. Original copied to the clipboard."
+      note = "The text has changed. \(showsTranslation ? "Original" : "Translation") copied to the clipboard."
     }
     refresh()
   }
@@ -1009,6 +1027,9 @@ import YapperCore
     if let spoken, let target {
       revert = KeyboardRevert(
         document: document, inserted: inserted, original: KeyboardText.dictation(spoken, before: before))
+      revertTarget = target
+      showsTranslation = true
+      updateRevertChip()
       note = "Translated to \(target.name)"
     } else if failed {
       note = "Translation failed. Inserted as spoken."

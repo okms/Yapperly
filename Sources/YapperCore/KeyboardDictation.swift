@@ -129,7 +129,7 @@ public enum KeyboardNotice: String, LocalizedError, Sendable {
   }
 }
 
-/// A translated insertion that can be swapped back for what was spoken.
+/// A translated insertion that can be swapped with what was spoken, and back again.
 public struct KeyboardRevert: Sendable, Equatable {
   public let document: UUID
   /// Exactly what the keyboard inserted, including any leading space.
@@ -152,6 +152,11 @@ public struct KeyboardRevert: Sendable, Equatable {
     if before.hasSuffix(inserted) { return inserted.count }
     guard before.count >= Self.minimumWindow, inserted.hasSuffix(before) else { return nil }
     return inserted.count
+  }
+
+  /// The same pair after a swap: the other wording is now in the document.
+  public var swapped: KeyboardRevert {
+    KeyboardRevert(document: document, inserted: original, original: inserted)
   }
 }
 

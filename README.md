@@ -66,7 +66,7 @@ The optional Yapperly keyboard on iPhone and iPad has one dictation button above
 
 Direct keyboard dictation is experimental. The keyboard uses the selected speech provider for up to ten minutes. Live sends audio as you speak. Batch uploads when you finish. The keyboard displays the provider, mode and model. Live previews follow incoming words and corrections. Only the final text is inserted. Direct takes skip cleanup and history.
 
-**Translate a take** by turning on **Settings → Text → Offer translation on the keyboard** and choosing a language. It works with or without cleanup and uses the same text provider, whose key is then shared with the keyboard through device-only Keychain. While you dictate, a second button beside **Finish** ends the take and inserts it in that language, so you can speak Norwegian and insert English. Tap **Original** afterward to put back what you said. If translation fails, the spoken text is inserted instead.
+**Translate a take** by turning on **Settings → Text → Offer translation on the keyboard** and choosing a language. It works with or without cleanup and uses the same text provider, whose key is then shared with the keyboard through device-only Keychain. While you dictate, a second button beside **Finish** ends the take and inserts it in that language, so you can speak Norwegian and insert English. Tap **Original** afterward to put back what you said, and the language name to return to the translation. You can switch back and forth until you type or start a new take. If translation fails, the spoken text is inserted instead.
 
 For an offline alternative, select **On-device** and prepare Apple speech for the chosen language in the app.
 

@@ -186,3 +186,14 @@ import Testing
   #expect(long.deletions(document: document, before: "Another sentence follows it.") == nil)
   #expect(long.deletions(document: document, before: "follows it.") == nil)
 }
+
+@Test func translatedInsertionSwapsBackAndForth() {
+  let document = UUID()
+  let translated = KeyboardRevert(document: document, inserted: " Hi there.", original: " Hei der.")
+  let spoken = translated.swapped
+  #expect(spoken.document == document)
+  #expect(spoken.inserted == " Hei der." && spoken.original == " Hi there.")
+  #expect(spoken.deletions(document: document, before: "Note: Hei der.") == 9)
+  #expect(spoken.deletions(document: document, before: "Note: Hi there.") == nil)
+  #expect(spoken.swapped == translated)
+}
