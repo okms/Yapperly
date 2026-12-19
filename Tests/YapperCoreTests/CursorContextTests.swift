@@ -315,3 +315,22 @@ private final class MockOpenAIChannel: OpenAIChannel, @unchecked Sendable {
   }
   func close() async {}
 }
+
+@Test func deepgramUsesCursorContextOnNovaThreeOnly() throws {
+  #expect(Route.deepgramLive.usesCursorContext(model: "nova-3"))
+  #expect(Route.deepgramBatch.usesCursorContext(model: " nova-3-general "))
+  #expect(!Route.deepgramLive.usesCursorContext(model: "nova-2"))
+  #expect(!Route.deepgramBatch.usesCursorContext(model: "flux-general-en"))
+  for route in Route.allCases where route.provider != "Deepgram" {
+    #expect(route.usesCursorContext(model: "any-model"))
+  }
+  // The answer has to match what the request builder really sends.
+  let context = CursorContext(before: "Ship the Yapperly keyboard to TestFlight", after: "")
+  for model in ["nova-3", "nova-2"] {
+    let request = try Wire.recording(
+      .deepgramBatch, model: model, base: "", languages: ["en"], pcm: Data(count: 320),
+      context: context)
+    let sent = request.url?.query()?.contains("keyterm=") == true
+    #expect(sent == Route.deepgramBatch.usesCursorContext(model: model))
+  }
+}

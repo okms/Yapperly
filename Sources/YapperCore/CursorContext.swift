@@ -222,6 +222,16 @@ public struct ProviderContextSupport: Equatable, Sendable {
 }
 
 extension Route {
+  /// False when cursor context changes nothing for this model, so settings can say so.
+  /// Deepgram accepts keyterms only on the models `Wire` sends them to.
+  public func usesCursorContext(model: String) -> Bool {
+    switch self {
+    case .deepgramLive, .deepgramBatch:
+      Wire.supportsDeepgramKeyterms(model: model.trimmingCharacters(in: .whitespacesAndNewlines))
+    default: true
+    }
+  }
+
   public var cursorContextSupport: ProviderContextSupport {
     switch self {
     case .openAILive, .openAIBatch:
