@@ -158,8 +158,13 @@ struct Preferences: View {
   }
 
   private var dictation: some View {
-    Section("Dictation") {
+    Section {
       DictationLanguages(selection: $options.languageChoices, onDevice: options.route.isLocal)
+      VoiceIsolationRows(isOn: $options.voiceIsolation, showsNote: false)
+    } header: {
+      Text("Dictation")
+    } footer: {
+      Text(VoiceIsolationRows.note)
     }
   }
 
