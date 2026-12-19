@@ -120,3 +120,145 @@ private func keyboardCaptureConstraints(_ setup: String) throws -> String {
   }
 }
 #endif
+
+#if canImport(AudioToolbox)
+private final class LoadedIsolator: @unchecked Sendable {
+  private let lock = NSLock()
+  private var isolator: VoiceIsolator?
+  func set(_ value: VoiceIsolator?) { lock.withLock { isolator = value } }
+  func get() -> VoiceIsolator? { lock.withLock { isolator } }
+}
+
+/// Loads the unit with a deadline, so a host whose audio stack stalls skips instead of hanging.
+private func loadIsolator() -> VoiceIsolator? {
+  let loaded = LoadedIsolator()
+  let done = DispatchSemaphore(value: 0)
+  DispatchQueue.global().async {
+    loaded.set(VoiceIsolator())
+    done.signal()
+  }
+  guard done.wait(timeout: .now() + 5) == .success else { return nil }
+  return loaded.get()
+}
+
+// The unit exists on macOS 13 and iOS 16. Hosts without it skip these instead of failing.
+private let isolatorAvailable = loadIsolator() != nil
+
+/// Deterministic white noise with mains hum, about 0.036 RMS: steady sound that is not a voice.
+private func steadyNoise(seconds: Int) -> Data {
+  var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+  var pcm = Data(capacity: seconds * 32_000)
+  for index in 0..<(seconds * 16_000) {
+    state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+    let white = (Float(state >> 40) / Float(1 << 24) * 2 - 1) * 0.05
+    let hum = 0.03 * sin(2 * Float.pi * 100 * Float(index) / 16_000)
+    let sample = Int16((white + hum) * 32_767).littleEndian
+    withUnsafeBytes(of: sample) { pcm.append(contentsOf: $0) }
+  }
+  return pcm
+}
+
+private func split(_ pcm: Data, frameBytes: Int) -> [Data] {
+  stride(from: 0, to: pcm.count, by: frameBytes).map { offset in
+    Data(pcm.dropFirst(offset).prefix(frameBytes))
+  }
+}
+
+private func isolate(_ pcm: Data, frameBytes: Int, with isolator: VoiceIsolator) -> Data {
+  var output = Data(capacity: pcm.count)
+  for frame in split(pcm, frameBytes: frameBytes) { output.append(isolator.process(frame)) }
+  output.append(isolator.drain())
+  return output
+}
+
+@Test(.enabled(if: isolatorAvailable))
+func voiceIsolatorPutsSteadyNoiseBelowTheQuietFrameCutoff() throws {
+  let isolator = try #require(loadIsolator())
+  let raw = steadyNoise(seconds: 4)
+  // Unprocessed, this noise is loud enough that every frame would be uploaded.
+  #expect(MicrophoneHistory.rms(raw) > 0.02)
+  #expect(PauseFilter.trim(raw).count == raw.count)
+
+  let isolated = isolate(raw, frameBytes: 640, with: isolator)
+  // Isolation delays the voice inside the unit, but a take keeps its length and timing.
+  #expect(isolated.count == raw.count)
+  let settled = Data(isolated.suffix(3 * 32_000))
+  #expect(MicrophoneHistory.rms(settled) < 0.002)
+  #expect(PauseFilter.trim(settled).isEmpty)
+}
+
+@Test(.enabled(if: isolatorAvailable))
+func voiceIsolatorKeepsEverySampleForAnyFrameSize() throws {
+  let raw = steadyNoise(seconds: 1)
+  // 20 ms AudioQueue buffers, a resampled engine tap, a frame above the unit's slice limit
+  // and one far below it.
+  for frameBytes in [640, 1_366, 6_000, 100] {
+    let isolator = try #require(loadIsolator())
+    #expect(isolate(raw, frameBytes: frameBytes, with: isolator).count == raw.count)
+  }
+
+  let isolator = try #require(loadIsolator())
+  #expect(isolator.drain().isEmpty)
+  // Incomplete samples are never guessed at, and a finished take passes later frames through.
+  let odd = Data([1, 2, 3])
+  #expect(isolator.process(odd) == odd)
+  let frame = Data(raw.prefix(640))
+  #expect(isolator.process(frame) == frame)
+  #expect(isolator.drain().isEmpty)
+}
+
+@Test func captureDoesNotWaitForTheIsolatorAndLosesNothingIfItNeverLoads() {
+  let raw = steadyNoise(seconds: 1)
+  let pipe = VoiceIsolationPipe(patienceBytes: 16_000)
+  var output = Data()
+  var held = 0
+  for frame in split(raw, frameBytes: 640) {
+    let released = pipe.process(frame)
+    if released.isEmpty { held += 1 }
+    output.append(released)
+  }
+  // Half a second of frames waited. Then everything left unprocessed, in order.
+  #expect(held == 25)
+  output.append(pipe.finish())
+  #expect(output == raw)
+}
+
+@Test func takeThatEndsWhileTheIsolatorLoadsIsKeptUnprocessed() {
+  let frame = Data(steadyNoise(seconds: 1).prefix(640))
+  let pipe = VoiceIsolationPipe()
+  #expect(pipe.process(frame).isEmpty)
+  #expect(pipe.finish() == frame)
+  // Whatever arrives after the take ended passes through untouched.
+  pipe.resolve(nil)
+  #expect(pipe.process(frame) == frame)
+  #expect(pipe.finish().isEmpty)
+
+  let unavailable = VoiceIsolationPipe()
+  unavailable.resolve(nil)
+  #expect(unavailable.process(frame) == frame)
+}
+
+@Test(.enabled(if: isolatorAvailable))
+func framesCapturedWhileTheIsolatorLoadsAreIsolatedToo() throws {
+  let raw = steadyNoise(seconds: 4)
+  let isolator = try #require(loadIsolator())
+  let pipe = VoiceIsolationPipe()
+  var output = Data()
+  for (index, frame) in split(raw, frameBytes: 640).enumerated() {
+    if index == 10 { pipe.resolve(isolator) }
+    output.append(pipe.process(frame))
+  }
+  output.append(pipe.finish())
+  #expect(output.count == raw.count)
+  #expect(MicrophoneHistory.rms(Data(output.suffix(3 * 32_000))) < 0.002)
+}
+
+@Test func releasedAudioIsDeliveredInFramesTheQuietFrameFilterCanJudge() {
+  let raw = steadyNoise(seconds: 1)
+  let frames = VoiceIsolationPipe.frames(Data(raw.prefix(1_500)), limit: 640)
+  #expect(frames.map(\.pcm.count) == [640, 640, 220])
+  #expect(frames.reduce(Data()) { $0 + $1.pcm } == Data(raw.prefix(1_500)))
+  #expect(frames[0].level == MicrophoneHistory.rms(Data(raw.prefix(640))))
+  #expect(VoiceIsolationPipe.frames(Data(), limit: 640).isEmpty)
+}
+#endif
