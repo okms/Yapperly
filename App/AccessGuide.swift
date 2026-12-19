@@ -77,7 +77,9 @@ enum AccessGuide {
   static func requestSpeech() async {
     #if os(iOS)
       await withCheckedContinuation { continuation in
-        SFSpeechRecognizer.requestAuthorization { _ in continuation.resume() }
+        // The system answers on a background queue. Without @Sendable the closure inherits
+        // the main actor from this type and the runtime check ends the app there.
+        SFSpeechRecognizer.requestAuthorization { @Sendable _ in continuation.resume() }
       }
     #else
       await MacExtrasLoader.requestSpeechAuthorization()
