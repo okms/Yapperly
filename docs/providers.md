@@ -13,7 +13,7 @@
 
 ## Choose a model
 
-Open **Browse models** in Settings or expand the model during setup.
+Open **Browse models** in Settings (on iPhone and iPad under **Models → Speech model**) or expand the model during setup.
 
 - **Recommended** shows the built-in model for the selected provider and mode, even offline.
 - **Compatible** lists models with matching advertised capabilities and likely speech models when a provider’s metadata is limited. This is guidance, not a guarantee of access or a successful request.
@@ -31,9 +31,9 @@ Apple on-device speech requires Speech Recognition permission and a recognizer t
 
 Cleanup sends your transcript to a text model. Choose a Google or compatible chat model and edit the instructions. You can restore the unedited transcript afterward. The same compatible base is used for compatible speech and text. Use only trusted HTTPS endpoints that accept Bearer authentication.
 
-**Offer translation on the keyboard** (Settings → Text, iOS 26 or later) is off by default and independent of cleanup. It uses the same text provider and model. When on, that provider’s key is shared with the keyboard through device-only Keychain, and the transcript is sent to it only for takes you finish with the translation button. Translation uses a fixed instruction and never includes cursor context. Optional writing rules you type in Settings → Text are appended to both cleanup and translation requests. They are empty by default.
+**Offer translation on the keyboard** (Settings → Translation, iOS 26 or later) is off by default and independent of cleanup. It uses the same text provider and model. When on, that provider’s key is shared with the keyboard through device-only Keychain, and the transcript is sent to it only for takes you finish with the translation button. Translation uses a fixed instruction and never includes cursor context. Optional writing rules you type in Settings → Writing rules are appended to both cleanup and translation requests. They are empty by default.
 
-**Include cursor context** (Settings → Text) is **off by default**. When enabled, Yapperly reads a bounded window around the active cursor (up to 400 characters before, 200 selected, and 150 after; always skipping password/secure fields and never saving context to history or logs) and includes it where supported:
+**Include cursor context** (Settings → Cursor context on iPhone and iPad, Settings → Text on Mac) is **off by default**. When enabled, Yapperly reads a bounded window around the active cursor (up to 400 characters before, 200 selected, and 150 after; always skipping password/secure fields and never saving context to history or logs) and includes it where supported:
 
 | Target | How opt-in cursor context is used |
 | --- | --- |
@@ -45,7 +45,7 @@ Cleanup sends your transcript to a text model. Choose a Google or compatible cha
 | Custom (OpenAI-compatible batch) | Sends a short preceding snippet in the multipart `prompt` field |
 | Apple On-device | Uses extracted terms locally as contextual hints (`contextualStrings` / `AnalysisContext`); nothing is uploaded |
 
-Speech and cleanup requests omit the built-in app-name hint. Settings and first-run setup display a per-provider cursor-context indicator, and an info button (`ⓘ`) beside the toggle lists provider support.
+Speech and cleanup requests omit the built-in app-name hint. First-run setup and Mac Settings display a per-provider cursor-context indicator. On iPhone and iPad, Settings shows how the selected speech provider uses the context under the toggle once it is on. An info button (`ⓘ`) beside the toggle lists provider support.
 
 ## Test your connection
 
