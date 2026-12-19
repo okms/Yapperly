@@ -23,6 +23,8 @@ struct Preferences: View {
   @State private var keyProblem = ""
   @State private var showingCursorContextInfo = false
   @State private var keyboardNotice: KeyboardNotice?
+  /// Whether the keyboard currently holds a translation setup, read when Settings opens.
+  @State private var translationPublished = false
 
   private var usesOther: Bool {
     options.route == .compatible || (options.usesTextProvider && options.editor == .compatible)
@@ -122,13 +124,24 @@ struct Preferences: View {
     } header: {
       Text("Models")
     } footer: {
-      Text(options.disclosure)
+      Text(effectiveDisclosure)
     }
+  }
+
+  /// Where audio and text go for a take as it would run now. A writing preset without
+  /// instructions turns cleanup off for the take, so the text model receives nothing for it.
+  private var effectiveDisclosure: String {
+    guard let preset = skippingPreset else { return options.disclosure }
+    var effective = options
+    effective.polish = false
+    return effective.disclosure + " The " + preset.name
+      + " writing preset skips cleanup, so your transcript isn’t sent to the text model for cleanup."
   }
 
   private var textModelPage: some View {
     TextModelPage(
       options: $options, keys: $keys, stored: $stored, problem: $keyProblem,
+      skippingPreset: skippingPreset?.name,
       read: { try key($0) }, forget: { remove($0) })
   }
   /// Repeated under each toggle that uses the text model, so who receives the transcript
@@ -158,21 +171,23 @@ struct Preferences: View {
     return summary(
       options.route.label, custom: options.route == .compatible, model: options.model)
   }
-  private var speechWarning: String? {
+  private var speechMissing: Missing? {
     guard !options.route.isLocal else { return nil }
-    guard let account = try? options.account else { return "Endpoint address needed" }
-    if needsKey(account) { return "API key needed" }
-    return options.model.isBlank ? "Model ID needed" : nil
+    guard let account = try? options.account else { return .endpoint }
+    if needsKey(account) { return .key }
+    return options.model.isBlank ? .model : nil
   }
+  private var speechWarning: String? { speechMissing?.warning }
   private var textSummary: String {
     summary(
       options.editor.label, custom: options.editor == .compatible, model: options.textModel)
   }
-  private var textWarning: String? {
-    guard let account = try? options.editorAccount else { return "Endpoint address needed" }
-    if needsKey(account) { return "API key needed" }
-    return options.textModel.isBlank ? "Model ID needed" : nil
+  private var textMissing: Missing? {
+    guard let account = try? options.editorAccount else { return .endpoint }
+    if needsKey(account) { return .key }
+    return options.textModel.isBlank ? .model : nil
   }
+  private var textWarning: String? { textMissing?.warning }
   private var textIdle: String {
     if #available(iOS 26.0, *) {
       return "Not in use until cleanup or keyboard translation is on."
@@ -216,7 +231,7 @@ struct Preferences: View {
     } footer: {
       if #available(iOS 26.0, *) {
         Text(
-          "While you dictate on the Yapperly keyboard, the speech model in use gets a small window of the text around the cursor, where it supports that. Password fields are always skipped."
+          "When this is on and you dictate on the Yapperly keyboard, the speech model in use gets a small window of the text around the cursor, where it supports that. Password fields are always skipped."
         )
       } else {
         Text(
@@ -263,7 +278,7 @@ struct Preferences: View {
       Toggle("Clean up after dictation", isOn: $options.polish)
       if options.polish {
         textModelReminder
-        if let preset = activePreset, preset.instruction.isEmpty {
+        if let preset = skippingPreset {
           Attention(text: "The " + preset.name + " writing preset is active. This preset skips cleanup.")
         }
         VStack(alignment: .leading, spacing: 4) {
@@ -288,6 +303,11 @@ struct Preferences: View {
   /// The preset chosen under Writing presets and dictionary. An active one replaces the
   /// instructions here, and one without instructions turns cleanup off for the take.
   private var activePreset: WritingPreset? { recorder.style.selected(for: nil) }
+  /// The active preset when it turns cleanup off for a take although cleanup is on here.
+  private var skippingPreset: WritingPreset? {
+    guard options.polish, let preset = activePreset, preset.instruction.isEmpty else { return nil }
+    return preset
+  }
   private var cleanupNote: String {
     let keyboard = " Direct keyboard dictation skips cleanup."
     guard options.polish else {
@@ -300,8 +320,9 @@ struct Preferences: View {
     }
     let change = " Change the preset under Writing presets and dictionary on the main screen."
     if preset.instruction.isEmpty {
-      return "Transcripts are not edited while the " + preset.name + " writing preset is active." + change
-        + keyboard
+      return "While the " + preset.name
+        + " writing preset is active, your transcript isn’t sent to the text model for cleanup. Word replacements still apply."
+        + change + keyboard
     }
     return "Your text model edits each finished transcript with the " + preset.name
       + " writing preset’s instructions instead of these." + change + keyboard
@@ -328,25 +349,28 @@ struct Preferences: View {
     }
   }
 
-  /// The keyboard gets no translator until the text provider has a usable key, so the
-  /// note must not claim a key is shared before one is.
+  /// The keyboard gets no translator until the text provider has a usable key, and nothing
+  /// at all without a usable speech model, so the note must not claim a key is shared
+  /// before one is.
   private var translationKeyNote: String {
     guard options.translate else {
       return "Turning this on shares your text provider’s key with the keyboard through Keychain."
     }
-    let later = " The key will be shared with the keyboard through Keychain."
-    if let account = try? options.editorAccount {
-      if needsKey(account) {
-        return "Add your text provider’s API key and save to enable keyboard translation." + later
-      }
-    } else {
-      return "Add your text provider’s endpoint address and save to enable keyboard translation."
-        + later
+    let enable = " and save to enable keyboard translation."
+    if let textMissing {
+      return "Add your text provider’s " + textMissing.noun + enable
+        + " The key will be shared with the keyboard through Keychain."
     }
-    if !recorder.options.translate {
-      return "Saving shares your text provider’s key with the keyboard through Keychain."
+    // Without a usable speech model the keyboard is given nothing at all.
+    if let speechMissing { return "Add your speech provider’s " + speechMissing.noun + enable }
+    // Present tense only for what the keyboard already holds: translation is published and
+    // this draft would publish the same text provider with the same key.
+    if translationPublished, let account = try? options.editorAccount,
+      (try? recorder.options.editorAccount) == account, (keys[account] ?? "").isEmpty
+    {
+      return "The text provider’s key is shared with the keyboard through Keychain."
     }
-    return "The text provider’s key is shared with the keyboard through Keychain."
+    return "Saving shares your text provider’s key with the keyboard through Keychain."
   }
 
   @ViewBuilder private var writingRules: some View {
@@ -360,12 +384,23 @@ struct Preferences: View {
       } footer: {
         Text(
           "Added to cleanup and translation, for example “Never use em dashes.” Empty by default. "
-            + (options.polish
-              ? "The text provider receives your transcript, instructions and writing rules."
-              : "The text provider receives your transcript and writing rules when you choose translation.")
+            + writingRulesRecipient
         )
       }
     }
+  }
+
+  private var writingRulesRecipient: String {
+    let translation =
+      "The text provider receives your transcript and writing rules when you choose translation."
+    guard options.polish else { return translation }
+    guard let preset = skippingPreset else {
+      return "The text provider receives your transcript, instructions and writing rules."
+    }
+    let skipped = "The " + preset.name + " writing preset skips cleanup"
+    return options.translate
+      ? translation + " " + skipped + "."
+      : skipped + ", so nothing is sent to the text provider."
   }
 
   private var connection: some View {
@@ -438,6 +473,7 @@ struct Preferences: View {
     stored = candidates.filter { Vault.contains($0) }
     checkedKeys = true
     keyboardNotice = Bridge.keyboardNotice
+    translationPublished = Bridge.keyboardMenu?.translation != nil
   }
   private func clearReports() {
     message = ""
@@ -624,6 +660,25 @@ extension Options {
   }
 }
 
+/// What a model still lacks before it can be used.
+private enum Missing {
+  case endpoint, key, model
+  var warning: String {
+    switch self {
+    case .endpoint: "Endpoint address needed"
+    case .key: "API key needed"
+    case .model: "Model ID needed"
+    }
+  }
+  var noun: String {
+    switch self {
+    case .endpoint: "endpoint address"
+    case .key: "API key"
+    case .model: "model ID"
+    }
+  }
+}
+
 /// A row that names a group of settings and shows its current choice underneath.
 private struct SettingSummary: View {
   let title: String
@@ -722,6 +777,9 @@ private struct TextModelPage: View {
   @Binding var keys: [String: String]
   @Binding var stored: Set<String>
   @Binding var problem: String
+  /// Name of the active writing preset when it turns cleanup off for a take. It is chosen
+  /// outside Settings, so it cannot change while this page is open.
+  let skippingPreset: String?
   let read: (String) throws -> String
   let forget: (String) -> Void
 
@@ -729,6 +787,16 @@ private struct TextModelPage: View {
   private var hasKey: Bool {
     guard let account else { return false }
     return stored.contains(account) || !(keys[account] ?? "").isBlank
+  }
+  /// Where the transcript goes for a take as it would run now.
+  private var disclosure: String {
+    guard let skippingPreset, options.polish else { return options.textDisclosure }
+    let note =
+      "The " + skippingPreset
+      + " writing preset skips cleanup, so your transcript isn’t sent to this provider for cleanup."
+    var effective = options
+    effective.polish = false
+    return effective.usesTextProvider ? effective.textDisclosure + " " + note : note
   }
 
   var body: some View {
@@ -739,7 +807,7 @@ private struct TextModelPage: View {
           Text(Editor.compatible.label).tag(Editor.compatible)
         }
       } footer: {
-        Text(options.textDisclosure)
+        Text(disclosure)
       }
       ProviderAccess(
         account: account, endpoint: options.editor == .compatible,
@@ -860,6 +928,12 @@ private struct KeyboardModelsPage: View {
             "No other provider has a saved key. To add one, choose it under Speech model, save its key, then switch back."
           )
           .foregroundStyle(.secondary)
+        } else {
+          // Stated before the first switch, so it is read before a key is shared.
+          Text(
+            "Each switch shares that provider’s saved key with the keyboard through Keychain. Only the provider selected on the keyboard receives your recording."
+          )
+          .font(.footnote).foregroundStyle(.secondary)
         }
         ForEach(saved, id: \.route) { candidate in
           Toggle(isOn: Binding(
@@ -877,12 +951,6 @@ private struct KeyboardModelsPage: View {
         }
       } header: {
         Text("Other saved providers")
-      } footer: {
-        if !saved.isEmpty {
-          Text(
-            "Each switch shares that provider’s saved key with the keyboard through Keychain. Only the provider selected on the keyboard receives your recording."
-          )
-        }
       }
     }
     .formStyle(.grouped)
@@ -1289,7 +1357,7 @@ struct CursorContextInfoSheet: View {
         Section {
           // The shared overview describes Mac cursor dictation, which also reads selected text.
           Text(
-            "On iPhone and iPad, dictation on the Yapperly keyboard reads up to \(CursorContext.maxBeforeCharacters) characters before the cursor and \(CursorContext.maxAfterCharacters) after it. Mac cursor dictation can also read up to \(CursorContext.maxSelectedCharacters) selected characters. Secure password fields are always skipped, and surrounding text is never saved in history or logs."
+            "When Include cursor context is on, dictation on the Yapperly keyboard reads up to \(CursorContext.maxBeforeCharacters) characters before the cursor and \(CursorContext.maxAfterCharacters) after it on iPhone and iPad. Mac cursor dictation can also read up to \(CursorContext.maxSelectedCharacters) selected characters. Secure password fields are always skipped, and surrounding text is never saved in history or logs."
           )
           .font(.subheadline)
         }
