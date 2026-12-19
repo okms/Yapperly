@@ -24,12 +24,12 @@ struct Preferences: View {
   #endif
 
   private var usesOther: Bool {
-    options.route == .compatible || (options.polish && options.editor == .compatible)
+    options.route == .compatible || (options.usesTextProvider && options.editor == .compatible)
   }
   private var accounts: [String] {
     var list: [String] = []
     if !options.route.isLocal, let speech = try? options.account { list.append(speech) }
-    if options.polish, let editor = try? options.editorAccount, !list.contains(editor) {
+    if options.usesTextProvider, let editor = try? options.editorAccount, !list.contains(editor) {
       list.append(editor)
     }
     return list
@@ -118,16 +118,36 @@ struct Preferences: View {
         #endif
         Section("Text") {
           Toggle("Clean up after dictation", isOn: $options.polish)
-          if options.polish {
+          #if os(iOS)
+            if #available(iOS 26.0, *) {
+              Toggle("Offer translation on the keyboard", isOn: $options.translate)
+              if options.translate {
+                Picker("Translate to", selection: $options.translationTarget) {
+                  ForEach(TranslationTarget.allCases, id: \.self) { Text($0.name).tag($0) }
+                }
+                Text(
+                  "While you dictate on the keyboard, a second button finishes and inserts the text in this language. Translation also tidies the wording, with or without cleanup. The text provider’s key is shared with the keyboard through Keychain."
+                ).font(.footnote).foregroundStyle(.secondary)
+              }
+            }
+          #endif
+          if options.usesTextProvider {
             Picker("Text provider", selection: $options.editor) {
               Text("Google Gemini").tag(Editor.google)
               Text("OpenAI compatible").tag(Editor.compatible)
             }
             TextField("Text model", text: $options.textModel)
+          }
+          if options.polish {
             TextField("Instructions", text: $options.instruction, axis: .vertical).lineLimit(3...7)
             Button("Reset instructions") { options.instruction = Options().instruction }
-            Text("The text provider receives your transcript and instructions.").font(.footnote)
-              .foregroundStyle(.secondary)
+          }
+          if options.usesTextProvider {
+            Text(
+              options.polish
+                ? "The text provider receives your transcript and instructions."
+                : "The text provider receives your transcript when you choose translation."
+            ).font(.footnote).foregroundStyle(.secondary)
           }
           HStack(spacing: 6) {
             Text("Include cursor context")
@@ -153,10 +173,10 @@ struct Preferences: View {
           Button("Test connection", systemImage: "network") { Task { await check() } }
           Text(
             options.route.isLocal
-              ? (options.polish
-                ? "Checks on-device speech and sends a sample sentence to your cleanup provider. Charges may apply."
+              ? (options.usesTextProvider
+                ? "Checks on-device speech and sends a sample sentence to your text provider. Charges may apply."
                 : "Checks Speech Recognition access and on-device language support.")
-              : "Tests Live setup or uploads one second of silence. Cleanup uses a sample sentence if enabled. Provider charges may apply."
+              : "Tests Live setup or uploads one second of silence. Cleanup and translation use a sample sentence if enabled. Provider charges may apply."
           ).font(.footnote).foregroundStyle(.secondary)
           if checking { ProgressView() }
           if !message.isEmpty {
@@ -361,7 +381,7 @@ struct Preferences: View {
       let checks = options.connectionChecks
       let currentOptions = options
       let speechKey = currentOptions.route.isLocal ? "" : try key(currentOptions.account)
-      let editorKey = currentOptions.polish ? try key(currentOptions.editorAccount) : ""
+      let editorKey = currentOptions.usesTextProvider ? try key(currentOptions.editorAccount) : ""
       try await withThrowingTaskGroup(of: Void.self) { group in
         for check in checks {
           group.addTask {
@@ -381,13 +401,16 @@ struct Preferences: View {
             case .cleanup:
               _ = try await Client.polish(
                 "Testing one two three.", options: currentOptions, key: editorKey)
+            case .translation:
+              _ = try await Client.translate(
+                "Testing one two three.", options: currentOptions, key: editorKey)
             }
           }
         }
         try await group.waitForAll()
       }
       failed = false
-      message = options.route.isLocal && !options.polish
+      message = options.route.isLocal && !options.usesTextProvider
         ? "On-device speech is available on this device."
         : "Connection successful. Save to use these settings."
     } catch {

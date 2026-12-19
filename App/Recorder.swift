@@ -251,6 +251,10 @@ final class Recorder {
       let languages: [String]
       let cursorContext: Bool
       let shortcuts: [Route]
+      let translation: TranslationTarget?
+      let textEditor: Editor?
+      let textModel: String
+      let textBase: String
 
       init(_ options: Options) {
         route = options.route
@@ -259,6 +263,10 @@ final class Recorder {
         languages = options.languageChoices
         cursorContext = options.cursorContext
         shortcuts = options.optionalKeyboardRoutes.filter { options.hasKeyboardShortcut($0) }
+        translation = options.translate ? options.translationTarget : nil
+        textEditor = options.translate ? options.editor : nil
+        textModel = options.translate ? options.textModel : ""
+        textBase = options.translate && options.editor == .compatible ? options.base : ""
       }
     }
 
@@ -294,8 +302,9 @@ final class Recorder {
       publishTask = Task.detached(priority: .utility) { [weak self] in
         do {
           let profiles = try snapshot.keyboardProfiles(key: Vault.read)
+          let translator = snapshot.keyboardTranslator(key: Vault.read)
           try Task.checkCancellation()
-          try Bridge.publish(profiles)
+          try Bridge.publish(profiles, translator: translator)
           await MainActor.run {
             guard let self, KeyboardSignature(self.options) == sigValue else { return }
             self.publishedSettings = snapshot

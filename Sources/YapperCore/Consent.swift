@@ -43,6 +43,10 @@ extension Options {
       detail +=
         " \(editor == .google ? "Google" : host) receives your transcript and cleanup instructions."
     }
+    if translate {
+      detail +=
+        " \(editor == .google ? "Google" : host) receives your transcript when you choose translation on the keyboard."
+    }
     if cursorContext {
       if route.isLocal && !polish {
         detail += " Cursor context stays on this device."

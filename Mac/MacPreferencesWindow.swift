@@ -841,6 +841,9 @@
             case .cleanup:
               _ = try await Client.polish(
                 "Testing one two three.", options: options, key: key(for: options.editorAccount))
+            case .translation:
+              _ = try await Client.translate(
+                "Testing one two three.", options: options, key: key(for: options.editorAccount))
             }
           }
           failed = false

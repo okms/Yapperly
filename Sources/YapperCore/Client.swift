@@ -131,4 +131,18 @@ public enum Client {
       options.cleanupRequest(text, context: context), key: key, google: false)
     return try Options.cleaned(await send(request))
   }
+
+  public static func translate(_ text: String, options: Options, key: String) async throws -> String {
+    try await translate(text, options: options, key: key) { request in
+      try await send(request)
+    }
+  }
+
+  static func translate(
+    _ text: String, options: Options, key: String,
+    send response: @Sendable (URLRequest) async throws -> Data
+  ) async throws -> String {
+    let request = try authorize(options.translationRequest(text), key: key, google: false)
+    return try Options.cleaned(await response(request)).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
 }

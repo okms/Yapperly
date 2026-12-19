@@ -9,12 +9,13 @@ public enum KeyboardMicrophone {
 
 /// One visible keyboard, one take. Late callbacks cannot complete another request.
 public struct KeyboardTake: Sendable {
-  public enum Phase: Sendable { case idle, starting, listening, transcribing }
+  public enum Phase: Sendable { case idle, starting, listening, transcribing, translating }
   public private(set) var phase = Phase.idle
   public private(set) var id: UUID?
   public private(set) var document: UUID?
   private var audio = Data()
   private var streaming = false
+  private var translate = false
   private var byteCount = 0
   public var seconds: Int { byteCount / 32_000 }
   public var atLimit: Bool { byteCount == Self.maximumBytes }
@@ -52,15 +53,27 @@ public struct KeyboardTake: Sendable {
     previewText = Transcript.preview(text: transcript.text, draft: transcript.draft)
   }
 
-  public mutating func finish(id: UUID) throws -> Data {
+  public mutating func finish(id: UUID, translate: Bool = false) throws -> Data {
     guard self.id == id, phase == .listening else { throw Problem("No audio received.") }
     phase = .transcribing
+    self.translate = translate
     defer { audio = Data() }
     return audio
   }
 
+  /// Moves a transcribed take into translation and returns the text to translate.
+  /// Nil means the take was finished as spoken, or there is nothing to translate.
+  public mutating func beginTranslation(_ text: String, id: UUID) -> String? {
+    guard self.id == id, phase == .transcribing, translate,
+      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return nil }
+    phase = .translating
+    previewText = String(text.suffix(256))
+    return text
+  }
+
   public mutating func complete(_ text: String, id: UUID, document: UUID) -> String? {
-    guard self.id == id, phase == .transcribing else { return nil }
+    guard self.id == id, phase == .transcribing || phase == .translating else { return nil }
     defer { cancel() }
     guard document == self.document, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     else { return nil }
@@ -73,7 +86,7 @@ public struct KeyboardTake: Sendable {
 /// Only a fixed code may cross the app boundary, even for errors from system frameworks.
 public enum KeyboardNotice: String, LocalizedError, Sendable {
   case setup, providerFailed
-  case checkingLanguage, openingMicrophone, listening, transcribing
+  case checkingLanguage, openingMicrophone, listening, transcribing, translating
   case unsupportedLanguage, missingLanguage, permission, unsupported, ended, format, busy
   case interrupted, timeout, audio, destination, noSpeech, recognition
 
@@ -85,6 +98,7 @@ public enum KeyboardNotice: String, LocalizedError, Sendable {
     case .openingMicrophone: "Last step — starting the microphone."
     case .listening: "Last step — receiving microphone audio."
     case .transcribing: "Last step — transcribing audio."
+    case .translating: "Last step — translating the text."
     case .unsupportedLanguage: "Apple dictation is unavailable for this language. Choose another in Yapperly."
     case .missingLanguage: "In Yapperly Settings, tap Prepare keyboard dictation."
     case .permission: "Open Yapperly and allow microphone access, then retry."
@@ -112,6 +126,57 @@ public enum KeyboardNotice: String, LocalizedError, Sendable {
     } else {
       try? FileManager.default.removeItem(at: file)
     }
+  }
+}
+
+/// A translated insertion that can be swapped back for what was spoken.
+public struct KeyboardRevert: Sendable, Equatable {
+  public let document: UUID
+  /// Exactly what the keyboard inserted, including any leading space.
+  public let inserted: String
+  /// What replaces it.
+  public let original: String
+  /// Hosts may expose only the end of a long document. A shorter window proves too little.
+  static let minimumWindow = 12
+
+  public init(document: UUID, inserted: String, original: String) {
+    self.document = document
+    self.inserted = inserted
+    self.original = original
+  }
+
+  /// The number of backward deletions that remove the insertion, or nil unless the text
+  /// before the cursor still ends with it.
+  public func deletions(document: UUID, before: String?) -> Int? {
+    guard document == self.document, let before, !inserted.isEmpty else { return nil }
+    if before.hasSuffix(inserted) { return inserted.count }
+    guard before.count >= Self.minimumWindow, inserted.hasSuffix(before) else { return nil }
+    return inserted.count
+  }
+}
+
+/// The text provider for keyboard translation. Stored in its own device-only Keychain item
+/// and never encoded into shared preferences.
+public struct KeyboardTranslator: Codable, Sendable, Equatable {
+  public let options: Options
+  public let key: String
+  public var target: TranslationTarget { options.translationTarget }
+
+  public init(_ settings: Options, key: String) throws {
+    var text = Options()
+    text.editor = settings.editor
+    text.textModel = settings.textModel
+    if text.editor == .compatible { text.base = try settings.compatibleAccount }
+    text.translate = true
+    text.translationTarget = settings.translationTarget
+    _ = try text.translationRequest("")
+    self.key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !self.key.isEmpty else { throw KeyboardNotice.setup }
+    options = text
+  }
+
+  public func translate(_ text: String) async throws -> String {
+    try await Client.translate(text, options: options, key: key)
   }
 }
 

@@ -31,6 +31,8 @@ Apple on-device speech requires Speech Recognition permission and a recognizer t
 
 Cleanup sends your transcript to a text model. Choose a Google or compatible chat model and edit the instructions. You can restore the unedited transcript afterward. The same compatible base is used for compatible speech and text. Use only trusted HTTPS endpoints that accept Bearer authentication.
 
+**Offer translation on the keyboard** (Settings → Text, iOS 26 or later) is off by default and independent of cleanup. It uses the same text provider and model. When on, that provider’s key is shared with the keyboard through device-only Keychain, and the transcript is sent to it only for takes you finish with the translation button. Translation uses a fixed instruction and never includes cursor context.
+
 **Include cursor context** (Settings → Text) is **off by default**. When enabled, Yapperly reads a bounded window around the active cursor (up to 400 characters before, 200 selected, and 150 after; always skipping password/secure fields and never saving context to history or logs) and includes it where supported:
 
 | Target | How opt-in cursor context is used |
@@ -47,7 +49,7 @@ Speech and cleanup requests omit the built-in app-name hint. Settings and first-
 
 ## Test your connection
 
-The connection test opens a Live session or sends one second of silence. With cleanup enabled, it also submits a sample sentence. Provider charges may apply.
+The connection test opens a Live session or sends one second of silence. With cleanup or keyboard translation enabled, it also submits a sample sentence for each. Provider charges may apply.
 
 ## Additional source workflows
 

@@ -11,6 +11,16 @@ import YapperCore
   /// Maximum live preview height; the preview shows only whole lines within it.
   private static let previewMaxHeight: CGFloat = 52
   private let action = UIButton(type: .system)
+  /// Second finish button, shown only while listening with translation shared by the app.
+  private let translateAction = UIButton(type: .system)
+  private let actionRow = UIStackView()
+  private var translateTarget: TranslationTarget?
+  /// Swaps the last translated insertion back to the spoken wording.
+  private let revertChip = UIButton(type: .system)
+  private let revertRow = UIView()
+  private var revert: KeyboardRevert?
+  /// Neutral outcome of the last take. Unlike `message`, it does not ask for a retry.
+  private var note: String?
   private let cancel = UIButton(type: .system)
   private let status = UILabel()
   private var preview: UITextView?
@@ -85,7 +95,24 @@ import YapperCore
     stageStack.axis = .vertical
     stageStack.spacing = 4
     stageStack.addArrangedSubview(status)
+    stageStack.addArrangedSubview(revertRow)
     stageStack.addArrangedSubview(meter)
+    var chip = UIButton.Configuration.gray()
+    chip.title = "Original"
+    chip.image = UIImage(systemName: "arrow.uturn.backward")
+    chip.imagePadding = 6
+    chip.cornerStyle = .capsule
+    chip.buttonSize = .small
+    chip.baseForegroundColor = .label
+    chip.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+    revertChip.configuration = chip
+    revertChip.accessibilityLabel = "Restore the original wording"
+    revertChip.accessibilityIdentifier = "voiceOriginal"
+    revertChip.maximumContentSizeCategory = .extraExtraLarge
+    revertChip.addTarget(self, action: #selector(restoreOriginal), for: .touchUpInside)
+    revertChip.translatesAutoresizingMaskIntoConstraints = false
+    revertRow.addSubview(revertChip)
+    revertRow.isHidden = true
     stageStack.translatesAutoresizingMaskIntoConstraints = false
     stage.addSubview(stageStack)
 
@@ -93,15 +120,26 @@ import YapperCore
     action.accessibilityIdentifier = "voiceAction"
     action.maximumContentSizeCategory = .extraExtraLarge
     action.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+    translateAction.addTarget(self, action: #selector(tapTranslate), for: .touchUpInside)
+    translateAction.accessibilityIdentifier = "voiceTranslate"
+    translateAction.maximumContentSizeCategory = .extraExtraLarge
+    translateAction.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+    translateAction.isHidden = true
+    actionRow.axis = .horizontal
+    actionRow.spacing = 8
+    actionRow.addArrangedSubview(action)
+    actionRow.addArrangedSubview(translateAction)
 
     keyRow.onInsertText = { [weak self] text in
       guard let self, self.canApplyEditingAction() else { return false }
       self.textDocumentProxy.insertText(text)
+      self.forgetTranslation()
       return true
     }
     keyRow.onDeleteBackward = { [weak self] in
       guard let self, self.canApplyEditingAction() else { return false }
       self.textDocumentProxy.deleteBackward()
+      self.forgetTranslation()
       return true
     }
     keyRow.onMoveCursor = { [weak self] offset in
@@ -115,7 +153,7 @@ import YapperCore
     body.axis = .vertical
     body.spacing = 8
     body.addArrangedSubview(stage)
-    body.addArrangedSubview(action)
+    body.addArrangedSubview(actionRow)
     body.addArrangedSubview(keyRow)
     let stack = UIStackView(arrangedSubviews: [header, body])
     stack.axis = .vertical
@@ -134,6 +172,9 @@ import YapperCore
     meterHeight.priority = UILayoutPriority(999)
     let actionHeight = action.heightAnchor.constraint(equalToConstant: 58)
     actionHeight.priority = .defaultHigh
+    // Below required, so the stack view can still collapse the hidden button.
+    let translateWidth = translateAction.widthAnchor.constraint(equalTo: actionRow.widthAnchor, multiplier: 0.38)
+    translateWidth.priority = UILayoutPriority(999)
     NSLayoutConstraint.activate([
       height,
       stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
@@ -161,6 +202,12 @@ import YapperCore
       stageStack.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
       meterHeight,
       actionHeight,
+      translateWidth,
+      revertChip.topAnchor.constraint(equalTo: revertRow.topAnchor),
+      revertChip.bottomAnchor.constraint(equalTo: revertRow.bottomAnchor),
+      revertChip.centerXAnchor.constraint(equalTo: revertRow.centerXAnchor),
+      revertChip.leadingAnchor.constraint(greaterThanOrEqualTo: revertRow.leadingAnchor),
+      revertChip.trailingAnchor.constraint(lessThanOrEqualTo: revertRow.trailingAnchor),
       action.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
       keyRow.heightAnchor.constraint(equalToConstant: 44)
     ])
@@ -183,6 +230,16 @@ import YapperCore
     guard lastDocumentID != document else { return }
     lastDocumentID = document
     keyRow.cancelInteractions()
+    revert = nil
+    note = nil
+  }
+
+  /// An edit after a translated insertion ends the offer to restore the original.
+  private func forgetTranslation() {
+    guard revert != nil || note != nil else { return }
+    revert = nil
+    note = nil
+    refresh()
   }
 
   private func updateEditingEnabled() {
@@ -233,7 +290,7 @@ import YapperCore
     view.addLayoutGuide(region)
     NSLayoutConstraint.activate([
       region.topAnchor.constraint(equalTo: stage.topAnchor),
-      region.bottomAnchor.constraint(equalTo: action.bottomAnchor),
+      region.bottomAnchor.constraint(equalTo: actionRow.bottomAnchor),
       label.topAnchor.constraint(equalTo: pill.topAnchor, constant: 8),
       label.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -8),
       label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 16),
@@ -254,7 +311,7 @@ import YapperCore
       let dimmed: CGFloat = active ? 0.18 : 1
       header.alpha = dimmed
       stage.alpha = dimmed
-      action.alpha = dimmed
+      actionRow.alpha = dimmed
       keyRow.setTrackpadDimming(active)
       overlay?.alpha = active ? 1 : 0
     }
@@ -479,6 +536,8 @@ import YapperCore
     fastPolling = false
     handoffObserver = nil
     if take.id != nil { reset(hasFullAccess ? Bridge.keyboardNotice : nil) }
+    revert = nil
+    note = nil
     current = nil
     setPickerVisible(false)
     status.text = nil
@@ -551,6 +610,16 @@ import YapperCore
     updateModel(selected, canSwitch: take.id == nil && choices.count > 1)
     updateEditingEnabled()
     displayPreview(take.previewText)
+    let translating = take.phase == .translating
+    if let preview, preview.alpha != (translating ? 0.45 : 1) { preview.alpha = translating ? 0.45 : 1 }
+    let offered = access && take.phase == .listening ? menu?.translation : nil
+    showTranslate(offered)
+    if current != nil {
+      revert = nil
+      note = nil
+    }
+    let restorable = access && take.phase == .idle && message == nil && revert != nil
+    if revertRow.isHidden == restorable { revertRow.isHidden = !restorable }
     guard access else {
       show("Dictate", "mic.fill", "Turn on Allow Full Access for Yapperly in Settings.", enabled: false)
       return
@@ -560,11 +629,14 @@ import YapperCore
       show("Starting…", "mic", "Wait for the microphone", enabled: false, cancellable: true)
       return
     case .listening:
-      show("Finish and insert", "stop.fill",
+      show(offered == nil ? "Finish and insert" : "Finish", "stop.fill",
         route?.isLive == true ? "Listening · Waiting for live text…" : "Listening", cancellable: true)
       return
     case .transcribing:
       show("Transcribing…", "waveform", provider?.options.route.provider ?? "Transcribing", enabled: false, cancellable: true)
+      return
+    case .translating:
+      show("Translating…", "translate", "Translating…", enabled: false, cancellable: true)
       return
     case .idle: break
     }
@@ -584,8 +656,8 @@ import YapperCore
         route.isLocal ? "Transcribes on this device" : (route.isLive ? "Streams as you speak" : "Sends when you finish")
       }
       show(message == nil ? "Dictate" : "Try again", "mic.fill",
-        message ?? detail ?? "Open Yapperly to set up your provider.",
-        dismissible: message != nil)
+        message ?? note ?? detail ?? "Open Yapperly to set up your provider.",
+        dismissible: message != nil || note != nil)
     } else {
       show("Dictate", "mic.fill", "Run Toggle Yapperly Dictation in Shortcuts or start in Yapperly.", enabled: false)
     }
@@ -608,6 +680,54 @@ import YapperCore
       }
     } else if #available(iOS 26.0, *) {
       start()
+    }
+    refresh()
+  }
+
+  @objc private func tapTranslate() {
+    guard hasFullAccess, !isPickerVisible, let id = take.id else { refresh(); return }
+    if #available(iOS 26.0, *), take.phase == .listening { finish(id, translate: true) }
+  }
+
+  private func showTranslate(_ target: TranslationTarget?) {
+    if translateAction.isHidden == (target != nil) { translateAction.isHidden = target == nil }
+    guard let target, translateTarget != target else { return }
+    translateTarget = target
+    var config = UIButton.Configuration.filled()
+    config.title = target.name
+    config.titleLineBreakMode = .byTruncatingTail
+    config.image = UIImage(systemName: "translate")
+    config.imagePadding = 7
+    config.cornerStyle = .large
+    config.buttonSize = .large
+    config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
+    config.baseBackgroundColor = .systemIndigo
+    config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+    config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+      var attributes = attributes
+      attributes.font = UIFontMetrics(forTextStyle: .headline)
+        .scaledFont(for: .systemFont(ofSize: 16, weight: .semibold))
+      return attributes
+    }
+    translateAction.configuration = config
+    translateAction.accessibilityLabel = "Finish and translate to \(target.name)"
+  }
+
+  /// Puts the spoken wording back when the translated insertion is provably intact.
+  /// Otherwise the original goes to the clipboard and the field is left alone.
+  @objc private func restoreOriginal() {
+    guard let revert, take.phase == .idle, canApplyEditingAction() else { refresh(); return }
+    self.revert = nil
+    let proxy = textDocumentProxy
+    if let count = revert.deletions(
+      document: proxy.documentIdentifier, before: proxy.documentContextBeforeInput)
+    {
+      for _ in 0..<count { proxy.deleteBackward() }
+      proxy.insertText(revert.original)
+      note = nil
+    } else {
+      UIPasteboard.general.string = revert.original.trimmingCharacters(in: .whitespaces)
+      note = "The text has changed. Original copied to the clipboard."
     }
     refresh()
   }
@@ -647,6 +767,8 @@ import YapperCore
     stopCapture = nil
     if hasFullAccess { Bridge.keyboardNotice = reason }
     message = reason?.errorDescription
+    revert = nil
+    note = nil
   }
 
   @available(iOS 26.0, *)
@@ -702,6 +824,8 @@ import YapperCore
   @available(iOS 26.0, *)
   private func start() {
     message = nil
+    revert = nil
+    note = nil
     takeContext = nil
     batchFilter = PauseFilter()
     do {
@@ -748,7 +872,7 @@ import YapperCore
 
   @available(iOS 26.0, *)
   private func receive(_ frame: Data, id: UUID) {
-    guard take.id == id, let provider, take.phase != .transcribing else { return }
+    guard take.id == id, let provider, take.phase == .starting || take.phase == .listening else { return }
     do {
       let first = take.phase == .starting
       let level = MicrophoneHistory.rms(frame)
@@ -779,7 +903,7 @@ import YapperCore
   }
 
   @available(iOS 26.0, *)
-  private func finish(_ id: UUID) {
+  private func finish(_ id: UUID, translate: Bool = false) {
     guard take.id == id, take.phase == .listening, let provider else { return }
     deadline?.cancel()
     deadline = nil
@@ -788,7 +912,7 @@ import YapperCore
     stopCapture?()
     stopCapture = nil
     do {
-      let pcm = try take.finish(id: id)
+      let pcm = try take.finish(id: id, translate: translate)
       if let liveInput {
         refresh()
         guard take.id == id else { return }
@@ -834,8 +958,36 @@ import YapperCore
     guard take.id == id else { return }
     refresh()
     guard take.id == id else { return }
-    guard let result = take.complete(text, id: id, document: textDocumentProxy.documentIdentifier)
-    else {
+    guard let spoken = take.beginTranslation(text, id: id) else {
+      complete(text, id: id)
+      return
+    }
+    // A long take is worth more than the translation: any failure inserts what was said.
+    guard let translator = try? Bridge.keyboardTranslator() else {
+      complete(spoken, id: id, failed: true)
+      return
+    }
+    Bridge.keyboardNotice = .translating
+    refresh()
+    guard take.id == id else { return }
+    work = Task { [weak self] in
+      let translated = try? await translator.translate(spoken)
+      guard !Task.isCancelled else { return }
+      if let translated {
+        self?.complete(translated, id: id, translatedFrom: spoken, target: translator.target)
+      } else {
+        self?.complete(spoken, id: id, failed: true)
+      }
+    }
+  }
+
+  private func complete(
+    _ text: String, id: UUID, translatedFrom spoken: String? = nil, target: TranslationTarget? = nil,
+    failed: Bool = false
+  ) {
+    guard take.id == id else { return }
+    let document = textDocumentProxy.documentIdentifier
+    guard let result = take.complete(text, id: id, document: document) else {
       reset(.noSpeech)
       refresh()
       return
@@ -845,7 +997,16 @@ import YapperCore
     provider = nil
     work = nil
     Bridge.keyboardNotice = nil
-    insert(result)
+    let before = textDocumentProxy.documentContextBeforeInput
+    let inserted = KeyboardText.dictation(result, before: before)
+    textDocumentProxy.insertText(inserted)
+    if let spoken, let target {
+      revert = KeyboardRevert(
+        document: document, inserted: inserted, original: KeyboardText.dictation(spoken, before: before))
+      note = "Translated to \(target.name)"
+    } else if failed {
+      note = "Translation failed. Inserted as spoken."
+    }
     refresh()
   }
 }

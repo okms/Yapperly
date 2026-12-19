@@ -164,6 +164,32 @@
       return try menu.provider(in: profiles(for: menu))
     }
 
+    // The text provider lives in its own item beside the speech profiles, so profiles
+    // published before translation existed still decode. `clearProvider` removes both.
+    private static func translatorAccount(_ menu: KeyboardMenu) -> String {
+      menu.publication.uuidString + ".text"
+    }
+
+    private static func storedTranslator(for menu: KeyboardMenu) -> KeyboardTranslator? {
+      guard menu.translation != nil, var query = try? providerQuery() else { return nil }
+      query[kSecAttrAccount as String] = translatorAccount(menu)
+      query[kSecReturnData as String] = true
+      var value: CFTypeRef?
+      guard SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess,
+        let data = value as? Data,
+        let translator = try? JSONDecoder().decode(KeyboardTranslator.self, from: data),
+        translator.target == menu.translation
+      else { return nil }
+      return translator
+    }
+
+    static func keyboardTranslator() throws -> KeyboardTranslator {
+      guard let menu = keyboardMenu, let translator = storedTranslator(for: menu) else {
+        throw KeyboardNotice.setup
+      }
+      return translator
+    }
+
     static func clearProvider() throws {
       let query = try providerQuery()
       let result = SecItemDelete(query as CFDictionary)
@@ -173,17 +199,26 @@
       menuCache.invalidate()
     }
 
-    static func publish(_ providers: [KeyboardProvider]) throws {
+    static func publish(_ providers: [KeyboardProvider], translator: KeyboardTranslator? = nil) throws {
       guard let preferences else { throw KeyboardNotice.setup }
       if let menu = keyboardMenu, menu.choices == providers.map(\.choice),
-        (try? profiles(for: menu)) == providers { return }
-      let menu = try KeyboardMenu(profiles: providers)
+        menu.translation == translator?.target,
+        (try? profiles(for: menu)) == providers, storedTranslator(for: menu) == translator { return }
+      let menu = try KeyboardMenu(profiles: providers, translation: translator?.target)
       try clearProvider()
       var query = try providerQuery()
       query[kSecAttrAccount as String] = menu.publication.uuidString
       query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
       query[kSecValueData as String] = try JSONEncoder().encode(providers)
       guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw KeyboardNotice.setup }
+      if let translator {
+        query[kSecAttrAccount as String] = translatorAccount(menu)
+        query[kSecValueData as String] = try JSONEncoder().encode(translator)
+        guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else {
+          try? clearProvider()
+          throw KeyboardNotice.setup
+        }
+      }
       preferences.set(try JSONEncoder().encode(menu), forKey: "keyboardSelection")
       menuCache.invalidate()
       keyboardNotice = nil
