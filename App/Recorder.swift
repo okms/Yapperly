@@ -256,8 +256,11 @@ final class Recorder {
       let textModel: String
       let textBase: String
       let writingRules: String
+      // Nil while on, so the default signature matches the one saved before the option existed.
+      let plainMicrophone: Bool?
 
       init(_ options: Options) {
+        plainMicrophone = options.voiceIsolation ? nil : true
         route = options.route
         model = options.model
         base = options.route == .compatible ? options.base : ""

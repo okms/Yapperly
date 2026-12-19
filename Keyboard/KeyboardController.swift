@@ -932,7 +932,9 @@ import YapperCore
     Bridge.keyboardNotice = .openingMicrophone
     let capture = VoiceCapture()
     stopCapture = { capture.stop() }
-    capture.start(in: view, onFrame: { [weak self] frame in
+    // The take's provider carries the setting. Profiles published before it existed mean on.
+    let voiceIsolation = provider?.options.voiceIsolation ?? true
+    capture.start(in: view, voiceIsolation: voiceIsolation, onFrame: { [weak self] frame in
       self?.receive(frame, id: id)
     }, onFailure: { [weak self] reason in
       if self?.take.id == id {

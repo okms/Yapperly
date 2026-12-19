@@ -150,7 +150,10 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
   private var watchdog: Task<Void, Never>?
   private var lastFrame: ContinuousClock.Instant?
 
-  func start(in parent: UIView, onFrame: @escaping (Data) -> Void, onFailure: @escaping (KeyboardNotice) -> Void) {
+  func start(
+    in parent: UIView, voiceIsolation: Bool, onFrame: @escaping (Data) -> Void,
+    onFailure: @escaping (KeyboardNotice) -> Void
+  ) {
     stop()
     let config = WKWebViewConfiguration()
     config.allowsInlineMediaPlayback = true
@@ -160,6 +163,11 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
     config.websiteDataStore = .nonPersistent()
     config.mediaTypesRequiringUserActionForPlayback = []
     config.userContentController.add(self, name: "pcm")
+    // The page reads this before it opens the microphone. A fixed literal, never page input.
+    config.userContentController.addUserScript(
+      WKUserScript(
+        source: "window.voiceIsolation = \(voiceIsolation ? "true" : "false");",
+        injectionTime: .atDocumentStart, forMainFrameOnly: true))
     let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: config)
     web.isUserInteractionEnabled = false
     web.accessibilityElementsHidden = true
@@ -290,7 +298,12 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
     }, error => { if (!closed) send("!wake:" + error.name); });
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) return interrupt("!unsupported");
-      mic = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: false}});
+      // WebKit implements only echoCancellation: on captures through Apple's voice-processing
+      // unit (noise suppression and gain included), off through the unprocessed microphone.
+      // It discards the other two names today; they state the intent if it adopts them.
+      const isolate = window.voiceIsolation === true;
+      mic = await navigator.mediaDevices.getUserMedia({audio: {
+        channelCount: 1, echoCancellation: isolate, noiseSuppression: isolate, voiceIsolation: isolate}});
       if (closed) return window.finish();
       const track = mic.getAudioTracks()[0];
       if (!track || track.readyState === "ended") return interrupt("!ended");

@@ -67,3 +67,56 @@ import YapperCore
   #expect(profiles.count > 1)
   #expect(profiles.allSatisfy { !$0.options.voiceIsolation })
 }
+
+#if canImport(JavaScriptCore)
+import JavaScriptCore
+
+/// Runs the keyboard capture page against a stubbed browser and returns the audio constraints
+/// it passed to getUserMedia, as JSON.
+private func keyboardCaptureConstraints(_ setup: String) throws -> String {
+  let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+  let source = try String(
+    contentsOf: root.appending(path: "Keyboard/VoiceCapture.swift"), encoding: .utf8)
+  let script = try #require(source.components(separatedBy: "<script>").last?
+    .components(separatedBy: "</script>").first)
+  let js = try #require(JSContext())
+  js.evaluateScript("""
+    let requested = null;
+    const trackStub = {muted:false, stop(){}};
+    const stream = {getTracks:()=>[trackStub],getAudioTracks:()=>[trackStub]};
+    const node = {connect(){},disconnect(){}};
+    const window = {webkit:{messageHandlers:{pcm:{postMessage(){}}}},addEventListener(){}};
+    const navigator = {mediaDevices:{getUserMedia:async constraints=>{requested=constraints;return stream}}};
+    class AudioContext {
+      get sampleRate(){return 16000}
+      resume(){} close(){} createMediaStreamSource(){return {connect(){}}} createScriptProcessor(){return node}
+    }
+    function btoa(){return "encoded"}
+    """)
+  js.evaluateScript(setup)
+  js.evaluateScript(script)
+  #expect(js.exception == nil)
+  return try #require(js.evaluateScript("JSON.stringify(requested && requested.audio)")?.toString())
+}
+
+@Test func keyboardCaptureAsksWebKitForVoiceProcessingOnlyWhenIsolating() throws {
+  let isolated = try #require(
+    JSONSerialization.jsonObject(
+      with: Data(try keyboardCaptureConstraints("window.voiceIsolation = true").utf8))
+      as? [String: Any])
+  #expect(isolated["channelCount"] as? Int == 1)
+  #expect(isolated["echoCancellation"] as? Bool == true)
+  #expect(isolated["noiseSuppression"] as? Bool == true)
+
+  // Off, and a page that was never told, keep the unprocessed capture used before the option.
+  for setup in ["window.voiceIsolation = false", ""] {
+    let plain = try #require(
+      JSONSerialization.jsonObject(with: Data(try keyboardCaptureConstraints(setup).utf8))
+        as? [String: Any])
+    #expect(plain["channelCount"] as? Int == 1)
+    #expect(plain["echoCancellation"] as? Bool == false)
+    #expect(plain["noiseSuppression"] as? Bool == false)
+  }
+}
+#endif
