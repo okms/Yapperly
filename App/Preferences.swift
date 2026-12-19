@@ -13,15 +13,6 @@ struct Preferences: View {
   @State private var failed = false
   @State private var showingCursorContextInfo = false
 
-  #if os(macOS)
-    @State private var shortcutKey =
-      DictationKey(rawValue: UserDefaults.standard.string(forKey: "dictationKey") ?? "") ?? .command
-    @State private var shortcutMode =
-      DictationMode(rawValue: UserDefaults.standard.string(forKey: "dictationMode") ?? "") ?? .both
-    @State private var pasteFallback = MacAccess.pasteFallback
-    @State private var playSoundEffects = UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
-    @State private var launchAtLogin = MacAccess.launchAtLogin
-  #endif
 
   private var usesOther: Bool {
     options.route == .compatible || (options.usesTextProvider && options.editor == .compatible)
@@ -46,36 +37,6 @@ struct Preferences: View {
   var body: some View {
     NavigationStack {
       Form {
-        #if os(macOS)
-          Section("Dictation shortcut") {
-            Picker("Key", selection: $shortcutKey) {
-              ForEach(DictationKey.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            Picker("Activation", selection: $shortcutMode) {
-              ForEach(DictationMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
-            if shortcutMode != .push {
-              Text("Tap once to start. Tap again to finish.").font(.caption)
-            }
-            if shortcutMode != .toggle {
-              Text("Hold until Listening, speak, then release to finish.").font(.caption)
-            }
-            if shortcutKey.modifier != nil {
-              Text(
-                "For a single modifier in other apps, allow Accessibility under Access below. Or choose ⌃⌥Space to use the clipboard without permission."
-              ).font(.caption)
-            }
-            if shortcutKey == .command {
-              Text("While Right Command dictation is active, press Shift + Right Command to paste and send with Enter.")
-                .font(.caption)
-            }
-            Toggle("Allow automatic paste", isOn: $pasteFallback)
-            Text("Uses ⌘V in the original text field for web and Electron editors such as Teams and T3 Code, or when other apps reject direct insertion. After a confirmed paste, Yapperly restores the previous clipboard when it can read it and you haven’t copied something else.")
-              .font(.caption)
-            Toggle("Play recording sounds", isOn: $playSoundEffects)
-            Toggle("Launch at login", isOn: $launchAtLogin)
-          }
-        #endif
         Section("Voice") {
           Picker("Provider", selection: $options.route) {
             ForEach(Route.allCases, id: \.self) { route in Text(route.label).tag(route) }
@@ -84,11 +45,9 @@ struct Preferences: View {
           if options.route.isLocal {
             Text("On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets.")
               .font(.footnote).foregroundStyle(.secondary)
-            #if os(iOS)
-              if #available(iOS 26.0, *) {
-                KeyboardSetup(languages: options.languageChoices).id(options.localLanguage)
-              }
-            #endif
+            if #available(iOS 26.0, *) {
+              KeyboardSetup(languages: options.languageChoices).id(options.localLanguage)
+            }
           } else {
             TextField("Speech model", text: $options.model)
             ModelBrowser(options: options, model: $options.model) { try key(options.account) }
@@ -107,30 +66,26 @@ struct Preferences: View {
           }
           ForEach(accounts, id: \.self) { account in keyControls(account) }
         }
-        #if os(iOS)
-          if #available(iOS 26.0, *), !options.route.isLocal {
-            Section {
-              DisclosureGroup("Keyboard shortcuts") {
-                keyboardShortcuts
-              }
+        if #available(iOS 26.0, *), !options.route.isLocal {
+          Section {
+            DisclosureGroup("Keyboard shortcuts") {
+              keyboardShortcuts
             }
           }
-        #endif
+        }
         Section("Text") {
           Toggle("Clean up after dictation", isOn: $options.polish)
-          #if os(iOS)
-            if #available(iOS 26.0, *) {
-              Toggle("Offer translation on the keyboard", isOn: $options.translate)
-              if options.translate {
-                Picker("Translate to", selection: $options.translationTarget) {
-                  ForEach(TranslationTarget.allCases, id: \.self) { Text($0.name).tag($0) }
-                }
-                Text(
-                  "While you dictate on the keyboard, a second button finishes and inserts the text in this language. Translation also tidies the wording, with or without cleanup. The text provider’s key is shared with the keyboard through Keychain."
-                ).font(.footnote).foregroundStyle(.secondary)
+          if #available(iOS 26.0, *) {
+            Toggle("Offer translation on the keyboard", isOn: $options.translate)
+            if options.translate {
+              Picker("Translate to", selection: $options.translationTarget) {
+                ForEach(TranslationTarget.allCases, id: \.self) { Text($0.name).tag($0) }
               }
+              Text(
+                "While you dictate on the keyboard, a second button finishes and inserts the text in this language. Translation also tidies the wording, with or without cleanup. The text provider’s key is shared with the keyboard through Keychain."
+              ).font(.footnote).foregroundStyle(.secondary)
             }
-          #endif
+          }
           if options.usesTextProvider {
             Picker("Text provider", selection: $options.editor) {
               Text("Google Gemini").tag(Editor.google)
@@ -192,9 +147,7 @@ struct Preferences: View {
       }
       .formStyle(.grouped)
       .autocorrectionDisabled()
-      #if os(iOS)
-        .textInputAutocapitalization(.never)
-      #endif
+      .textInputAutocapitalization(.never)
       .disabled(checking)
       .navigationTitle("Settings")
       .toolbar {
@@ -212,9 +165,6 @@ struct Preferences: View {
       keys = keys.filter { accounts.contains($0.key) }
       refresh()
     }
-    #if os(macOS)
-      .frame(width: 510, height: 610)
-    #endif
   }
   @ViewBuilder private func keyControls(_ account: String) -> some View {
     let provider = name(account)
@@ -226,63 +176,57 @@ struct Preferences: View {
     }
   }
 
-  #if os(iOS)
-    private var shortcutSettings: [Options] {
-      options.optionalKeyboardRoutes.compactMap { route in
-        var candidate = options
-        candidate.route = route
-        guard (try? route.resolve(candidate.model)) != nil else { return nil }
-        return candidate
-      }
+  private var shortcutSettings: [Options] {
+    options.optionalKeyboardRoutes.compactMap { route in
+      var candidate = options
+      candidate.route = route
+      guard (try? route.resolve(candidate.model)) != nil else { return nil }
+      return candidate
     }
+  }
 
-    @ViewBuilder private var keyboardShortcuts: some View {
-      let saved = shortcutSettings.filter { candidate in
-        guard let account = try? candidate.account else { return false }
-        return stored.contains(account)
-      }
-      Text("Tap the model on the keyboard to switch before recording. Your current provider includes Live and batch where available.")
+  @ViewBuilder private var keyboardShortcuts: some View {
+    let saved = shortcutSettings.filter { candidate in
+      guard let account = try? candidate.account else { return false }
+      return stored.contains(account)
+    }
+    Text("Tap the model on the keyboard to switch before recording. Your current provider includes Live and batch where available.")
+      .font(.footnote).foregroundStyle(.secondary)
+    if saved.isEmpty {
+      Text("Save a key for another provider to add more shortcuts.")
         .font(.footnote).foregroundStyle(.secondary)
-      if saved.isEmpty {
-        Text("Save a key for another provider to add more shortcuts.")
-          .font(.footnote).foregroundStyle(.secondary)
-      } else {
-        Text("Each switch shares that provider’s saved key with the keyboard through Keychain. Only the provider selected on the keyboard receives your recording.")
-          .font(.footnote).foregroundStyle(.secondary)
-        ForEach(saved, id: \.route) { candidate in
-          Toggle(isOn: Binding(
-            get: { options.hasKeyboardShortcut(candidate.route) },
-            set: { options.setKeyboardShortcut(candidate.route, enabled: $0) }
-          )) {
-            VStack(alignment: .leading) {
-              Text(candidate.route.label)
-              Text(candidate.model).font(.caption).foregroundStyle(.secondary)
-              if candidate.route == .compatible {
-                Text(candidate.base).font(.caption).foregroundStyle(.secondary)
-              }
+    } else {
+      Text("Each switch shares that provider’s saved key with the keyboard through Keychain. Only the provider selected on the keyboard receives your recording.")
+        .font(.footnote).foregroundStyle(.secondary)
+      ForEach(saved, id: \.route) { candidate in
+        Toggle(isOn: Binding(
+          get: { options.hasKeyboardShortcut(candidate.route) },
+          set: { options.setKeyboardShortcut(candidate.route, enabled: $0) }
+        )) {
+          VStack(alignment: .leading) {
+            Text(candidate.route.label)
+            Text(candidate.model).font(.caption).foregroundStyle(.secondary)
+            if candidate.route == .compatible {
+              Text(candidate.base).font(.caption).foregroundStyle(.secondary)
             }
           }
         }
       }
     }
-  #endif
+  }
 
   private func refresh() {
     var candidates = Set(accounts)
-    #if os(iOS)
-      candidates.formUnion(shortcutSettings.compactMap { try? $0.account })
-    #endif
+    candidates.formUnion(shortcutSettings.compactMap { try? $0.account })
     stored = candidates.filter { Vault.contains($0) }
   }
   private func remove(_ account: String) {
     do {
       try Vault.save("", for: account)
-      #if os(iOS)
-        options.revokeKeyboardShortcuts(for: account)
-        var saved = recorder.options
-        saved.revokeKeyboardShortcuts(for: account)
-        if saved != recorder.options { try recorder.save(saved) }
-      #endif
+      options.revokeKeyboardShortcuts(for: account)
+      var saved = recorder.options
+      saved.revokeKeyboardShortcuts(for: account)
+      if saved != recorder.options { try recorder.save(saved) }
       recorder.refreshAccess()
       keys[account] = nil
       refresh()
@@ -306,71 +250,21 @@ struct Preferences: View {
           }
         }
       }
-      #if os(macOS)
-        let oldKey = DictationKey(rawValue: UserDefaults.standard.string(forKey: "dictationKey") ?? "") ?? .command
-        let oldMode = DictationMode(rawValue: UserDefaults.standard.string(forKey: "dictationMode") ?? "") ?? .both
-        let oldOptions = recorder.options
-        let oldKeys = try Dictionary(uniqueKeysWithValues: accounts.map { ($0, try Vault.read($0)) })
-        let oldLaunch = MacAccess.launchAtLogin
-        let oldPaste = UserDefaults.standard.object(forKey: "pasteFallback") as? Bool
-        let oldSounds = UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
-        var operations: [() throws -> Void] = [
-          {
-            guard MacAccess.configure(shortcutKey, mode: shortcutMode) else {
-              throw Problem("That shortcut is unavailable. Choose another key.")
-            }
-            UserDefaults.standard.set(shortcutKey.rawValue, forKey: "dictationKey")
-            UserDefaults.standard.set(shortcutMode.rawValue, forKey: "dictationMode")
-          },
-          { try recorder.save(options) },
-        ]
-        var rollback: [() throws -> Void] = [
-          {
-            guard MacAccess.configure(oldKey, mode: oldMode) else {
-              throw Problem("Could not restore the previous dictation shortcut.")
-            }
-            UserDefaults.standard.set(oldKey.rawValue, forKey: "dictationKey")
-            UserDefaults.standard.set(oldMode.rawValue, forKey: "dictationMode")
-          },
-          { try recorder.save(oldOptions) },
-        ]
-        for account in accounts {
-          guard let value = keys[account], !value.isEmpty else { continue }
-          let previous = oldKeys[account] ?? ""
-          operations.append { try Vault.save(value, for: account) }
-          rollback.append { try Vault.save(previous, for: account) }
-        }
-        operations.append { try MacAccess.setLaunchAtLogin(launchAtLogin) }
-        rollback.append { try MacAccess.setLaunchAtLogin(oldLaunch) }
-        operations.append {
-          UserDefaults.standard.set(pasteFallback, forKey: "pasteFallback")
-          UserDefaults.standard.set(playSoundEffects, forKey: "playSoundEffects")
-        }
-        rollback.append {
-          UserDefaults.standard.set(oldPaste, forKey: "pasteFallback")
-          UserDefaults.standard.set(oldSounds, forKey: "playSoundEffects")
-        }
-        try TransactionalCommit.run(operations: operations, rollback: rollback)
-      #else
-        let oldOptions = recorder.options
-        let editedAccounts = accounts.filter { !(keys[$0] ?? "").isEmpty }
-        let oldKeys = try Dictionary(uniqueKeysWithValues: editedAccounts.map { ($0, try Vault.read($0)) })
-        var operations: [() throws -> Void] = []
-        var rollback: [() throws -> Void] = []
-        for account in editedAccounts {
-          guard let value = keys[account], !value.isEmpty else { continue }
-          let previous = oldKeys[account] ?? ""
-          operations.append { try Vault.save(value, for: account) }
-          rollback.append { try Vault.save(previous, for: account) }
-        }
-        operations.append { try recorder.save(options) }
-        rollback.append { try recorder.save(oldOptions) }
-        try TransactionalCommit.run(operations: operations, rollback: rollback)
-      #endif
+      let oldOptions = recorder.options
+      let editedAccounts = accounts.filter { !(keys[$0] ?? "").isEmpty }
+      let oldKeys = try Dictionary(uniqueKeysWithValues: editedAccounts.map { ($0, try Vault.read($0)) })
+      var operations: [() throws -> Void] = []
+      var rollback: [() throws -> Void] = []
+      for account in editedAccounts {
+        guard let value = keys[account], !value.isEmpty else { continue }
+        let previous = oldKeys[account] ?? ""
+        operations.append { try Vault.save(value, for: account) }
+        rollback.append { try Vault.save(previous, for: account) }
+      }
+      operations.append { try recorder.save(options) }
+      rollback.append { try recorder.save(oldOptions) }
+      try TransactionalCommit.run(operations: operations, rollback: rollback)
       recorder.notice = ""
-      #if os(macOS)
-        recorder.refreshAccess()
-      #endif
       dismiss()
     } catch {
       failed = true
@@ -534,9 +428,6 @@ private struct LanguageList: View {
         }
       }
     }
-    #if os(macOS)
-      .frame(width: 420, height: 480)
-    #endif
   }
 
   private func row(_ id: String?) -> some View {
@@ -747,9 +638,6 @@ private struct Catalog: View {
         }
       }
     }
-    #if os(macOS)
-      .frame(width: 450, height: 460)
-    #endif
   }
   private var hint: String {
     if scope == .recommended {
