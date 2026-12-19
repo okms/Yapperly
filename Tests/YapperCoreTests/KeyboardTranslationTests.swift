@@ -197,3 +197,49 @@ import Testing
   #expect(spoken.deletions(document: document, before: "Note: Hi there.") == nil)
   #expect(spoken.swapped == translated)
 }
+
+private func systemPrompt(_ request: URLRequest) throws -> String {
+  let body = try #require(request.httpBody)
+  let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+  let messages = try #require(object["messages"] as? [[String: String]])
+  #expect(messages.first?["role"] == "system")
+  return try #require(messages.first?["content"])
+}
+
+@Test func writingRulesApplyToCleanupAndTranslationOnlyWhenSet() throws {
+  var options = Options()
+  #expect(options.writingRules.isEmpty)
+  let cleanup = try systemPrompt(options.cleanupRequest("Hei"))
+  let translation = try systemPrompt(options.translationRequest("Hei"))
+  #expect(cleanup == options.instruction)
+
+  options.writingRules = "Never use em dashes."
+  let ruledCleanup = try systemPrompt(options.cleanupRequest("Hei"))
+  #expect(ruledCleanup.hasPrefix(cleanup) && ruledCleanup.hasSuffix("Never use em dashes."))
+  #expect(ruledCleanup != cleanup + "Never use em dashes.")
+  let ruledTranslation = try systemPrompt(options.translationRequest("Hei"))
+  #expect(ruledTranslation.hasPrefix(translation) && ruledTranslation.hasSuffix("Never use em dashes."))
+  let saved = try JSONDecoder().decode(Options.self, from: JSONEncoder().encode(options))
+  #expect(saved.writingRules == "Never use em dashes.")
+
+  options.cursorContext = true
+  let context = CursorContext(before: "Dear team,", after: "")
+  let withContext = try systemPrompt(options.cleanupRequest("Hei", context: context))
+  #expect(withContext.contains("Never use em dashes.") && withContext.contains(CursorContext.cleanupSystemAddendum))
+  options.cursorContext = false
+
+  options.translate = true
+  options.instruction = "private cleanup instruction"
+  let translator = try #require(options.keyboardTranslator { _ in "text-key" })
+  #expect(translator.options.writingRules == "Never use em dashes.")
+  #expect(translator.options.instruction == Options().instruction)
+  #expect(try systemPrompt(translator.options.translationRequest("Hei")) == ruledTranslation)
+  #expect(try KeyboardProvider(options, key: "speech-key").options.writingRules.isEmpty)
+
+  options.instruction = Options().instruction
+  options.writingRules = " \n "
+  #expect(options.writingRules.isEmpty)
+  #expect(try systemPrompt(options.cleanupRequest("Hei")) == cleanup)
+  #expect(try systemPrompt(options.translationRequest("Hei")) == translation)
+  #expect(try JSONDecoder().decode(Options.self, from: JSONEncoder().encode(options)) == options)
+}

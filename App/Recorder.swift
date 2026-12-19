@@ -255,6 +255,7 @@ final class Recorder {
       let textEditor: Editor?
       let textModel: String
       let textBase: String
+      let writingRules: String
 
       init(_ options: Options) {
         route = options.route
@@ -267,6 +268,7 @@ final class Recorder {
         textEditor = options.translate ? options.editor : nil
         textModel = options.translate ? options.textModel : ""
         textBase = options.translate && options.editor == .compatible ? options.base : ""
+        writingRules = options.translate ? options.writingRules : ""
       }
     }
 

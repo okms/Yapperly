@@ -174,6 +174,7 @@ public struct KeyboardTranslator: Codable, Sendable, Equatable {
     if text.editor == .compatible { text.base = try settings.compatibleAccount }
     text.translate = true
     text.translationTarget = settings.translationTarget
+    text.writingRules = settings.writingRules
     _ = try text.translationRequest("")
     self.key = key.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !self.key.isEmpty else { throw KeyboardNotice.setup }

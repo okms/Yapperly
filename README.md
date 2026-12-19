@@ -68,6 +68,8 @@ Direct keyboard dictation is experimental. The keyboard uses the selected speech
 
 **Translate a take** by turning on **Settings → Text → Offer translation on the keyboard** and choosing a language. It works with or without cleanup and uses the same text provider, whose key is then shared with the keyboard through device-only Keychain. While you dictate, a second button beside **Finish** ends the take and inserts it in that language, so you can speak Norwegian and insert English. Tap **Original** afterward to put back what you said, and the language name to return to the translation. You can switch back and forth until you type or start a new take. If translation fails, the spoken text is inserted instead.
 
+**Add your own writing rules** under **Settings → Text** when cleanup or translation is on, for example “Never use em dashes.” The field is empty by default and applies to both.
+
 For an offline alternative, select **On-device** and prepare Apple speech for the chosen language in the app.
 
 **Switch models** by tapping the model name on the idle keyboard. Choose Live or Batch for your provider where available. To add another saved provider, open **Yapperly → Settings → Keyboard shortcuts**, enable the desired models and save. The app shares these speech profiles and keys through device-only Keychain. Switching changes only the keyboard. Updating the shared configuration restores the app’s selection.

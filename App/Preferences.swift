@@ -139,14 +139,19 @@ struct Preferences: View {
             TextModelPicker(options: options, model: $options.textModel) { try key(options.editorAccount) }
           }
           if options.polish {
-            TextField("Instructions", text: $options.instruction, axis: .vertical).lineLimit(3...7)
-            Button("Reset instructions") { options.instruction = Options().instruction }
+            TextField("Cleanup instructions", text: $options.instruction, axis: .vertical).lineLimit(3...7)
+            Button("Reset cleanup instructions") { options.instruction = Options().instruction }
           }
           if options.usesTextProvider {
+            TextField("Your writing rules (optional)", text: $options.writingRules, axis: .vertical)
+              .lineLimit(1...5)
+            Text(
+              "Added to cleanup and translation, for example “Never use em dashes.” Empty by default."
+            ).font(.footnote).foregroundStyle(.secondary)
             Text(
               options.polish
-                ? "The text provider receives your transcript and instructions."
-                : "The text provider receives your transcript when you choose translation."
+                ? "The text provider receives your transcript, instructions and writing rules."
+                : "The text provider receives your transcript and writing rules when you choose translation."
             ).font(.footnote).foregroundStyle(.secondary)
           }
           HStack(spacing: 6) {
