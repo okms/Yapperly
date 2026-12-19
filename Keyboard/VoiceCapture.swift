@@ -6,67 +6,84 @@ import os
 
 /// Keeps the display on for the life of a take, from Starting through Translating.
 ///
-/// The idle timer belongs to the host app, and iOS ignores `isIdleTimerDisabled` from a keyboard
-/// extension. A web Screen Wake Lock ends at that same switch, so neither kept the screen on.
-/// Video playback is different: the system holds the display on for a playing `AVPlayer` whichever
-/// process owns it. So a take plays a tiny silent film, muted and hidden behind the action button.
-/// The other two requests stay as harmless extras. All of them end with the take.
+/// The idle timer belongs to the host app. iOS ignores `isIdleTimerDisabled` from a keyboard
+/// extension, and WebKit refuses a Screen Wake Lock in a page nobody tapped. Video playback is
+/// honored: while an `AVPlayer` plays, the media service holds an idle timer assertion for this
+/// process. So a take plays a tiny silent film, muted and hidden behind the action button.
+///
+/// A player joins the audio session even without sound. The default session is not mixable, so
+/// the microphone capture in WebKit interrupted it and paused the film a moment after it began.
+/// The session is therefore made mixable first, and a paused film is started again.
 @MainActor
 final class ScreenWake {
   static let log = Logger(subsystem: "org.yapperly.keyboard", category: "wake")
-  private var activity: (any NSObjectProtocol)?
+  private var on = false
   private var player: AVQueuePlayer?
   private var looper: AVPlayerLooper?
   private var layer: AVPlayerLayer?
-  private var report: Task<Void, Never>?
-
-  /// `UIApplication.shared` is unavailable to extensions at compile time.
-  private static var application: UIApplication? {
-    UIApplication.self.value(forKey: "sharedApplication") as? UIApplication
-  }
+  private var watch: Task<Void, Never>?
 
   func set(_ on: Bool, behind view: UIView) {
-    guard on != (activity != nil) else { return }
+    guard on != self.on else { return }
+    self.on = on
     if on { start(behind: view) } else { stop() }
   }
 
   private func start(behind view: UIView) {
-    activity = ProcessInfo.processInfo.beginActivity(
-      options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled], reason: "Dictation in progress")
-    let application = Self.application
-    application?.isIdleTimerDisabled = true
-    if let film = Self.film() {
-      let player = AVQueuePlayer()
-      player.isMuted = true
-      player.allowsExternalPlayback = false
-      player.preventsDisplaySleepDuringVideoPlayback = true
-      looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: film))
-      let layer = AVPlayerLayer(player: player)
-      layer.frame = CGRect(x: 8, y: 8, width: 2, height: 2)
-      view.layer.insertSublayer(layer, at: 0)
-      player.play()
-      self.player = player
-      self.layer = layer
+    // An ambient session mixes: it neither interrupts the microphone nor is interrupted by it.
+    var mixable = true
+    do {
+      try AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default, options: [])
+    } catch {
+      mixable = false
     }
-    Self.log.notice("wake on: application \(application != nil), film \(self.player != nil)")
-    // Device-only evidence that the film really plays. Nothing about the take is logged.
-    report = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(3))
-      guard let self, !Task.isCancelled, let player = self.player else { return }
-      let item = player.currentItem
-      let problem = (item?.error ?? self.looper?.error).map { String(describing: $0) } ?? "none"
-      Self.log.notice(
-        """
-        wake film: control \(player.timeControlStatus.rawValue), item \(item?.status.rawValue ?? -1), \
-        loops \(self.looper?.loopCount ?? -1), time \(player.currentTime().seconds), \
-        idle timer off \(Self.application?.isIdleTimerDisabled ?? false), error \(problem, privacy: .public)
-        """)
+    guard let film = Self.film() else {
+      Self.log.notice("wake on: no film")
+      return
+    }
+    let player = AVQueuePlayer()
+    player.isMuted = true
+    player.allowsExternalPlayback = false
+    player.preventsDisplaySleepDuringVideoPlayback = true
+    looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: film))
+    let layer = AVPlayerLayer(player: player)
+    layer.frame = CGRect(x: 8, y: 8, width: 2, height: 2)
+    view.layer.insertSublayer(layer, at: 0)
+    player.play()
+    self.player = player
+    self.layer = layer
+    Self.log.notice("wake on: mixable \(mixable)")
+    watch = Task { [weak self] in
+      var seconds = 0
+      var revived = 0
+      while true {
+        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        guard let self, let player = self.player else { return }
+        seconds += 1
+        let paused = player.timeControlStatus == .paused
+        // Starting a session that does not mix could interrupt the microphone, so only a
+        // mixable one is started again.
+        if paused, mixable {
+          player.play()
+          revived += 1
+        }
+        // Device-only evidence that the film keeps playing. Nothing about the take is logged.
+        guard seconds == 3 || seconds % 30 == 0 || (paused && revived <= 3) else { continue }
+        let item = player.currentItem
+        let problem = (item?.error ?? self.looper?.error).map { String(describing: $0) } ?? "none"
+        Self.log.notice(
+          """
+          wake film: after \(seconds) s, control \(player.timeControlStatus.rawValue), \
+          item \(item?.status.rawValue ?? -1), loops \(self.looper?.loopCount ?? -1), \
+          time \(player.currentTime().seconds), revived \(revived), error \(problem, privacy: .public)
+          """)
+      }
     }
   }
 
   private func stop() {
-    report?.cancel()
-    report = nil
+    watch?.cancel()
+    watch = nil
     player?.pause()
     looper?.disableLooping()
     looper = nil
@@ -74,9 +91,6 @@ final class ScreenWake {
     player = nil
     layer?.removeFromSuperlayer()
     layer = nil
-    if let activity { ProcessInfo.processInfo.endActivity(activity) }
-    activity = nil
-    Self.application?.isIdleTimerDisabled = false
     Self.log.notice("wake off")
   }
 
@@ -254,10 +268,6 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
     guard payload.utf8.count <= 8192, let bytes = Data(base64Encoded: payload),
       !bytes.isEmpty, bytes.count.isMultiple(of: 2)
     else {
-      if payload.hasPrefix("!wake:"), payload.utf8.count <= 64 {
-        ScreenWake.log.notice("web wake lock: \(String(payload.dropFirst(6)), privacy: .public)")
-        return
-      }
       switch payload {
       case "!permission": fail(.permission)
       case "!unsupported": fail(.unsupported)
@@ -276,14 +286,13 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
     <!doctype html><meta http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
     <script>
-    let closed = false, mic, audio, processor, wake;
+    let closed = false, mic, audio, processor;
     const send = value => window.webkit.messageHandlers.pcm.postMessage(value);
     window.finish = () => {
       closed = true;
       if (processor) processor.disconnect();
       mic?.getTracks().forEach(track => track.stop());
       audio?.close();
-      wake?.release?.().catch(() => {});
     };
     function interrupt(reason) {
       if (closed) return;
@@ -291,11 +300,6 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
       send(reason);
     }
     window.addEventListener("pagehide", window.finish);
-    // Best effort beside the native film in ScreenWake. The outcome is logged, never shown.
-    navigator.wakeLock?.request("screen").then(lock => {
-      wake = lock;
-      if (closed) lock.release(); else send("!wake:held");
-    }, error => { if (!closed) send("!wake:" + error.name); });
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) return interrupt("!unsupported");
       // WebKit implements only echoCancellation: on captures through Apple's voice-processing
