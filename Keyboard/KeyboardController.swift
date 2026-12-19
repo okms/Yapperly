@@ -9,7 +9,7 @@ import YapperCore
   }
 
   /// Maximum live preview height; the preview shows only whole lines within it.
-  private static let previewMaxHeight: CGFloat = 60
+  private static let previewMaxHeight: CGFloat = 52
   private let action = UIButton(type: .system)
   private let cancel = UIButton(type: .system)
   private let status = UILabel()
@@ -130,7 +130,7 @@ import YapperCore
     preferredWidth.priority = .defaultHigh
     let stageHeight = stage.heightAnchor.constraint(equalToConstant: 80)
     stageHeight.priority = .defaultHigh
-    let meterHeight = meter.heightAnchor.constraint(equalToConstant: 16)
+    let meterHeight = meter.heightAnchor.constraint(equalToConstant: 24)
     meterHeight.priority = UILayoutPriority(999)
     let actionHeight = action.heightAnchor.constraint(equalToConstant: 58)
     actionHeight.priority = .defaultHigh

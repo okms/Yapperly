@@ -203,6 +203,6 @@ Debug versus Release and the signing certificate cannot distinguish local releas
 - **Call detection:** Core Audio process objects report which processes read from an input device. Calling apps often capture in helper processes, so known apps are matched by bundle ID prefix. Browsers and chat apps need a longer hold than calling apps because dictation fields and voice notes open the microphone briefly.
 - **Still assumed:** ScreenCaptureKit capture, the permission prompts and provider transcription of short turns were not exercised by automated checks.
 
-## iOS keyboard waveform
+## Adaptive dictation waveform · 2026-12-19
 
-At 0.005 RMS the standard curve gives a 2.1-point bar in the 16-point keyboard meter, comparable to the rounded baseline dot. The keyboard curve gives 6 points at the same input and keeps the 0.002 noise floor. Only the display uses this curve.
+On iPad (both in `.measurement` AVAudioSession capture and WebKit `getUserMedia` with echo cancellation off), speaking at desk distance often yields 0.0015–0.006 RMS. With a fixed 0.002 cutoff and 16-point keyboard height, normal speech rendered close to the 3-point baseline dot. `MicrophoneHistory` now tracks a decaying recent-peak envelope (`0.945` per frame) above a `0.0005` visual floor with a `0.004` minimum reference ceiling (while keeping `shouldDiscardShortcut` at the `0.002` speech threshold), and `KeyboardController` increases the keyboard meter to 24 points (adjusting `previewMaxHeight` from 60 to 52 within the 80-point stage). `LevelCoalescer` also retains the maximum RMS across coalesced frames so brief speech peaks are not overwritten before rendering. Only the display uses the adaptive curve; cloud upload trimming (`PauseFilter`) still uses `0.002` RMS.

@@ -121,15 +121,52 @@ import AVFoundation
 
 @Test func keyboardWaveformMakesQuietSpeechVisible() {
   var history = MicrophoneHistory()
-  for level: Float in [0, 0.002, 0.005, 0.01, 0.03, 0.1, 1] {
+  for level: Float in [0, 0.0005, 0.002, 0.005, 0.01, 0.03, 0.1, 1] {
     history.append(rms: level, scale: .keyboard)
   }
-  let bars = Array(history.bars.suffix(7))
+  let bars = Array(history.bars.suffix(8))
   #expect(bars[0] == 0 && bars[1] == 0)
-  #expect(bars[2] * 16 >= 5)
-  #expect(bars[3] * 16 >= 8)
-  #expect(bars[3] < bars[4] && bars[4] < bars[5])
-  #expect(bars[5] < bars[6] && bars[6] <= 1)
+  #expect(bars[2] * 24 >= 8)
+  #expect(bars[3] * 24 >= 16)
+  #expect(bars[2] < bars[3] && bars[3] < bars[4] && bars[4] < bars[5])
+  #expect(bars[5] < bars[6] && bars[6] < bars[7] && bars[7] <= 1)
+}
+
+@Test func waveformAdaptsToRecentSpeechLevelAcrossScales() {
+  for scale: MicrophoneHistory.DisplayScale in [.standard, .keyboard] {
+    var quiet = MicrophoneHistory()
+    quiet.append(rms: 0, scale: scale)
+    quiet.append(rms: 0.0005, scale: scale)
+    #expect(quiet.bars.suffix(2).allSatisfy { $0 == 0 })
+
+    // Quiet desk-distance iPad speech (0.002-0.0045 RMS) should reach clear amplitude.
+    quiet.append(rms: 0.002, scale: scale)
+    let soft = quiet.bars.last ?? 0
+    quiet.append(rms: 0.0045, scale: scale)
+    let peak = quiet.bars.last ?? 0
+    #expect(soft >= 0.35)
+    #expect(peak >= 0.8)
+
+    // Relative scaling: after loud speech, background hum drops low and sustained quieter speech
+    // gradually recovers amplitude as the recent peak decays.
+    var adaptive = MicrophoneHistory()
+    for _ in 0..<5 { adaptive.append(rms: 0.2, scale: scale) }
+    adaptive.append(rms: 0.002, scale: scale)
+    let humAfterLoud = adaptive.bars.last ?? 1
+    #expect(humAfterLoud < 0.1)
+
+    adaptive.append(rms: 0.008, scale: scale)
+    let immediateQuiet = adaptive.bars.last ?? 0
+    for _ in 0..<40 { adaptive.append(rms: 0.008, scale: scale) }
+    let adaptedQuiet = adaptive.bars.last ?? 0
+    #expect(adaptedQuiet > immediateQuiet * 2)
+    #expect(adaptedQuiet >= 0.3)
+
+    // Reset clears recent peak so the next take starts at full sensitivity.
+    adaptive.reset()
+    adaptive.append(rms: 0.0045, scale: scale)
+    #expect((adaptive.bars.last ?? 0) >= 0.8)
+  }
 }
 
 #if os(macOS)

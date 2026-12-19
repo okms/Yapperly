@@ -2,9 +2,16 @@ import Foundation
 
 /// Recent frame energy for the meter. No samples or transcripts are retained.
 public struct MicrophoneHistory: Sendable {
+  private static let displayFloor: Float = 0.0005
+  private static let adaptiveMinReference: Float = 0.004
+  private static let adaptiveDecay: Float = 0.945
+  private static let adaptiveHeadroomWeight: Float = 0.22
+  private static let adaptiveMaxCurve: Float = sqrt(0.95 / (0.95 + 0.02))
+
   public private(set) var bars = [Float](repeating: 0, count: 72)
 
   private var hadSignal = false
+  private var recentPeak: Float = 0
 
   public init() {}
 
@@ -21,21 +28,29 @@ public struct MicrophoneHistory: Sendable {
 
   public mutating func append(rms: Float, scale: DisplayScale = .standard) {
     guard rms.isFinite, rms >= 0 else { return }
-    // Compress the dynamic range so quiet speech is visible above a low noise floor.
-    let signal = max(0, rms - 0.002)
     let height: Float
     switch scale {
-    case .standard:
-      height = min(1, sqrt(signal) * 2.4)
-    case .keyboard:
-      // Reach half the 16-point meter at 0.008 RMS, then ease toward full height.
-      height = sqrt(signal / (signal + 0.018))
+    case .standard, .keyboard:
+      // Adapt amplitude to recent speech energy so quiet microphones still show clear movement
+      // while louder speech retains dynamic variation above a low display floor.
+      let signal = max(0, rms - Self.displayFloor)
+      recentPeak = max(signal, recentPeak * Self.adaptiveDecay)
+      if signal > 0 {
+        let reference = max(Self.adaptiveMinReference, recentPeak)
+        let relative = pow(signal / reference, 0.72)
+        let headroom =
+          (1 - Self.adaptiveHeadroomWeight)
+          + Self.adaptiveHeadroomWeight * (sqrt(signal / (signal + 0.02)) / Self.adaptiveMaxCurve)
+        height = min(1, relative * headroom)
+      } else {
+        height = 0
+      }
     case .meeting:
       // Meeting sources can be quiet after ScreenCaptureKit's gain and channel mixing.
       let meetingSignal = max(0, rms - 0.00015)
       height = sqrt(meetingSignal / (meetingSignal + 0.006))
     }
-    if height > 0 { hadSignal = true }
+    if rms > 0.002 { hadSignal = true }
     bars.removeFirst()
     bars.append(height)
   }
