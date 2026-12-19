@@ -201,15 +201,7 @@ struct Preferences: View {
           Text("Include cursor context")
           if options.cursorContext {
             Group {
-              // On iPhone and iPad only direct keyboard dictation reads the cursor, and it
-              // passes the context to speech alone. Recorder gives cleanup none here.
-              Text("Speech on the keyboard: " + options.route.cursorContextSupport.summary)
-              if options.polish {
-                Text("Cleanup: never included on this device.")
-              }
-              if options.translate {
-                Text("Keyboard translation: never included.")
-              }
+              ForEach(cursorContextNotes, id: \.self) { Text($0) }
             }
             .font(.footnote).foregroundStyle(.secondary)
           }
@@ -222,9 +214,47 @@ struct Preferences: View {
     } header: {
       Text("Cursor context")
     } footer: {
-      Text(
-        "Sends a small window of surrounding text around the cursor to providers that support it. Password fields are always skipped."
-      )
+      if #available(iOS 26.0, *) {
+        Text(
+          "While you dictate on the Yapperly keyboard, the speech model in use gets a small window of the text around the cursor, where it supports that. Password fields are always skipped."
+        )
+      } else {
+        Text(
+          "Only dictation on the Yapperly keyboard reads the text around the cursor, and that needs iOS 26 or later. This setting has no effect on this device."
+        )
+      }
+    }
+  }
+
+  /// On iPhone and iPad only direct keyboard dictation reads the cursor, and it passes the
+  /// context to speech alone. Recorder gives cleanup none here and translation never
+  /// includes it. The keyboard can be on another model than the one chosen above.
+  private var cursorContextNotes: [String] {
+    guard #available(iOS 26.0, *) else { return [] }
+    var name = options.route.label
+    let model = options.model.trimmingCharacters(in: .whitespacesAndNewlines)
+    if options.route.provider == "Deepgram", !model.isEmpty { name += " (" + model + ")" }
+    var notes = ["Keyboard dictation with " + name + ": " + options.keyboardCursorUse]
+    if keyboardCursorUseVaries {
+      notes.append("Switching speech models on the keyboard can change what cursor context is sent.")
+    }
+    if options.polish { notes.append("Cleanup: never included on this device.") }
+    if options.translate { notes.append("Keyboard translation: never included.") }
+    return notes
+  }
+  /// Whether a model the keyboard can switch to treats cursor context differently.
+  private var keyboardCursorUseVaries: Bool {
+    guard !options.route.isLocal else { return false }
+    return Route.allCases.contains { route in
+      guard route != options.route, !route.isLocal else { return false }
+      var candidate = options
+      candidate.route = route
+      if route.provider != options.route.provider {
+        guard let account = try? candidate.account, stored.contains(account),
+          options.hasKeyboardShortcut(route)
+        else { return false }
+      }
+      return candidate.keyboardCursorUse != options.keyboardCursorUse
     }
   }
 
@@ -233,10 +263,17 @@ struct Preferences: View {
       Toggle("Clean up after dictation", isOn: $options.polish)
       if options.polish {
         textModelReminder
+        if let preset = activePreset, preset.instruction.isEmpty {
+          Attention(text: "The " + preset.name + " writing preset is active. This preset skips cleanup.")
+        }
         VStack(alignment: .leading, spacing: 4) {
           Text("Instructions").font(.caption).foregroundStyle(.secondary)
           TextField("Cleanup instructions", text: $options.instruction, axis: .vertical)
             .lineLimit(typeSize.isAccessibilitySize ? 3...24 : 3...7)
+          if let preset = activePreset, !preset.instruction.isEmpty {
+            Text("The " + preset.name + " writing preset is active and replaces these instructions.")
+              .font(.footnote).foregroundStyle(.secondary)
+          }
         }
         Button("Reset instructions") { options.instruction = Options().instruction }
           .disabled(options.instruction == Options().instruction)
@@ -244,12 +281,30 @@ struct Preferences: View {
     } header: {
       Text("Cleanup")
     } footer: {
-      Text(
-        options.polish
-          ? "Your text model edits each finished transcript with these instructions. Direct keyboard dictation skips cleanup."
-          : "A text model edits each finished transcript, for example to fix punctuation and spoken corrections. Direct keyboard dictation skips cleanup."
-      )
+      Text(cleanupNote)
     }
+  }
+
+  /// The preset chosen under Writing presets and dictionary. An active one replaces the
+  /// instructions here, and one without instructions turns cleanup off for the take.
+  private var activePreset: WritingPreset? { recorder.style.selected(for: nil) }
+  private var cleanupNote: String {
+    let keyboard = " Direct keyboard dictation skips cleanup."
+    guard options.polish else {
+      return
+        "A text model edits each finished transcript, for example to fix punctuation and spoken corrections."
+        + keyboard
+    }
+    guard let preset = activePreset else {
+      return "Your text model edits each finished transcript with these instructions." + keyboard
+    }
+    let change = " Change the preset under Writing presets and dictionary on the main screen."
+    if preset.instruction.isEmpty {
+      return "Transcripts are not edited while the " + preset.name + " writing preset is active." + change
+        + keyboard
+    }
+    return "Your text model edits each finished transcript with the " + preset.name
+      + " writing preset’s instructions instead of these." + change + keyboard
   }
 
   @ViewBuilder private var translation: some View {
@@ -267,12 +322,31 @@ struct Preferences: View {
       } footer: {
         Text(
           "While you dictate on the keyboard, a second button finishes and inserts the text in the language you choose. Translation also tidies the wording, with or without cleanup. "
-            + (options.translate
-              ? "The text provider’s key is shared with the keyboard through Keychain."
-              : "Turning this on shares your text provider’s key with the keyboard through Keychain.")
+            + translationKeyNote
         )
       }
     }
+  }
+
+  /// The keyboard gets no translator until the text provider has a usable key, so the
+  /// note must not claim a key is shared before one is.
+  private var translationKeyNote: String {
+    guard options.translate else {
+      return "Turning this on shares your text provider’s key with the keyboard through Keychain."
+    }
+    let later = " The key will be shared with the keyboard through Keychain."
+    if let account = try? options.editorAccount {
+      if needsKey(account) {
+        return "Add your text provider’s API key and save to enable keyboard translation." + later
+      }
+    } else {
+      return "Add your text provider’s endpoint address and save to enable keyboard translation."
+        + later
+    }
+    if !recorder.options.translate {
+      return "Saving shares your text provider’s key with the keyboard through Keychain."
+    }
+    return "The text provider’s key is shared with the keyboard through Keychain."
   }
 
   @ViewBuilder private var writingRules: some View {
@@ -516,6 +590,27 @@ extension Options {
     var rest = String(all.dropFirst(audio.count)).trimmingCharacters(in: .whitespaces)
     if cursorContext { rest += " Cursor context is never sent to the text model on this device." }
     return rest
+  }
+
+  /// What direct keyboard dictation does with cursor context for this route and model.
+  /// It reads text before and after the cursor only. Mirrors `Wire` and the Live transports.
+  fileprivate var keyboardCursorUse: String {
+    guard route.usesCursorContext(model: model) else {
+      return
+        "this speech model doesn’t use cursor context. With Deepgram it applies to nova-3 and nova-3-general only."
+    }
+    return switch route {
+    case .openAILive, .openAIBatch:
+      "a short snippet from before the cursor is sent as a transcription prompt."
+    case .compatible:
+      "a short snippet from before the cursor is sent in the prompt field."
+    case .live, .batch:
+      "terms from around the cursor are sent as custom vocabulary."
+    case .xaiLive, .xaiBatch, .deepgramLive, .deepgramBatch:
+      "terms from around the cursor are sent as keyterms."
+    case .apple:
+      "terms from around the cursor may be used as hints on this device. Nothing is uploaded."
+    }
   }
 
   /// Other providers' routes that the keyboard's model switcher could offer.
@@ -1192,8 +1287,11 @@ struct CursorContextInfoSheet: View {
     NavigationStack {
       List {
         Section {
-          Text(CursorContextInfo.overview)
-            .font(.subheadline)
+          // The shared overview describes Mac cursor dictation, which also reads selected text.
+          Text(
+            "On iPhone and iPad, dictation on the Yapperly keyboard reads up to \(CursorContext.maxBeforeCharacters) characters before the cursor and \(CursorContext.maxAfterCharacters) after it. Mac cursor dictation can also read up to \(CursorContext.maxSelectedCharacters) selected characters. Secure password fields are always skipped, and surrounding text is never saved in history or logs."
+          )
+          .font(.subheadline)
         }
         Section("How it works") {
           Text(
