@@ -16,9 +16,14 @@ struct Preferences: View {
   @State private var message = ""
   @State private var checking = false
   @State private var failed = false
+  /// Why the last Save did not go through. Shown first on the root, above everything else.
+  @State private var saveProblem = ""
+  @State private var failedSaves = 0
+  /// Why a key could not be removed. Shown beside the key on its model page.
+  @State private var keyProblem = ""
   @State private var showingCursorContextInfo = false
   @State private var keyboardNotice: KeyboardNotice?
-  private static let statusID = "connectionStatus"
+  private static let problemID = "saveProblem"
 
   private var usesOther: Bool {
     options.route == .compatible || (options.usesTextProvider && options.editor == .compatible)
@@ -36,13 +41,23 @@ struct Preferences: View {
     NavigationStack {
       ScrollViewReader { proxy in
         Form {
+          if !saveProblem.isEmpty {
+            Section("Not saved") {
+              Label {
+                Text(saveProblem)
+              } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+              }
+              .id(Self.problemID)
+            }
+          }
           models
+          connection
           dictation
           cursorContext
           cleanup
           translation
           writingRules
-          connection
           keyboard
           Section("Access") {
             ExtrasGuide(showSpeech: options.route.isLocal, part: .permissions)
@@ -55,22 +70,24 @@ struct Preferences: View {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
           ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(checking) }
         }
-        .onChange(of: message) {
-          // A failed Save or test reports here, which can be below the visible rows.
-          guard failed, !message.isEmpty else { return }
-          withAnimation { proxy.scrollTo(Self.statusID, anchor: .center) }
+        .onChange(of: failedSaves) {
+          // Save is in the toolbar, so the reason has to come to the top where it is seen.
+          Task { @MainActor in
+            withAnimation { proxy.scrollTo(Self.problemID, anchor: .top) }
+          }
         }
       }
     }
     // Applied to the stack so the pushed pages inherit them too.
     .autocorrectionDisabled()
     .textInputAutocapitalization(.never)
+    .presentationSizing(.page)
     .onAppear { refresh() }
     .sheet(isPresented: $showingCursorContextInfo) {
       CursorContextInfoSheet()
     }
-    .onChange(of: options) { message = "" }
-    .onChange(of: keys) { message = "" }
+    .onChange(of: options) { clearReports() }
+    .onChange(of: keys) { clearReports() }
     .onChange(of: accounts) {
       keys = keys.filter { accounts.contains($0.key) }
       refresh()
@@ -83,7 +100,7 @@ struct Preferences: View {
     Section {
       NavigationLink {
         SpeechModelPage(
-          options: $options, keys: $keys, stored: $stored, message: $message, failed: $failed,
+          options: $options, keys: $keys, stored: $stored, problem: $keyProblem,
           read: { try key($0) }, forget: { remove($0) })
       } label: {
         SettingSummary(title: "Speech model", detail: speechSummary, warning: speechWarning)
@@ -92,14 +109,14 @@ struct Preferences: View {
       if options.usesTextProvider {
         NavigationLink {
           TextModelPage(
-            options: $options, keys: $keys, stored: $stored, message: $message, failed: $failed,
+            options: $options, keys: $keys, stored: $stored, problem: $keyProblem,
             read: { try key($0) }, forget: { remove($0) })
         } label: {
           SettingSummary(title: "Text model", detail: textSummary, warning: textWarning)
         }
         .accessibilityIdentifier("textModelSettings")
       } else {
-        SettingSummary(title: "Text model", detail: textIdle)
+        SettingSummary(title: "Text model", detail: textIdle, dimmed: true)
           .accessibilityElement(children: .combine)
           .accessibilityIdentifier("textModelSettings")
       }
@@ -113,26 +130,28 @@ struct Preferences: View {
   private var speechSummary: String {
     if options.route.isLocal { return options.route.label }
     let model = options.model.trimmingCharacters(in: .whitespacesAndNewlines)
-    return options.route.label + " · " + (model.isEmpty ? "No model chosen" : model)
+    return model.isEmpty ? options.route.label : options.route.label + ": " + model
   }
   private var speechWarning: String? {
     guard !options.route.isLocal else { return nil }
     guard let account = try? options.account else { return "Endpoint address needed" }
-    return needsKey(account) ? "API key needed" : nil
+    if needsKey(account) { return "API key needed" }
+    return options.model.isBlank ? "Model ID needed" : nil
   }
   private var textSummary: String {
     let model = options.textModel.trimmingCharacters(in: .whitespacesAndNewlines)
-    return options.editor.label + " · " + (model.isEmpty ? "No model chosen" : model)
+    return model.isEmpty ? options.editor.label : options.editor.label + ": " + model
   }
   private var textWarning: String? {
     guard let account = try? options.editorAccount else { return "Endpoint address needed" }
-    return needsKey(account) ? "API key needed" : nil
+    if needsKey(account) { return "API key needed" }
+    return options.textModel.isBlank ? "Model ID needed" : nil
   }
   private var textIdle: String {
     if #available(iOS 26.0, *) {
-      return "Not in use. Turn on cleanup or keyboard translation to choose one."
+      return "Not in use until cleanup or keyboard translation is on."
     }
-    return "Not in use. Turn on cleanup to choose one."
+    return "Not in use until cleanup is on."
   }
   private func needsKey(_ account: String) -> Bool {
     checkedKeys && !stored.contains(account) && (keys[account] ?? "").isEmpty
@@ -146,27 +165,19 @@ struct Preferences: View {
 
   private var cursorContext: some View {
     Section {
-      VStack(alignment: .leading, spacing: 6) {
-        HStack(spacing: 6) {
+      Toggle(isOn: $options.cursorContext) {
+        VStack(alignment: .leading, spacing: 3) {
           Text("Include cursor context")
-          Button {
-            showingCursorContextInfo = true
-          } label: {
-            Image(systemName: "info.circle")
-              .foregroundStyle(.secondary)
+          if options.cursorContext {
+            Text(options.route.cursorContextSupport.summary)
+              .font(.footnote).foregroundStyle(.secondary)
           }
-          .buttonStyle(.borderless)
-          .accessibilityLabel("Cursor context info")
-          Spacer(minLength: 8)
-          Toggle("Include cursor context", isOn: $options.cursorContext)
-            .labelsHidden()
-        }
-        if options.cursorContext {
-          Label(options.route.cursorContextSupport.summary, systemImage: "text.cursor")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
         }
       }
+      Button("How providers use it", systemImage: "info.circle") {
+        showingCursorContextInfo = true
+      }
+      .accessibilityIdentifier("cursorContextInfo")
     } header: {
       Text("Cursor context")
     } footer: {
@@ -239,18 +250,18 @@ struct Preferences: View {
   private var connection: some View {
     Section {
       Button("Test connection", systemImage: "network") { Task { await check() } }
+      if checking { ProgressView() }
+      if !message.isEmpty {
+        Text(message).foregroundStyle(failed ? Color.red : Color.secondary)
+      }
+    } footer: {
       Text(
         options.route.isLocal
           ? (options.usesTextProvider
             ? "Checks on-device speech and sends a sample sentence to your text provider. Charges may apply."
             : "Checks Speech Recognition access and on-device language support.")
           : "Tests Live setup or uploads one second of silence. Cleanup and translation use a sample sentence if enabled. Provider charges may apply."
-      ).font(.footnote).foregroundStyle(.secondary)
-        .id(Self.statusID)
-      if checking { ProgressView() }
-      if !message.isEmpty {
-        Text(message).foregroundStyle(failed ? Color.red : Color.secondary)
-      }
+      )
     }
   }
 
@@ -258,7 +269,8 @@ struct Preferences: View {
     Section {
       if #available(iOS 26.0, *) {
         if options.route.isLocal {
-          KeyboardSetup(languages: options.languageChoices).id(options.localLanguage)
+          KeyboardSetup(languages: options.languageChoices, inSettings: true)
+            .id(options.localLanguage)
         } else {
           NavigationLink {
             KeyboardModelsPage(options: $options, stored: $stored)
@@ -277,7 +289,7 @@ struct Preferences: View {
         SettingSummary(
           title: "Keyboard setup",
           detail: keyboardNotice.map { "Last keyboard status: " + $0.localizedDescription }
-            ?? "Turn on the Yapperly keyboard and Full Access.")
+            ?? "Optional. Turn on the Yapperly keyboard and Full Access.")
       }
       .accessibilityIdentifier("keyboardSetupGuide")
     } header: {
@@ -306,6 +318,25 @@ struct Preferences: View {
     checkedKeys = true
     keyboardNotice = Bridge.keyboardNotice
   }
+  private func clearReports() {
+    message = ""
+    saveProblem = ""
+    keyProblem = ""
+  }
+  /// Names which model a problem is about, since the two are edited on separate pages.
+  private func checkModels() throws {
+    do { _ = try options.route.resolve(options.model) } catch {
+      throw Problem(
+        options.model.isBlank
+          ? "Enter a speech model ID." : "Speech model: " + error.localizedDescription)
+    }
+    guard options.usesTextProvider else { return }
+    do { _ = try Route.compatible.resolve(options.textModel) } catch {
+      throw Problem(
+        options.textModel.isBlank
+          ? "Enter a text model ID." : "Text model: " + error.localizedDescription)
+    }
+  }
   private func remove(_ account: String) {
     do {
       try Vault.save("", for: account)
@@ -317,8 +348,7 @@ struct Preferences: View {
       keys[account] = nil
       refresh()
     } catch {
-      failed = true
-      message = error.localizedDescription
+      keyProblem = error.localizedDescription
     }
   }
   private func key(_ account: String) throws -> String {
@@ -328,6 +358,7 @@ struct Preferences: View {
   private func save() {
     do {
       if !usesOther { options.base = recorder.options.base }
+      try checkModels()
       try options.validate()
       for account in accounts {
         if let value = keys[account] {
@@ -353,8 +384,8 @@ struct Preferences: View {
       recorder.notice = ""
       dismiss()
     } catch {
-      failed = true
-      message = error.localizedDescription
+      saveProblem = error.localizedDescription
+      failedSaves += 1
     }
   }
   private func check() async {
@@ -362,6 +393,7 @@ struct Preferences: View {
     message = ""
     defer { checking = false }
     do {
+      try checkModels()
       try options.validate()
       let checks = options.connectionChecks
       let currentOptions = options
@@ -409,7 +441,27 @@ extension Editor {
   fileprivate var label: String { self == .google ? "Google Gemini" : "OpenAI compatible" }
 }
 
+extension String {
+  fileprivate var isBlank: Bool { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
 extension Options {
+  /// Only the audio sentence of the disclosure, for the speech model page.
+  fileprivate var audioDisclosure: String {
+    var speech = self
+    speech.polish = false
+    speech.translate = false
+    speech.cursorContext = false
+    return speech.disclosure
+  }
+  /// The rest of the disclosure, for the text model page. The root shows the complete text.
+  fileprivate var textDisclosure: String {
+    let all = disclosure
+    let audio = audioDisclosure
+    guard all.hasPrefix(audio), all.count > audio.count else { return all }
+    return String(all.dropFirst(audio.count)).trimmingCharacters(in: .whitespaces)
+  }
+
   /// Other providers' routes that the keyboard's model switcher could offer.
   fileprivate var keyboardCandidates: [Options] {
     optionalKeyboardRoutes.compactMap { route in
@@ -426,20 +478,29 @@ private struct SettingSummary: View {
   let title: String
   let detail: String
   var warning: String?
+  /// For a row that only reports a state and leads nowhere.
+  var dimmed = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 3) {
-      Text(title)
+      Text(title).foregroundStyle(dimmed ? .secondary : .primary)
       Text(detail).font(.footnote).foregroundStyle(.secondary)
-      if let warning {
-        Label {
-          Text(warning)
-        } icon: {
-          Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-        }
-        .font(.footnote)
-      }
+      if let warning { Attention(text: warning) }
     }
+  }
+}
+
+/// Something the user still has to supply, such as a key or a model ID.
+private struct Attention: View {
+  let text: String
+
+  var body: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 4) {
+      Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        .accessibilityHidden(true)
+      Text(text)
+    }
+    .font(.footnote)
   }
 }
 
@@ -461,25 +522,17 @@ private struct NamedField<Field: View>: View {
   }
 }
 
-/// Provider, model, endpoint and key for speech.
+/// Provider, endpoint, key and model for speech, in the order they depend on each other:
+/// the model list needs the key, and a custom provider needs its address first.
 private struct SpeechModelPage: View {
   @Binding var options: Options
   @Binding var keys: [String: String]
   @Binding var stored: Set<String>
-  @Binding var message: String
-  @Binding var failed: Bool
+  @Binding var problem: String
   let read: (String) throws -> String
   let forget: (String) -> Void
 
   private var account: String? { options.route.isLocal ? nil : try? options.account }
-  /// Only the audio sentence of the disclosure. The root shows the complete text.
-  private var audio: String {
-    var speech = options
-    speech.polish = false
-    speech.translate = false
-    speech.cursorContext = false
-    return speech.disclosure
-  }
 
   var body: some View {
     Form {
@@ -487,22 +540,24 @@ private struct SpeechModelPage: View {
         Picker("Provider", selection: $options.route) {
           ForEach(Route.allCases, id: \.self) { route in Text(route.label).tag(route) }
         }
-        if !options.route.isLocal {
-          NamedField(name: "Model") { TextField("Speech model", text: $options.model) }
-          ModelBrowser(options: options, model: $options.model) { try read(options.account) }
-        }
       } footer: {
         Text(
           options.route.isLocal
             ? "On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets."
-            : audio)
+            : options.audioDisclosure)
       }
       ProviderAccess(
         account: account, endpoint: options.route == .compatible,
         shared: options.usesTextProvider && account != nil && (try? options.editorAccount) == account
           ? "Also used for the text model." : nil,
-        options: $options, keys: $keys, stored: $stored, message: $message, failed: $failed,
-        forget: forget)
+        options: $options, keys: $keys, stored: $stored, problem: $problem, forget: forget)
+      if !options.route.isLocal {
+        Section("Model") {
+          TextField("Speech model", text: $options.model)
+          if options.model.isBlank { Attention(text: "Model ID needed") }
+          ModelBrowser(options: options, model: $options.model) { try read(options.account) }
+        }
+      }
     }
     .formStyle(.grouped)
     .navigationTitle("Speech model")
@@ -510,23 +565,19 @@ private struct SpeechModelPage: View {
   }
 }
 
-/// Provider, model, endpoint and key for cleanup and keyboard translation.
+/// Provider, endpoint, key and model for cleanup and keyboard translation.
 private struct TextModelPage: View {
   @Binding var options: Options
   @Binding var keys: [String: String]
   @Binding var stored: Set<String>
-  @Binding var message: String
-  @Binding var failed: Bool
+  @Binding var problem: String
   let read: (String) throws -> String
   let forget: (String) -> Void
 
   private var account: String? { try? options.editorAccount }
-  private var use: String {
-    switch (options.polish, options.translate) {
-    case (true, true): "Used for cleanup and keyboard translation."
-    case (false, true): "Used for keyboard translation."
-    default: "Used for cleanup."
-    }
+  private var hasKey: Bool {
+    guard let account else { return false }
+    return stored.contains(account) || !(keys[account] ?? "").isBlank
   }
 
   var body: some View {
@@ -536,18 +587,20 @@ private struct TextModelPage: View {
           Text(Editor.google.label).tag(Editor.google)
           Text(Editor.compatible.label).tag(Editor.compatible)
         }
-        TextModelPicker(options: options, model: $options.textModel) {
-          try read(options.editorAccount)
-        }
       } footer: {
-        Text(use)
+        Text(options.textDisclosure)
       }
       ProviderAccess(
         account: account, endpoint: options.editor == .compatible,
         shared: !options.route.isLocal && account != nil && (try? options.account) == account
           ? "Also used for the speech model." : nil,
-        options: $options, keys: $keys, stored: $stored, message: $message, failed: $failed,
-        forget: forget)
+        options: $options, keys: $keys, stored: $stored, problem: $problem, forget: forget)
+      Section("Model") {
+        TextModelPicker(options: options, model: $options.textModel, hasKey: hasKey) {
+          try read(options.editorAccount)
+        }
+        if options.textModel.isBlank { Attention(text: "Model ID needed") }
+      }
     }
     .formStyle(.grouped)
     .navigationTitle("Text model")
@@ -563,8 +616,7 @@ private struct ProviderAccess: View {
   @Binding var options: Options
   @Binding var keys: [String: String]
   @Binding var stored: Set<String>
-  @Binding var message: String
-  @Binding var failed: Bool
+  @Binding var problem: String
   let forget: (String) -> Void
 
   private func name(_ account: String) -> String {
@@ -600,8 +652,8 @@ private struct ProviderAccess: View {
         if saved {
           Button("Forget \(provider) key", role: .destructive) { forget(account) }
         }
-        if failed, !message.isEmpty {
-          Text(message).foregroundStyle(.red)
+        if !problem.isEmpty {
+          Text(problem).foregroundStyle(.red)
         }
       } header: {
         Text("Key on this device")
@@ -663,9 +715,11 @@ private struct KeyboardModelsPage: View {
       } header: {
         Text("Other providers")
       } footer: {
-        Text(
-          "Each switch shares that provider’s saved key with the keyboard through Keychain. Only the provider selected on the keyboard receives your recording."
-        )
+        if !saved.isEmpty {
+          Text(
+            "Each switch shares that provider’s saved key with the keyboard through Keychain. Only the provider selected on the keyboard receives your recording."
+          )
+        }
       }
     }
     .formStyle(.grouped)
@@ -679,6 +733,7 @@ struct DictationLanguages: View {
   let onDevice: Bool
   @State private var presented = false
   @Environment(\.locale) private var locale
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   private func name(_ id: String) -> String {
     switch id {
@@ -699,9 +754,18 @@ struct DictationLanguages: View {
       presented = true
     } label: {
       HStack {
-        Text(onDevice ? "Language" : "Languages")
-        Spacer(minLength: 8)
-        Text(summary).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+        if typeSize.isAccessibilitySize {
+          // Side by side, large text breaks both the label and the languages mid-word.
+          VStack(alignment: .leading, spacing: 3) {
+            Text(onDevice ? "Language" : "Languages")
+            Text(summary).foregroundStyle(.secondary)
+          }
+          Spacer(minLength: 8)
+        } else {
+          Text(onDevice ? "Language" : "Languages")
+          Spacer(minLength: 8)
+          Text(summary).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+        }
         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
       }.contentShape(Rectangle())
     }
@@ -814,6 +878,8 @@ private struct LanguageList: View {
 struct TextModelPicker: View {
   let options: Options
   @Binding var model: String
+  /// Whether a key is saved or typed, so loading the list has something to ask with.
+  var hasKey = true
   let key: () throws -> String
   @State private var catalog: TextCatalog?
   @State private var loading = false
@@ -837,7 +903,7 @@ struct TextModelPicker: View {
     Group {
       if catalog != nil {
         Picker(
-          "Model",
+          "Text model",
           selection: Binding(
             get: { manual ? Self.other : model },
             set: { choice in
@@ -850,8 +916,10 @@ struct TextModelPicker: View {
         .pickerStyle(.menu)
         .accessibilityIdentifier("textModelPicker")
       }
-      if catalog == nil || manual {
-        NamedField(name: catalog == nil ? "Model" : "Other model ID") {
+      if catalog == nil {
+        TextField("Text model", text: $model).accessibilityIdentifier("textModelField")
+      } else if manual {
+        NamedField(name: "Other model ID") {
           TextField("Text model", text: $model).accessibilityIdentifier("textModelField")
         }
       }
@@ -861,7 +929,7 @@ struct TextModelPicker: View {
       Button(
         catalog == nil ? "Load models" : "Refresh models", systemImage: "arrow.clockwise"
       ) { refresh += 1 }
-      .disabled(loading)
+      .disabled(loading || !hasKey)
       .accessibilityIdentifier("loadTextModels")
       if loading { ProgressView("Loading models…") }
       if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }

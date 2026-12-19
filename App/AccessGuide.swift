@@ -198,15 +198,18 @@ enum AccessGuide {
 
     private var keyboardRow: some View {
       VStack(alignment: .leading, spacing: 6) {
-        HStack(alignment: .firstTextBaseline) {
-          Label("Keyboard", systemImage: "keyboard")
-            .font(.subheadline.weight(.medium))
-          Spacer()
-          Text("Optional")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        if part != .keyboard {
+          // On its own page the title and the row that leads here already say this.
+          HStack(alignment: .firstTextBaseline) {
+            Label("Keyboard", systemImage: "keyboard")
+              .font(.subheadline.weight(.medium))
+            Spacer()
+            Text("Optional")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
         }
-        Text("In Settings, tap Keyboards. Turn on Yapperly, then Allow Full Access.")
+        Text("In the Settings app, tap Keyboards. Turn on Yapperly, then Allow Full Access.")
           .font(.subheadline)
         Text(
           "Full Access lets the keyboard use the network and share results with Yapperly. With a cloud provider, the keyboard uses the saved Keychain key to send your audio to that provider. Usage may cost money."
@@ -215,13 +218,13 @@ enum AccessGuide {
         Button {
           AccessGuide.openAppSettings()
         } label: {
-          Label("Open Yapperly Settings", systemImage: "gearshape")
+          Label("Open the Settings app", systemImage: "gearshape")
             .frame(maxWidth: .infinity, minHeight: 32)
         }
         .buttonStyle(.borderedProminent)
         .accessibilityIdentifier("keyboardSettings")
         Text(
-          "If Settings opens at the top, tap Apps → Yapperly. Missing Keyboards? Go to General → Keyboard → Keyboards → Add New Keyboard → Yapperly."
+          "If it opens at the top level, tap Apps → Yapperly. Missing Keyboards? Go to General → Keyboard → Keyboards → Add New Keyboard → Yapperly."
         )
         .font(.caption).foregroundStyle(.secondary)
         Text(
@@ -254,6 +257,8 @@ enum AccessGuide {
   @available(iOS 26.0, *)
   struct KeyboardSetup: View {
     let languages: [String]
+    /// In the settings sheet the language row is a few rows up, in the same list.
+    var inSettings = false
     @State private var preparing = false
     @State private var message = ""
     private var locale: Locale {
@@ -262,11 +267,18 @@ enum AccessGuide {
 
     var body: some View {
       VStack(alignment: .leading, spacing: 8) {
-        Text("On-device keyboard").font(.subheadline.bold())
+        if inSettings {
+          Text("On-device keyboard")
+        } else {
+          Text("On-device keyboard").font(.subheadline.bold())
+        }
         let name =
           Locale.current.localizedString(forIdentifier: locale.identifier) ?? "your device language"
         Text(
-          "Prepare Apple speech for \(name). This may download a speech model. Change the language under Dictation in Yapperly Settings."
+          "Prepare Apple speech for \(name). This may download a speech model. "
+            + (inSettings
+              ? "Uses the language chosen under Dictation."
+              : "Change the language under Dictation in Yapperly Settings.")
         )
         .font(.footnote).foregroundStyle(.secondary)
         Button(preparing ? "Preparing…" : "Prepare keyboard dictation") {

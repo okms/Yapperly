@@ -69,7 +69,7 @@ Mac:
 
 `Scripts/test-onboarding.sh` runs the first-use path on a disposable simulator. It checks that setup can be skipped, saved settings survive relaunch, and microphone denial leads to the app Settings action. The test types a placeholder key into the simulator and never contacts a provider. It does not verify permission acceptance, hardware capture, or keyboard settings on a physical iPhone.
 
-For a manual keyboard setup check, open the in-app keyboard guide and follow **Open Yapperly Settings**. Check where Settings opens. If it shows the main list, tap Apps → Yapperly → Keyboards. Enable the extension and, if transcript insertion is desired, Allow Full Access. Return to Yapperly and verify the guide remains usable. This does not change microphone permission.
+For a manual keyboard setup check, open the in-app keyboard guide and follow **Open the Settings app**. Check where Settings opens. If it shows the main list, tap Apps → Yapperly → Keyboards. Enable the extension and, if transcript insertion is desired, Allow Full Access. Return to Yapperly and verify the guide remains usable. This does not change microphone permission.
 
 On 12 December 2026, version 0.2.0 (2) passed all 31 core tests and the disposable iOS 26.5 onboarding test. The latter opened Settings, followed Apps → Yapperly → Keyboards, enabled the simulated keyboard, verified Allow Full Access appeared, left it off, and resumed setup. It verified microphone denial and relaunch. The signed app and extension passed signature and provisioning checks. An in-place update from 0.1.0 (1) was confirmed on the paired phone without resetting permissions. Physical keyboard insertion and the Settings destination on hardware remain unverified.
 

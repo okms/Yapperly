@@ -45,7 +45,7 @@ Cleanup sends your transcript to a text model. Choose a Google or compatible cha
 | Custom (OpenAI-compatible batch) | Sends a short preceding snippet in the multipart `prompt` field |
 | Apple On-device | Uses extracted terms locally as contextual hints (`contextualStrings` / `AnalysisContext`); nothing is uploaded |
 
-Speech and cleanup requests omit the built-in app-name hint. First-run setup and Mac Settings display a per-provider cursor-context indicator. On iPhone and iPad, Settings shows how the selected speech provider uses the context under the toggle once it is on. An info button (`ⓘ`) beside the toggle lists provider support.
+Speech and cleanup requests omit the built-in app-name hint. First-run setup and Mac Settings display a per-provider cursor-context indicator. On iPhone and iPad, Settings shows how the selected speech provider uses the context under the toggle once it is on. On iPhone and iPad the **How providers use it** row under the toggle lists provider support; on Mac an info button (`ⓘ`) beside the toggle does.
 
 ## Test your connection
 
