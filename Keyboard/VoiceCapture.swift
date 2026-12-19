@@ -14,8 +14,17 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
   private var watchdog: Task<Void, Never>?
   private var lastFrame: ContinuousClock.Instant?
 
+  /// Keeps the screen from dimming or locking while a take is listening, since the host app's
+  /// idle timer knows nothing about the keyboard. `UIApplication` is unavailable to extensions at
+  /// compile time, so it is reached through its public `sharedApplication` accessor.
+  private static func keepScreenAwake(_ on: Bool) {
+    let application = UIApplication.self.value(forKey: "sharedApplication") as? UIApplication
+    application?.isIdleTimerDisabled = on
+  }
+
   func start(in parent: UIView, onFrame: @escaping (Data) -> Void, onFailure: @escaping (KeyboardNotice) -> Void) {
     stop()
+    Self.keepScreenAwake(true)
     let config = WKWebViewConfiguration()
     config.allowsInlineMediaPlayback = true
     config.allowsPictureInPictureMediaPlayback = false
@@ -54,6 +63,7 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
   }
 
   func stop() {
+    Self.keepScreenAwake(false)
     watchdog?.cancel()
     watchdog = nil
     lastFrame = nil
@@ -128,13 +138,14 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
     <!doctype html><meta http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
     <script>
-    let closed = false, mic, audio, processor;
+    let closed = false, mic, audio, processor, wake;
     const send = value => window.webkit.messageHandlers.pcm.postMessage(value);
     window.finish = () => {
       closed = true;
       if (processor) processor.disconnect();
       mic?.getTracks().forEach(track => track.stop());
       audio?.close();
+      wake?.release?.().catch(() => {});
     };
     function interrupt(reason) {
       if (closed) return;
@@ -142,6 +153,8 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
       send(reason);
     }
     window.addEventListener("pagehide", window.finish);
+    // Best effort: a screen wake lock keeps the display on if the native request is not honored.
+    navigator.wakeLock?.request("screen").then(lock => { wake = lock; if (closed) lock.release(); }, () => {});
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) return interrupt("!unsupported");
       mic = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: false}});

@@ -15,6 +15,7 @@ import YapperCore
   private let translateAction = UIButton(type: .system)
   private let actionRow = UIStackView()
   private var translateTarget: TranslationTarget?
+  private var translateWidth: NSLayoutConstraint?
   /// Swaps the last translated insertion back to the spoken wording.
   private let revertChip = UIButton(type: .system)
   private let revertRow = UIView()
@@ -124,11 +125,9 @@ import YapperCore
     translateAction.accessibilityIdentifier = "voiceTranslate"
     translateAction.maximumContentSizeCategory = .extraExtraLarge
     translateAction.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-    translateAction.isHidden = true
     actionRow.axis = .horizontal
     actionRow.spacing = 8
     actionRow.addArrangedSubview(action)
-    actionRow.addArrangedSubview(translateAction)
 
     keyRow.onInsertText = { [weak self] text in
       guard let self, self.canApplyEditingAction() else { return false }
@@ -172,9 +171,8 @@ import YapperCore
     meterHeight.priority = UILayoutPriority(999)
     let actionHeight = action.heightAnchor.constraint(equalToConstant: 58)
     actionHeight.priority = .defaultHigh
-    // Below required, so the stack view can still collapse the hidden button.
-    let translateWidth = translateAction.widthAnchor.constraint(equalTo: actionRow.widthAnchor, multiplier: 0.38)
-    translateWidth.priority = UILayoutPriority(999)
+    // Active only while the button is in the row, so an idle row is a single full-width button.
+    translateWidth = translateAction.widthAnchor.constraint(equalTo: actionRow.widthAnchor, multiplier: 0.38)
     NSLayoutConstraint.activate([
       height,
       stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
@@ -202,7 +200,6 @@ import YapperCore
       stageStack.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
       meterHeight,
       actionHeight,
-      translateWidth,
       revertChip.topAnchor.constraint(equalTo: revertRow.topAnchor),
       revertChip.bottomAnchor.constraint(equalTo: revertRow.bottomAnchor),
       revertChip.centerXAnchor.constraint(equalTo: revertRow.centerXAnchor),
@@ -690,7 +687,16 @@ import YapperCore
   }
 
   private func showTranslate(_ target: TranslationTarget?) {
-    if translateAction.isHidden == (target != nil) { translateAction.isHidden = target == nil }
+    let shown = translateAction.superview != nil
+    if target == nil, shown {
+      translateWidth?.isActive = false
+      actionRow.removeArrangedSubview(translateAction)
+      translateAction.removeFromSuperview()
+    } else if target != nil, !shown {
+      actionRow.addArrangedSubview(translateAction)
+      translateAction.isHidden = false
+      translateWidth?.isActive = true
+    }
     guard let target, translateTarget != target else { return }
     translateTarget = target
     var config = UIButton.Configuration.filled()
