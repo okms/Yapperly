@@ -1,7 +1,143 @@
-import AVFAudio
+import AVFoundation
 import UIKit
 import WebKit
 import YapperCore
+import os
+
+/// Keeps the display on for the life of a take, from Starting through Translating.
+///
+/// The idle timer belongs to the host app, and iOS ignores `isIdleTimerDisabled` from a keyboard
+/// extension. A web Screen Wake Lock ends at that same switch, so neither kept the screen on.
+/// Video playback is different: the system holds the display on for a playing `AVPlayer` whichever
+/// process owns it. So a take plays a tiny silent film, muted and hidden behind the action button.
+/// The other two requests stay as harmless extras. All of them end with the take.
+@MainActor
+final class ScreenWake {
+  static let log = Logger(subsystem: "org.yapperly.keyboard", category: "wake")
+  private var activity: (any NSObjectProtocol)?
+  private var player: AVQueuePlayer?
+  private var looper: AVPlayerLooper?
+  private var layer: AVPlayerLayer?
+  private var report: Task<Void, Never>?
+
+  /// `UIApplication.shared` is unavailable to extensions at compile time.
+  private static var application: UIApplication? {
+    UIApplication.self.value(forKey: "sharedApplication") as? UIApplication
+  }
+
+  func set(_ on: Bool, behind view: UIView) {
+    guard on != (activity != nil) else { return }
+    if on { start(behind: view) } else { stop() }
+  }
+
+  private func start(behind view: UIView) {
+    activity = ProcessInfo.processInfo.beginActivity(
+      options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled], reason: "Dictation in progress")
+    let application = Self.application
+    application?.isIdleTimerDisabled = true
+    if let film = Self.film() {
+      let player = AVQueuePlayer()
+      player.isMuted = true
+      player.allowsExternalPlayback = false
+      player.preventsDisplaySleepDuringVideoPlayback = true
+      looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: film))
+      let layer = AVPlayerLayer(player: player)
+      layer.frame = CGRect(x: 8, y: 8, width: 2, height: 2)
+      view.layer.insertSublayer(layer, at: 0)
+      player.play()
+      self.player = player
+      self.layer = layer
+    }
+    Self.log.notice("wake on: application \(application != nil), film \(self.player != nil)")
+    // Device-only evidence that the film really plays. Nothing about the take is logged.
+    report = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(3))
+      guard let self, !Task.isCancelled, let player = self.player else { return }
+      let item = player.currentItem
+      let problem = (item?.error ?? self.looper?.error).map { String(describing: $0) } ?? "none"
+      Self.log.notice(
+        """
+        wake film: control \(player.timeControlStatus.rawValue), item \(item?.status.rawValue ?? -1), \
+        loops \(self.looper?.loopCount ?? -1), time \(player.currentTime().seconds), \
+        idle timer off \(Self.application?.isIdleTimerDisabled ?? false), error \(problem, privacy: .public)
+        """)
+    }
+  }
+
+  private func stop() {
+    report?.cancel()
+    report = nil
+    player?.pause()
+    looper?.disableLooping()
+    looper = nil
+    player?.removeAllItems()
+    player = nil
+    layer?.removeFromSuperlayer()
+    layer = nil
+    if let activity { ProcessInfo.processInfo.endActivity(activity) }
+    activity = nil
+    Self.application?.isIdleTimerDisabled = false
+    Self.log.notice("wake off")
+  }
+
+  /// The film has to be a file for `AVPlayer`. It holds no user data.
+  private static func film() -> URL? {
+    guard let data = Data(base64Encoded: filmData) else { return nil }
+    let url = FileManager.default.temporaryDirectory.appending(path: "wake.mp4")
+    if (try? Data(contentsOf: url)) != data {
+      do { try data.write(to: url, options: .atomic) } catch { return nil }
+    }
+    return url
+  }
+
+  /// Thirty seconds of black, 64 by 64 pixels at five frames a second, with no audio track.
+  /// Made with FFmpeg: `ffmpeg -f lavfi -i color=c=black:s=64x64:r=5 -t 30 -c:v libx264
+  /// -profile:v baseline -pix_fmt yuv420p -g 150 -bf 0 -an -map_metadata -1 -fflags +bitexact
+  /// -flags:v +bitexact -bsf:v filter_units=remove_types=6 -movflags +faststart wake.mp4`
+  private static let filmData =
+    """
+    AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAVXbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAdTAAAQAAAQAA\
+    AAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAA\
+    BKZ0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAdTAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAA\
+    AAAAAAAAAAAAAABAAAAAAEAAAABAAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAHUwAAAAAAABAAAAAAQebWRpYQAAACBtZGhk\
+    AAAAAAAAAAAAAAAAAAAoAAAEsABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAADyW1p\
+    bmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAA4lzdGJsAAAAuXN0c2QA\
+    AAAAAAAAAQAAAKlhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAQABIAAAASAAAAAAAAAABDExhdmMgbGlieDI2NAAAAAAA\
+    AAAAAAAAAAAAAAAAAAAAGP//AAAAL2F2Y0MBQsAK/+EAF2dCwArZBCbARAAAAwAEAAADACg8SJkgAQAFaMuDyyAAAAAQcGFzcAAA\
+    AAEAAAABAAAAFGJ0cnQAAAAAAAABlAAAAAAAAAAYc3R0cwAAAAAAAAABAAAAlgAACAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAABxz\
+    dHNjAAAAAAAAAAEAAAABAAAAlgAAAAEAAAJsc3RzegAAAAAAAAAAAAAAlgAAABsAAAAKAAAACwAAAAoAAAAKAAAACgAAAAoAAAAK\
+    AAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAA\
+    CgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAA\
+    AAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoA\
+    AAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAK\
+    AAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAA\
+    CgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAA\
+    AAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoA\
+    AAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAAAoAAAAKAAAACgAAABRzdGNvAAAAAAAAAAEAAAWHAAAAPXVkdGEAAAA1\
+    bWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAIaWxzdAAAAAhmcmVlAAAF9m1kYXQAAAAXZYiEBHyY\
+    oAA2IycnJ1111111111114AAAAAGQZo4CPhGAAAAB0GaVAI+EYAAAAAGQZpgEfCMAAAABkGagBHwjAAAAAZBmqAR8IwAAAAGQZrA\
+    EfCMAAAABkGa4BHwjAAAAAZBmwAR8IwAAAAGQZsgEfCMAAAABkGbQBHwjAAAAAZBm2AR8IwAAAAGQZuAEfCMAAAABkGboBHwjAAA\
+    AAZBm8AR8IwAAAAGQZvgEfCMAAAABkGaABHwjAAAAAZBmiAR8IwAAAAGQZpAEfCMAAAABkGaYBHwjAAAAAZBmoAR8IwAAAAGQZqg\
+    EfCMAAAABkGawBHwjAAAAAZBmuAR8IwAAAAGQZsAEfCMAAAABkGbIBHwjAAAAAZBm0AR8IwAAAAGQZtgEfCMAAAABkGbgBHwjAAA\
+    AAZBm6AR8IwAAAAGQZvAEfCMAAAABkGb4BHwjAAAAAZBmgAR8IwAAAAGQZogEfCMAAAABkGaQBHwjAAAAAZBmmAR8IwAAAAGQZqA\
+    EfCMAAAABkGaoBHwjAAAAAZBmsAR8IwAAAAGQZrgEfCMAAAABkGbABHwjAAAAAZBmyAR8IwAAAAGQZtAEfCMAAAABkGbYBHwjAAA\
+    AAZBm4AR8IwAAAAGQZugEfCMAAAABkGbwBHwjAAAAAZBm+AR8IwAAAAGQZoAEfCMAAAABkGaIBHwjAAAAAZBmkAR8IwAAAAGQZpg\
+    EfCMAAAABkGagBHwjAAAAAZBmqAR8IwAAAAGQZrAEfCMAAAABkGa4BHwjAAAAAZBmwAR8IwAAAAGQZsgEfCMAAAABkGbQBHwjAAA\
+    AAZBm2AR8IwAAAAGQZuAEfCMAAAABkGboBHwjAAAAAZBm8AR8IwAAAAGQZvgEfCMAAAABkGaABHwjAAAAAZBmiAR8IwAAAAGQZpA\
+    EfCMAAAABkGaYBHwjAAAAAZBmoAR8IwAAAAGQZqgEfCMAAAABkGawBHwjAAAAAZBmuAR8IwAAAAGQZsAEfCMAAAABkGbIBHwjAAA\
+    AAZBm0AR8IwAAAAGQZtgEfCMAAAABkGbgBHwjAAAAAZBm6AR8IwAAAAGQZvAEfCMAAAABkGb4BHwjAAAAAZBmgAR8IwAAAAGQZog\
+    EfCMAAAABkGaQBHwjAAAAAZBmmAR8IwAAAAGQZqAEfCMAAAABkGaoBHwjAAAAAZBmsAR8IwAAAAGQZrgEfCMAAAABkGbABHwjAAA\
+    AAZBmyAR8IwAAAAGQZtAEfCMAAAABkGbYBHwjAAAAAZBm4AR8IwAAAAGQZugEfCMAAAABkGbwBHwjAAAAAZBm+AR8IwAAAAGQZoA\
+    EfCMAAAABkGaIBHwjAAAAAZBmkAR8IwAAAAGQZpgEfCMAAAABkGagBHwjAAAAAZBmqAR8IwAAAAGQZrAEfCMAAAABkGa4BHwjAAA\
+    AAZBmwAR8IwAAAAGQZsgEfCMAAAABkGbQBHwjAAAAAZBm2AR8IwAAAAGQZuAEfCMAAAABkGboBHwjAAAAAZBm8AR8IwAAAAGQZvg\
+    EfCMAAAABkGaABHwjAAAAAZBmiAR8IwAAAAGQZpAEfCMAAAABkGaYBHwjAAAAAZBmoAR8IwAAAAGQZqgEfCMAAAABkGawBHwjAAA\
+    AAZBmuAR8IwAAAAGQZsAEfCMAAAABkGbIBHwjAAAAAZBm0AR8IwAAAAGQZtgEfCMAAAABkGbgBHwjAAAAAZBm6AR8IwAAAAGQZvA\
+    EfCMAAAABkGb4BHwjAAAAAZBmgAR8IwAAAAGQZogEfCMAAAABkGaQBHwjAAAAAZBmmAR8IwAAAAGQZqAEfCMAAAABkGaoBHwjAAA\
+    AAZBmsAR8IwAAAAGQZrgEfCMAAAABkGbABHwjAAAAAZBmyAR8IwAAAAGQZtAEfCMAAAABkGbYBHwjAAAAAZBm4AR8IwAAAAGQZug\
+    EfCMAAAABkGbwBHwjAAAAAZBm+AR8IwAAAAGQZoAEfCMAAAABkGaIBHwjAAAAAZBmkAR8IwAAAAGQZpgEfCMAAAABkGagBDwjAAA\
+    AAZBmqA/wjA=
+    """
+}
 
 /// One explicit tap owns one local page. Only audio frames cross the page boundary.
 @available(iOS 26.0, *)
@@ -14,17 +150,8 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
   private var watchdog: Task<Void, Never>?
   private var lastFrame: ContinuousClock.Instant?
 
-  /// Keeps the screen from dimming or locking while a take is listening, since the host app's
-  /// idle timer knows nothing about the keyboard. `UIApplication` is unavailable to extensions at
-  /// compile time, so it is reached through its public `sharedApplication` accessor.
-  private static func keepScreenAwake(_ on: Bool) {
-    let application = UIApplication.self.value(forKey: "sharedApplication") as? UIApplication
-    application?.isIdleTimerDisabled = on
-  }
-
   func start(in parent: UIView, onFrame: @escaping (Data) -> Void, onFailure: @escaping (KeyboardNotice) -> Void) {
     stop()
-    Self.keepScreenAwake(true)
     let config = WKWebViewConfiguration()
     config.allowsInlineMediaPlayback = true
     config.allowsPictureInPictureMediaPlayback = false
@@ -63,7 +190,6 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
   }
 
   func stop() {
-    Self.keepScreenAwake(false)
     watchdog?.cancel()
     watchdog = nil
     lastFrame = nil
@@ -120,6 +246,10 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
     guard payload.utf8.count <= 8192, let bytes = Data(base64Encoded: payload),
       !bytes.isEmpty, bytes.count.isMultiple(of: 2)
     else {
+      if payload.hasPrefix("!wake:"), payload.utf8.count <= 64 {
+        ScreenWake.log.notice("web wake lock: \(String(payload.dropFirst(6)), privacy: .public)")
+        return
+      }
       switch payload {
       case "!permission": fail(.permission)
       case "!unsupported": fail(.unsupported)
@@ -153,8 +283,11 @@ final class VoiceCapture: NSObject, WKUIDelegate, WKNavigationDelegate, WKScript
       send(reason);
     }
     window.addEventListener("pagehide", window.finish);
-    // Best effort: a screen wake lock keeps the display on if the native request is not honored.
-    navigator.wakeLock?.request("screen").then(lock => { wake = lock; if (closed) lock.release(); }, () => {});
+    // Best effort beside the native film in ScreenWake. The outcome is logged, never shown.
+    navigator.wakeLock?.request("screen").then(lock => {
+      wake = lock;
+      if (closed) lock.release(); else send("!wake:held");
+    }, error => { if (!closed) send("!wake:" + error.name); });
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) return interrupt("!unsupported");
       mic = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: false}});

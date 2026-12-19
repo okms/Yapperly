@@ -57,6 +57,7 @@ import YapperCore
   /// Everything a live provider has returned so far, in case the final answer never arrives.
   private var liveText = ""
   private var holding = false
+  private let wake = ScreenWake()
   private var stopCapture: (() -> Void)?
   private var take = KeyboardTake()
   private var takeContext: CursorContext?
@@ -546,6 +547,7 @@ import YapperCore
     handoffObserver = nil
     // A lock or a dismissal must not cost the user what they said.
     if take.id != nil, !hold(), take.id != nil { reset(hasFullAccess ? Bridge.keyboardNotice : nil) }
+    wake.set(false, behind: action)
     HeldTake.changed = nil
     revert = nil
     note = nil
@@ -617,6 +619,7 @@ import YapperCore
         reset(.destination)
       }
     }
+    wake.set(take.id != nil, behind: action)
     let active = current != nil || take.id != nil
     if active && !fastPolling && poll != nil { startPoll() }
     let choices = menu?.choices ?? []
@@ -865,6 +868,7 @@ import YapperCore
     provider = nil
     stopCapture?()
     stopCapture = nil
+    wake.set(false, behind: action)
     revert = nil
     note = nil
   }
