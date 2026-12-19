@@ -109,7 +109,10 @@ enum AccessGuide {
   /// Small, optional setup guidance shown near the main dictation control.
   /// The keyboard is optional. On iOS its enabled state cannot be read by the host app.
   struct ExtrasGuide: View {
+    /// Settings shows permissions and the keyboard guide in separate places.
+    enum Part { case all, permissions, keyboard }
     var showSpeech = false
+    var part = Part.all
     @Environment(\.scenePhase) private var scenePhase
     @State private var microphone = AccessGuide.microphone
     @State private var speech = false
@@ -117,14 +120,18 @@ enum AccessGuide {
 
     var body: some View {
       VStack(alignment: .leading, spacing: 12) {
-        Label("Dictation access", systemImage: "waveform")
-          .font(.subheadline.weight(.semibold))
+        if part == .all {
+          Label("Dictation access", systemImage: "waveform")
+            .font(.subheadline.weight(.semibold))
+        }
 
-        microphoneRow
+        if part != .keyboard {
+          microphoneRow
 
-        if showSpeech { speechRow }
+          if showSpeech { speechRow }
+        }
 
-        keyboardRow
+        if part != .permissions { keyboardRow }
       }
       .buttonStyle(.borderless)
       .task { refreshAccess() }
@@ -259,7 +266,7 @@ enum AccessGuide {
         let name =
           Locale.current.localizedString(forIdentifier: locale.identifier) ?? "your device language"
         Text(
-          "Prepare Apple speech for \(name). This may download a speech model. Change the language under Voice in Yapperly Settings."
+          "Prepare Apple speech for \(name). This may download a speech model. Change the language under Dictation in Yapperly Settings."
         )
         .font(.footnote).foregroundStyle(.secondary)
         Button(preparing ? "Preparing…" : "Prepare keyboard dictation") {

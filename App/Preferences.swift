@@ -2,17 +2,23 @@
 import SwiftUI
 import YapperCore
 
+/// The settings sheet. The root lists each group once, in the order a take flows:
+/// models, how dictation listens, what happens to the text, the keyboard, then permissions.
+/// Everything that belongs to one model (provider, model ID, endpoint and key) is on that
+/// model's page.
 struct Preferences: View {
   let recorder: Recorder
   @State var options: Options
   @Environment(\.dismiss) private var dismiss
   @State private var keys: [String: String] = [:]
   @State private var stored: Set<String> = []
+  @State private var checkedKeys = false
   @State private var message = ""
   @State private var checking = false
   @State private var failed = false
   @State private var showingCursorContextInfo = false
-
+  @State private var keyboardNotice: KeyboardNotice?
+  private static let statusID = "connectionStatus"
 
   private var usesOther: Bool {
     options.route == .compatible || (options.usesTextProvider && options.editor == .compatible)
@@ -25,136 +31,40 @@ struct Preferences: View {
     }
     return list
   }
-  private func name(_ account: String) -> String {
-    switch account {
-    case "google": "Google"
-    case "deepgram": "Deepgram"
-    case "xai": "xAI"
-    case "https://api.openai.com/v1": "OpenAI"
-    default: account
-    }
-  }
+
   var body: some View {
     NavigationStack {
-      Form {
-        Section("Voice") {
-          Picker("Provider", selection: $options.route) {
-            ForEach(Route.allCases, id: \.self) { route in Text(route.label).tag(route) }
-          }
-          DictationLanguages(selection: $options.languageChoices, onDevice: options.route.isLocal)
-          if options.route.isLocal {
-            Text("On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets.")
-              .font(.footnote).foregroundStyle(.secondary)
-            if #available(iOS 26.0, *) {
-              KeyboardSetup(languages: options.languageChoices).id(options.localLanguage)
-            }
-          } else {
-            TextField("Speech model", text: $options.model)
-            ModelBrowser(options: options, model: $options.model) { try key(options.account) }
-          }
-          Label(options.route.cursorContextSupport.badge, systemImage: "text.cursor")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-          Text(options.disclosure).font(.footnote).foregroundStyle(.secondary)
-        }
-        Section("Keys on this device") {
-          if usesOther {
-            TextField("API base (include /v1)", text: $options.base)
-            Text(
-              "Use only a trusted HTTPS endpoint. Custom requests send your endpoint key to this address."
-            ).font(.footnote).foregroundStyle(.secondary)
-          }
-          ForEach(accounts, id: \.self) { account in keyControls(account) }
-        }
-        if #available(iOS 26.0, *), !options.route.isLocal {
-          Section {
-            DisclosureGroup("Keyboard shortcuts") {
-              keyboardShortcuts
-            }
+      ScrollViewReader { proxy in
+        Form {
+          models
+          dictation
+          cursorContext
+          cleanup
+          translation
+          writingRules
+          connection
+          keyboard
+          Section("Access") {
+            ExtrasGuide(showSpeech: options.route.isLocal, part: .permissions)
           }
         }
-        Section("Text") {
-          Toggle("Clean up after dictation", isOn: $options.polish)
-          if #available(iOS 26.0, *) {
-            Toggle("Offer translation on the keyboard", isOn: $options.translate)
-            if options.translate {
-              Picker("Translate to", selection: $options.translationTarget) {
-                ForEach(TranslationTarget.allCases, id: \.self) { Text($0.name).tag($0) }
-              }
-              Text(
-                "While you dictate on the keyboard, a second button finishes and inserts the text in this language. Translation also tidies the wording, with or without cleanup. The text provider’s key is shared with the keyboard through Keychain."
-              ).font(.footnote).foregroundStyle(.secondary)
-            }
-          }
-          if options.usesTextProvider {
-            Picker("Text provider", selection: $options.editor) {
-              Text("Google Gemini").tag(Editor.google)
-              Text("OpenAI compatible").tag(Editor.compatible)
-            }
-            TextModelPicker(options: options, model: $options.textModel) { try key(options.editorAccount) }
-          }
-          if options.polish {
-            TextField("Cleanup instructions", text: $options.instruction, axis: .vertical).lineLimit(3...7)
-            Button("Reset cleanup instructions") { options.instruction = Options().instruction }
-          }
-          if options.usesTextProvider {
-            TextField("Your writing rules (optional)", text: $options.writingRules, axis: .vertical)
-              .lineLimit(1...5)
-            Text(
-              "Added to cleanup and translation, for example “Never use em dashes.” Empty by default."
-            ).font(.footnote).foregroundStyle(.secondary)
-            Text(
-              options.polish
-                ? "The text provider receives your transcript, instructions and writing rules."
-                : "The text provider receives your transcript and writing rules when you choose translation."
-            ).font(.footnote).foregroundStyle(.secondary)
-          }
-          HStack(spacing: 6) {
-            Text("Include cursor context")
-            Button {
-              showingCursorContextInfo = true
-            } label: {
-              Image(systemName: "info.circle")
-                .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Cursor context info")
-            Spacer(minLength: 8)
-            Toggle("Include cursor context", isOn: $options.cursorContext)
-              .labelsHidden()
-          }
-          Text(
-            "Sends a small window of surrounding text around the cursor to providers that support it. Password fields are always skipped."
-          )
-          .font(.footnote)
-          .foregroundStyle(.secondary)
+        .formStyle(.grouped)
+        .disabled(checking)
+        .navigationTitle("Settings")
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+          ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(checking) }
         }
-        Section {
-          Button("Test connection", systemImage: "network") { Task { await check() } }
-          Text(
-            options.route.isLocal
-              ? (options.usesTextProvider
-                ? "Checks on-device speech and sends a sample sentence to your text provider. Charges may apply."
-                : "Checks Speech Recognition access and on-device language support.")
-              : "Tests Live setup or uploads one second of silence. Cleanup and translation use a sample sentence if enabled. Provider charges may apply."
-          ).font(.footnote).foregroundStyle(.secondary)
-          if checking { ProgressView() }
-          if !message.isEmpty {
-            Text(message).foregroundStyle(failed ? Color.red : Color.secondary)
-          }
+        .onChange(of: message) {
+          // A failed Save or test reports here, which can be below the visible rows.
+          guard failed, !message.isEmpty else { return }
+          withAnimation { proxy.scrollTo(Self.statusID, anchor: .center) }
         }
-        Section("Access") { ExtrasGuide(showSpeech: options.route.isLocal) }
-      }
-      .formStyle(.grouped)
-      .autocorrectionDisabled()
-      .textInputAutocapitalization(.never)
-      .disabled(checking)
-      .navigationTitle("Settings")
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(checking) }
       }
     }
+    // Applied to the stack so the pushed pages inherit them too.
+    .autocorrectionDisabled()
+    .textInputAutocapitalization(.never)
     .onAppear { refresh() }
     .sheet(isPresented: $showingCursorContextInfo) {
       CursorContextInfoSheet()
@@ -166,59 +76,235 @@ struct Preferences: View {
       refresh()
     }
   }
-  @ViewBuilder private func keyControls(_ account: String) -> some View {
-    let provider = name(account)
-    let saved = stored.contains(account)
-    let label: String = saved ? "Replace saved \(provider) key" : "\(provider) API key"
-    SecureField(label, text: Binding(get: { keys[account] ?? "" }, set: { keys[account] = $0 }))
-    if saved {
-      Button("Forget \(provider) key", role: .destructive) { remove(account) }
+
+  // MARK: Root sections
+
+  private var models: some View {
+    Section {
+      NavigationLink {
+        SpeechModelPage(
+          options: $options, keys: $keys, stored: $stored, message: $message, failed: $failed,
+          read: { try key($0) }, forget: { remove($0) })
+      } label: {
+        SettingSummary(title: "Speech model", detail: speechSummary, warning: speechWarning)
+      }
+      .accessibilityIdentifier("speechModelSettings")
+      if options.usesTextProvider {
+        NavigationLink {
+          TextModelPage(
+            options: $options, keys: $keys, stored: $stored, message: $message, failed: $failed,
+            read: { try key($0) }, forget: { remove($0) })
+        } label: {
+          SettingSummary(title: "Text model", detail: textSummary, warning: textWarning)
+        }
+        .accessibilityIdentifier("textModelSettings")
+      } else {
+        SettingSummary(title: "Text model", detail: textIdle)
+          .accessibilityElement(children: .combine)
+          .accessibilityIdentifier("textModelSettings")
+      }
+    } header: {
+      Text("Models")
+    } footer: {
+      Text(options.disclosure)
     }
   }
 
-  private var shortcutSettings: [Options] {
-    options.optionalKeyboardRoutes.compactMap { route in
-      var candidate = options
-      candidate.route = route
-      guard (try? route.resolve(candidate.model)) != nil else { return nil }
-      return candidate
+  private var speechSummary: String {
+    if options.route.isLocal { return options.route.label }
+    let model = options.model.trimmingCharacters(in: .whitespacesAndNewlines)
+    return options.route.label + " · " + (model.isEmpty ? "No model chosen" : model)
+  }
+  private var speechWarning: String? {
+    guard !options.route.isLocal else { return nil }
+    guard let account = try? options.account else { return "Endpoint address needed" }
+    return needsKey(account) ? "API key needed" : nil
+  }
+  private var textSummary: String {
+    let model = options.textModel.trimmingCharacters(in: .whitespacesAndNewlines)
+    return options.editor.label + " · " + (model.isEmpty ? "No model chosen" : model)
+  }
+  private var textWarning: String? {
+    guard let account = try? options.editorAccount else { return "Endpoint address needed" }
+    return needsKey(account) ? "API key needed" : nil
+  }
+  private var textIdle: String {
+    if #available(iOS 26.0, *) {
+      return "Not in use. Turn on cleanup or keyboard translation to choose one."
+    }
+    return "Not in use. Turn on cleanup to choose one."
+  }
+  private func needsKey(_ account: String) -> Bool {
+    checkedKeys && !stored.contains(account) && (keys[account] ?? "").isEmpty
+  }
+
+  private var dictation: some View {
+    Section("Dictation") {
+      DictationLanguages(selection: $options.languageChoices, onDevice: options.route.isLocal)
     }
   }
 
-  @ViewBuilder private var keyboardShortcuts: some View {
-    let saved = shortcutSettings.filter { candidate in
-      guard let account = try? candidate.account else { return false }
-      return stored.contains(account)
+  private var cursorContext: some View {
+    Section {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 6) {
+          Text("Include cursor context")
+          Button {
+            showingCursorContextInfo = true
+          } label: {
+            Image(systemName: "info.circle")
+              .foregroundStyle(.secondary)
+          }
+          .buttonStyle(.borderless)
+          .accessibilityLabel("Cursor context info")
+          Spacer(minLength: 8)
+          Toggle("Include cursor context", isOn: $options.cursorContext)
+            .labelsHidden()
+        }
+        if options.cursorContext {
+          Label(options.route.cursorContextSupport.summary, systemImage: "text.cursor")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
+      }
+    } header: {
+      Text("Cursor context")
+    } footer: {
+      Text(
+        "Sends a small window of surrounding text around the cursor to providers that support it. Password fields are always skipped."
+      )
     }
-    Text("Tap the model on the keyboard to switch before recording. Your current provider includes Live and batch where available.")
-      .font(.footnote).foregroundStyle(.secondary)
-    if saved.isEmpty {
-      Text("Save a key for another provider to add more shortcuts.")
-        .font(.footnote).foregroundStyle(.secondary)
-    } else {
-      Text("Each switch shares that provider’s saved key with the keyboard through Keychain. Only the provider selected on the keyboard receives your recording.")
-        .font(.footnote).foregroundStyle(.secondary)
-      ForEach(saved, id: \.route) { candidate in
-        Toggle(isOn: Binding(
-          get: { options.hasKeyboardShortcut(candidate.route) },
-          set: { options.setKeyboardShortcut(candidate.route, enabled: $0) }
-        )) {
-          VStack(alignment: .leading) {
-            Text(candidate.route.label)
-            Text(candidate.model).font(.caption).foregroundStyle(.secondary)
-            if candidate.route == .compatible {
-              Text(candidate.base).font(.caption).foregroundStyle(.secondary)
-            }
+  }
+
+  private var cleanup: some View {
+    Section {
+      Toggle("Clean up after dictation", isOn: $options.polish)
+      if options.polish {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Instructions").font(.caption).foregroundStyle(.secondary)
+          TextField("Cleanup instructions", text: $options.instruction, axis: .vertical)
+            .lineLimit(3...7)
+        }
+        Button("Reset instructions") { options.instruction = Options().instruction }
+          .disabled(options.instruction == Options().instruction)
+      }
+    } header: {
+      Text("Cleanup")
+    } footer: {
+      Text(
+        options.polish
+          ? "Your text model edits each finished transcript with these instructions. Direct keyboard dictation skips cleanup."
+          : "A text model edits each finished transcript, for example to fix punctuation and spoken corrections. Direct keyboard dictation skips cleanup."
+      )
+    }
+  }
+
+  @ViewBuilder private var translation: some View {
+    if #available(iOS 26.0, *) {
+      Section {
+        Toggle("Offer translation on the keyboard", isOn: $options.translate)
+        if options.translate {
+          Picker("Translate to", selection: $options.translationTarget) {
+            ForEach(TranslationTarget.allCases, id: \.self) { Text($0.name).tag($0) }
           }
         }
+      } header: {
+        Text("Translation")
+      } footer: {
+        Text(
+          "While you dictate on the keyboard, a second button finishes and inserts the text in the language you choose. Translation also tidies the wording, with or without cleanup. The text provider’s key is shared with the keyboard through Keychain."
+        )
       }
     }
   }
 
+  @ViewBuilder private var writingRules: some View {
+    if options.usesTextProvider {
+      Section {
+        TextField("Your writing rules (optional)", text: $options.writingRules, axis: .vertical)
+          .lineLimit(1...5)
+      } header: {
+        Text("Writing rules")
+      } footer: {
+        Text(
+          "Added to cleanup and translation, for example “Never use em dashes.” Empty by default. "
+            + (options.polish
+              ? "The text provider receives your transcript, instructions and writing rules."
+              : "The text provider receives your transcript and writing rules when you choose translation.")
+        )
+      }
+    }
+  }
+
+  private var connection: some View {
+    Section {
+      Button("Test connection", systemImage: "network") { Task { await check() } }
+      Text(
+        options.route.isLocal
+          ? (options.usesTextProvider
+            ? "Checks on-device speech and sends a sample sentence to your text provider. Charges may apply."
+            : "Checks Speech Recognition access and on-device language support.")
+          : "Tests Live setup or uploads one second of silence. Cleanup and translation use a sample sentence if enabled. Provider charges may apply."
+      ).font(.footnote).foregroundStyle(.secondary)
+        .id(Self.statusID)
+      if checking { ProgressView() }
+      if !message.isEmpty {
+        Text(message).foregroundStyle(failed ? Color.red : Color.secondary)
+      }
+    }
+  }
+
+  private var keyboard: some View {
+    Section {
+      if #available(iOS 26.0, *) {
+        if options.route.isLocal {
+          KeyboardSetup(languages: options.languageChoices).id(options.localLanguage)
+        } else {
+          NavigationLink {
+            KeyboardModelsPage(options: $options, stored: $stored)
+          } label: {
+            SettingSummary(title: "Models on the keyboard", detail: keyboardModelsSummary)
+          }
+          .accessibilityIdentifier("keyboardModelsSettings")
+        }
+      }
+      NavigationLink {
+        Form { ExtrasGuide(part: .keyboard) }
+          .formStyle(.grouped)
+          .navigationTitle("Keyboard setup")
+          .navigationBarTitleDisplayMode(.inline)
+      } label: {
+        SettingSummary(
+          title: "Keyboard setup",
+          detail: keyboardNotice.map { "Last keyboard status: " + $0.localizedDescription }
+            ?? "Turn on the Yapperly keyboard and Full Access.")
+      }
+      .accessibilityIdentifier("keyboardSetupGuide")
+    } header: {
+      Text("Keyboard")
+    }
+  }
+
+  private var keyboardModelsSummary: String {
+    let extra = options.keyboardCandidates.filter { candidate in
+      guard let account = try? candidate.account, stored.contains(account) else { return false }
+      return options.hasKeyboardShortcut(candidate.route)
+    }.count
+    switch extra {
+    case 0: return "Your current provider only"
+    case 1: return "Your current provider and 1 more model"
+    default: return "Your current provider and \(extra) more models"
+    }
+  }
+
+  // MARK: Actions
+
   private func refresh() {
     var candidates = Set(accounts)
-    candidates.formUnion(shortcutSettings.compactMap { try? $0.account })
+    candidates.formUnion(options.keyboardCandidates.compactMap { try? $0.account })
     stored = candidates.filter { Vault.contains($0) }
+    checkedKeys = true
+    keyboardNotice = Bridge.keyboardNotice
   }
   private func remove(_ account: String) {
     do {
@@ -316,6 +402,275 @@ struct Preferences: View {
       failed = true
       message = error.localizedDescription
     }
+  }
+}
+
+extension Editor {
+  fileprivate var label: String { self == .google ? "Google Gemini" : "OpenAI compatible" }
+}
+
+extension Options {
+  /// Other providers' routes that the keyboard's model switcher could offer.
+  fileprivate var keyboardCandidates: [Options] {
+    optionalKeyboardRoutes.compactMap { route in
+      var candidate = self
+      candidate.route = route
+      guard (try? route.resolve(candidate.model)) != nil else { return nil }
+      return candidate
+    }
+  }
+}
+
+/// A row that names a group of settings and shows its current choice underneath.
+private struct SettingSummary: View {
+  let title: String
+  let detail: String
+  var warning: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(title)
+      Text(detail).font(.footnote).foregroundStyle(.secondary)
+      if let warning {
+        Label {
+          Text(warning)
+        } icon: {
+          Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        }
+        .font(.footnote)
+      }
+    }
+  }
+}
+
+/// A text field with its name above it, so the name stays visible once the field is filled.
+private struct NamedField<Field: View>: View {
+  let name: String
+  let field: Field
+
+  init(name: String, @ViewBuilder field: () -> Field) {
+    self.name = name
+    self.field = field()
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(name).font(.caption).foregroundStyle(.secondary)
+      field
+    }
+  }
+}
+
+/// Provider, model, endpoint and key for speech.
+private struct SpeechModelPage: View {
+  @Binding var options: Options
+  @Binding var keys: [String: String]
+  @Binding var stored: Set<String>
+  @Binding var message: String
+  @Binding var failed: Bool
+  let read: (String) throws -> String
+  let forget: (String) -> Void
+
+  private var account: String? { options.route.isLocal ? nil : try? options.account }
+  /// Only the audio sentence of the disclosure. The root shows the complete text.
+  private var audio: String {
+    var speech = options
+    speech.polish = false
+    speech.translate = false
+    speech.cursorContext = false
+    return speech.disclosure
+  }
+
+  var body: some View {
+    Form {
+      Section {
+        Picker("Provider", selection: $options.route) {
+          ForEach(Route.allCases, id: \.self) { route in Text(route.label).tag(route) }
+        }
+        if !options.route.isLocal {
+          NamedField(name: "Model") { TextField("Speech model", text: $options.model) }
+          ModelBrowser(options: options, model: $options.model) { try read(options.account) }
+        }
+      } footer: {
+        Text(
+          options.route.isLocal
+            ? "On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets."
+            : audio)
+      }
+      ProviderAccess(
+        account: account, endpoint: options.route == .compatible,
+        shared: options.usesTextProvider && account != nil && (try? options.editorAccount) == account
+          ? "Also used for the text model." : nil,
+        options: $options, keys: $keys, stored: $stored, message: $message, failed: $failed,
+        forget: forget)
+    }
+    .formStyle(.grouped)
+    .navigationTitle("Speech model")
+    .navigationBarTitleDisplayMode(.inline)
+  }
+}
+
+/// Provider, model, endpoint and key for cleanup and keyboard translation.
+private struct TextModelPage: View {
+  @Binding var options: Options
+  @Binding var keys: [String: String]
+  @Binding var stored: Set<String>
+  @Binding var message: String
+  @Binding var failed: Bool
+  let read: (String) throws -> String
+  let forget: (String) -> Void
+
+  private var account: String? { try? options.editorAccount }
+  private var use: String {
+    switch (options.polish, options.translate) {
+    case (true, true): "Used for cleanup and keyboard translation."
+    case (false, true): "Used for keyboard translation."
+    default: "Used for cleanup."
+    }
+  }
+
+  var body: some View {
+    Form {
+      Section {
+        Picker("Provider", selection: $options.editor) {
+          Text(Editor.google.label).tag(Editor.google)
+          Text(Editor.compatible.label).tag(Editor.compatible)
+        }
+        TextModelPicker(options: options, model: $options.textModel) {
+          try read(options.editorAccount)
+        }
+      } footer: {
+        Text(use)
+      }
+      ProviderAccess(
+        account: account, endpoint: options.editor == .compatible,
+        shared: !options.route.isLocal && account != nil && (try? options.account) == account
+          ? "Also used for the speech model." : nil,
+        options: $options, keys: $keys, stored: $stored, message: $message, failed: $failed,
+        forget: forget)
+    }
+    .formStyle(.grouped)
+    .navigationTitle("Text model")
+    .navigationBarTitleDisplayMode(.inline)
+  }
+}
+
+/// The endpoint and key of the provider chosen on a model page.
+private struct ProviderAccess: View {
+  let account: String?
+  let endpoint: Bool
+  let shared: String?
+  @Binding var options: Options
+  @Binding var keys: [String: String]
+  @Binding var stored: Set<String>
+  @Binding var message: String
+  @Binding var failed: Bool
+  let forget: (String) -> Void
+
+  private func name(_ account: String) -> String {
+    switch account {
+    case "google": "Google"
+    case "deepgram": "Deepgram"
+    case "xai": "xAI"
+    case "https://api.openai.com/v1": "OpenAI"
+    default: account
+    }
+  }
+
+  var body: some View {
+    if endpoint {
+      Section {
+        TextField("API base (include /v1)", text: $options.base)
+          .keyboardType(.URL)
+      } header: {
+        Text("Endpoint")
+      } footer: {
+        Text(
+          "Use only a trusted HTTPS endpoint. Custom requests send your endpoint key to this address. Custom speech and text use the same address."
+        )
+      }
+    }
+    if let account {
+      let provider = name(account)
+      let saved = stored.contains(account)
+      Section {
+        SecureField(
+          saved ? "Replace saved \(provider) key" : "\(provider) API key",
+          text: Binding(get: { keys[account] ?? "" }, set: { keys[account] = $0 }))
+        if saved {
+          Button("Forget \(provider) key", role: .destructive) { forget(account) }
+        }
+        if failed, !message.isEmpty {
+          Text(message).foregroundStyle(.red)
+        }
+      } header: {
+        Text("Key on this device")
+      } footer: {
+        if let shared { Text(shared) }
+      }
+    }
+  }
+}
+
+/// Which other saved providers the keyboard's model switcher offers.
+private struct KeyboardModelsPage: View {
+  @Binding var options: Options
+  @Binding var stored: Set<String>
+
+  private var saved: [Options] {
+    options.keyboardCandidates.filter { candidate in
+      guard let account = try? candidate.account else { return false }
+      return stored.contains(account)
+    }
+  }
+  private var included: String {
+    Route.allCases.filter { $0.provider == options.route.provider }.map(\.label)
+      .joined(separator: ", ")
+  }
+
+  var body: some View {
+    Form {
+      Section {
+        LabeledContent(included, value: "Included")
+      } header: {
+        Text("Your provider")
+      } footer: {
+        Text(
+          "Tap the model on the keyboard to switch before recording. Your current provider includes Live and batch where available."
+        )
+      }
+      Section {
+        if saved.isEmpty {
+          Text(
+            "No other provider has a saved key. To add one, choose it under Speech model, save its key, then switch back."
+          )
+          .foregroundStyle(.secondary)
+        }
+        ForEach(saved, id: \.route) { candidate in
+          Toggle(isOn: Binding(
+            get: { options.hasKeyboardShortcut(candidate.route) },
+            set: { options.setKeyboardShortcut(candidate.route, enabled: $0) }
+          )) {
+            VStack(alignment: .leading) {
+              Text(candidate.route.label)
+              Text(candidate.model).font(.caption).foregroundStyle(.secondary)
+              if candidate.route == .compatible {
+                Text(candidate.base).font(.caption).foregroundStyle(.secondary)
+              }
+            }
+          }
+        }
+      } header: {
+        Text("Other providers")
+      } footer: {
+        Text(
+          "Each switch shares that provider’s saved key with the keyboard through Keychain. Only the provider selected on the keyboard receives your recording."
+        )
+      }
+    }
+    .formStyle(.grouped)
+    .navigationTitle("Models on the keyboard")
+    .navigationBarTitleDisplayMode(.inline)
   }
 }
 
@@ -482,7 +837,7 @@ struct TextModelPicker: View {
     Group {
       if catalog != nil {
         Picker(
-          "Text model",
+          "Model",
           selection: Binding(
             get: { manual ? Self.other : model },
             set: { choice in
@@ -496,7 +851,9 @@ struct TextModelPicker: View {
         .accessibilityIdentifier("textModelPicker")
       }
       if catalog == nil || manual {
-        TextField("Text model", text: $model).accessibilityIdentifier("textModelField")
+        NamedField(name: catalog == nil ? "Model" : "Other model ID") {
+          TextField("Text model", text: $model).accessibilityIdentifier("textModelField")
+        }
       }
       if let catalog, catalog.preferred.count != catalog.all.count {
         Toggle("Show all models", isOn: $showAll)
