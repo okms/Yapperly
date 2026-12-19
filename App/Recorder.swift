@@ -622,7 +622,7 @@ final class Recorder {
           meterState.history.append(rms: rms)
           self.notifyWaveform()
         }
-        capture = try await mic.startAsync { rms in
+        capture = try await mic.startAsync(voiceIsolation: config.voiceIsolation) { rms in
           coalescer.push(rms)
         }
         guard flow.started(id) else {

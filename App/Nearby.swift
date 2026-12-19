@@ -188,7 +188,7 @@ final class NearbyLink: NSObject, ObservableObject {
   }
 
   #if os(iOS)
-  func beginRemoteRecording() {
+  func beginRemoteRecording(voiceIsolation: Bool) {
     guard let connection = activeConnection else {
       status = "Connect to your Mac before starting the remote microphone."
       return
@@ -214,7 +214,7 @@ final class NearbyLink: NSObject, ObservableObject {
         return
       }
       do {
-        let frames = try microphone.start()
+        let frames = try microphone.start(voiceIsolation: voiceIsolation)
         recording = true
         status = "Remote microphone is listening."
         for try await frame in frames {
@@ -481,7 +481,9 @@ struct NearbyView: View {
             .font(.footnote).foregroundStyle(.secondary)
           HStack {
             Button(link.recording ? "Finish remote recording" : "Start remote microphone") {
-              link.recording ? link.finishRemoteRecording() : link.beginRemoteRecording()
+              link.recording
+                ? link.finishRemoteRecording()
+                : link.beginRemoteRecording(voiceIsolation: recorder.options.voiceIsolation)
             }.buttonStyle(.borderedProminent).disabled(link.connected.isEmpty)
             if link.recording {
               Button("Cancel", role: .destructive) { link.cancelRecording() }.buttonStyle(.bordered)

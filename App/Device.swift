@@ -115,14 +115,27 @@ enum Vault {
   private final class AudioQueueContext: @unchecked Sendable {
     let sink: AsyncThrowingStream<Frame, Error>.Continuation
     let onLevel: @Sendable (Float) -> Void
+    let isolation: VoiceIsolationPipe?
     private let draining = OSAllocatedUnfairLock(initialState: false)
 
     init(
       sink: AsyncThrowingStream<Frame, Error>.Continuation,
+      isolation: VoiceIsolationPipe?,
       onLevel: @escaping @Sendable (Float) -> Void
     ) {
       self.sink = sink
+      self.isolation = isolation
       self.onLevel = onLevel
+    }
+
+    /// Isolated audio leaves in frames no longer than the microphone's own.
+    func deliver(_ pcm: Data) {
+      for frame in VoiceIsolationPipe.frames(pcm, limit: Int(Microphone.bufferByteSize)) {
+        onLevel(frame.level)
+        if case .dropped = sink.yield(frame) {
+          sink.finish(throwing: Problem("Network too slow for live dictation."))
+        }
+      }
     }
 
     var isDraining: Bool { draining.withLock { $0 } }
@@ -140,7 +153,10 @@ enum Vault {
     guard let inUserData else { return }
     let ctx = Unmanaged<AudioQueueContext>.fromOpaque(inUserData).takeUnretainedValue()
     let byteSize = Int(inBuffer.pointee.mAudioDataByteSize)
-    if byteSize >= 2 {
+    if byteSize >= 2, let isolation = ctx.isolation {
+      let pcm = Data(bytes: inBuffer.pointee.mAudioData, count: byteSize / 2 * 2)
+      ctx.deliver(isolation.process(pcm))
+    } else if byteSize >= 2 {
       let sampleCount = byteSize / 2
       let pcm = Data(bytes: inBuffer.pointee.mAudioData, count: sampleCount * 2)
       let samples = inBuffer.pointee.mAudioData.assumingMemoryBound(to: Int16.self)
@@ -158,20 +174,20 @@ enum Vault {
   @MainActor
   final class Microphone {
     private static let bufferCount = 3
-    private static let bufferByteSize: UInt32 = 640  // 20 ms at 16 kHz mono Int16
+    fileprivate nonisolated static let bufferByteSize: UInt32 = 640  // 20 ms at 16 kHz mono Int16
 
     private var queue: AudioQueueRef?
     private var contextRef: Unmanaged<AudioQueueContext>?
     private var pipe: AsyncThrowingStream<Frame, Error>.Continuation?
 
-    func startAsync(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) async throws
-      -> AsyncThrowingStream<Frame, Error>
-    {
-      try start(onLevel: onLevel)
+    func startAsync(
+      voiceIsolation: Bool, onLevel: @escaping @Sendable (Float) -> Void = { _ in }
+    ) async throws -> AsyncThrowingStream<Frame, Error> {
+      try start(voiceIsolation: voiceIsolation, onLevel: onLevel)
     }
 
-    func start(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) throws
-      -> AsyncThrowingStream<Frame, Error>
+    func start(voiceIsolation: Bool, onLevel: @escaping @Sendable (Float) -> Void = { _ in })
+      throws -> AsyncThrowingStream<Frame, Error>
     {
       stop()
       var format = AudioStreamBasicDescription(
@@ -187,7 +203,10 @@ enum Vault {
       )
       let (frames, sink) = AsyncThrowingStream<Frame, Error>.makeStream(
         bufferingPolicy: .bufferingOldest(400))
-      let context = AudioQueueContext(sink: sink, onLevel: onLevel)
+      // The isolator loads beside the capture, so the microphone opens as fast as before.
+      let context = AudioQueueContext(
+        sink: sink, isolation: voiceIsolation ? VoiceIsolationPipe.loading() : nil,
+        onLevel: onLevel)
       let box = Unmanaged.passRetained(context)
 
       var newQueue: AudioQueueRef?
@@ -254,6 +273,10 @@ enum Vault {
         queue = nil
       }
       if let box = contextRef {
+        // The stop above was synchronous, so the voice still inside the isolator follows
+        // the last captured frame.
+        let context = box.takeUnretainedValue()
+        if let isolation = context.isolation { context.deliver(isolation.finish()) }
         box.release()
         contextRef = nil
       }
@@ -266,59 +289,60 @@ enum Vault {
   final class Microphone {
     private var engine: AVAudioEngine?
     private var pipe: AsyncThrowingStream<Frame, Error>.Continuation?
+    private var isolation: VoiceIsolationPipe?
     private nonisolated static let audioQueue = DispatchQueue(
       label: "yapperly.audio.session", qos: .userInteractive)
     private struct StartedEngine: @unchecked Sendable {
       let engine: AVAudioEngine
       let frames: AsyncThrowingStream<Frame, Error>
       let sink: AsyncThrowingStream<Frame, Error>.Continuation
+      let isolation: VoiceIsolationPipe?
     }
 
-    func start(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) throws
-      -> AsyncThrowingStream<Frame, Error>
+    func start(voiceIsolation: Bool, onLevel: @escaping @Sendable (Float) -> Void = { _ in })
+      throws -> AsyncThrowingStream<Frame, Error>
     {
-      let preferredOrder = AudioInput.order
-      let (engine, frames, sink) = try Self.makeEngine(
-        preferredOrder: preferredOrder, onLevel: onLevel)
-      self.engine = engine
-      pipe = sink
-      return frames
+      let started = try Self.makeEngine(
+        preferredOrder: AudioInput.order, voiceIsolation: voiceIsolation, onLevel: onLevel)
+      engine = started.engine
+      pipe = started.sink
+      isolation = started.isolation
+      return started.frames
     }
 
     /// Configures AVAudioSession and starts AVAudioEngine off the main thread on iOS so UI
     /// animations stay fluid and Live WebSocket handshakes can overlap with microphone startup.
-    func startAsync(onLevel: @escaping @Sendable (Float) -> Void = { _ in }) async throws
-      -> AsyncThrowingStream<Frame, Error>
-    {
+    func startAsync(
+      voiceIsolation: Bool, onLevel: @escaping @Sendable (Float) -> Void = { _ in }
+    ) async throws -> AsyncThrowingStream<Frame, Error> {
       let preferredOrder = AudioInput.order
       let started: StartedEngine =
         try await withCheckedThrowingContinuation { continuation in
           Self.audioQueue.async {
             do {
-              let (engine, frames, sink) = try Self.makeEngine(
-                preferredOrder: preferredOrder, onLevel: onLevel)
               continuation.resume(
-                returning: StartedEngine(engine: engine, frames: frames, sink: sink))
+                returning: try Self.makeEngine(
+                  preferredOrder: preferredOrder, voiceIsolation: voiceIsolation,
+                  onLevel: onLevel))
             } catch {
               continuation.resume(throwing: error)
             }
           }
         }
       if Task.isCancelled {
-        Self.teardown(engine: started.engine, sink: started.sink)
+        Self.teardown(engine: started.engine, sink: started.sink, isolation: nil)
         throw CancellationError()
       }
       self.engine = started.engine
       self.pipe = started.sink
+      isolation = started.isolation
       return started.frames
     }
 
     private nonisolated static func makeEngine(
-      preferredOrder: [String], onLevel: @escaping @Sendable (Float) -> Void
-    ) throws -> (
-      AVAudioEngine, AsyncThrowingStream<Frame, Error>,
-      AsyncThrowingStream<Frame, Error>.Continuation
-    ) {
+      preferredOrder: [String], voiceIsolation: Bool,
+      onLevel: @escaping @Sendable (Float) -> Void
+    ) throws -> StartedEngine {
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.record, mode: .measurement, options: [.allowBluetoothHFP])
       // Set preferred input and IO buffer duration BEFORE setActive(true) to avoid a second route reconfiguration.
@@ -338,14 +362,18 @@ enum Vault {
       let resampler = try Resampler(format)
       let (frames, sink) = AsyncThrowingStream<Frame, Error>.makeStream(
         bufferingPolicy: .bufferingOldest(400))
-      Self.attach(input, format, resampler, sink, onLevel)
+      // The isolator loads beside the session, so the microphone opens as fast as before. It
+      // works on the converted audio and leaves the session and the engine as they were.
+      let isolation = voiceIsolation ? VoiceIsolationPipe.loading() : nil
+      Self.attach(input, format, resampler, isolation, sink, onLevel)
       engine.prepare()
       try engine.start()
-      return (engine, frames, sink)
+      return StartedEngine(engine: engine, frames: frames, sink: sink, isolation: isolation)
     }
 
     private nonisolated static func attach(
       _ input: AVAudioInputNode, _ format: AVAudioFormat, _ resampler: Resampler,
+      _ isolation: VoiceIsolationPipe?,
       _ sink: AsyncThrowingStream<Frame, Error>.Continuation,
       _ onLevel: @escaping @Sendable (Float) -> Void
     ) {
@@ -353,19 +381,37 @@ enum Vault {
       input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
         do {
           let frame = try resampler.convert(buffer)
-          if !frame.pcm.isEmpty { onLevel(frame.level) }
-          if case .dropped = sink.yield(frame) {
-            sink.finish(throwing: Problem("Network too slow for live dictation."))
+          guard let isolation else {
+            if !frame.pcm.isEmpty { onLevel(frame.level) }
+            if case .dropped = sink.yield(frame) {
+              sink.finish(throwing: Problem("Network too slow for live dictation."))
+            }
+            return
+          }
+          // Isolated audio leaves in frames no longer than this one.
+          let ready = isolation.process(frame.pcm)
+          for isolated in VoiceIsolationPipe.frames(ready, limit: max(640, frame.pcm.count)) {
+            onLevel(isolated.level)
+            if case .dropped = sink.yield(isolated) {
+              sink.finish(throwing: Problem("Network too slow for live dictation."))
+            }
           }
         } catch { sink.finish(throwing: error) }
       }
     }
 
     private nonisolated static func teardown(
-      engine: AVAudioEngine?, sink: AsyncThrowingStream<Frame, Error>.Continuation?
+      engine: AVAudioEngine?, sink: AsyncThrowingStream<Frame, Error>.Continuation?,
+      isolation: VoiceIsolationPipe?
     ) {
       engine?.stop()
       engine?.inputNode.removeTap(onBus: 0)
+      // The voice still inside the isolator follows the last captured frame.
+      if let isolation, let sink {
+        for frame in VoiceIsolationPipe.frames(isolation.finish(), limit: 1_280) {
+          sink.yield(frame)
+        }
+      }
       sink?.finish()
       Self.audioQueue.async {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -375,10 +421,12 @@ enum Vault {
     func stop() {
       let activeEngine = engine
       let activeSink = pipe
+      let activeIsolation = isolation
       engine = nil
       pipe = nil
+      isolation = nil
       guard activeEngine != nil || activeSink != nil else { return }
-      Self.teardown(engine: activeEngine, sink: activeSink)
+      Self.teardown(engine: activeEngine, sink: activeSink, isolation: activeIsolation)
     }
   }
 #endif
