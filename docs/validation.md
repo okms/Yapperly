@@ -31,6 +31,8 @@ On iOS 26 or later, enable Full Access and prepare a supported language. In an e
 
 Keyboard translation has core tests for settings, request shape, the take phases and the restore rule. On a physical iPhone, still check: the second button appears only while listening and only after **Offer translation on the keyboard** is saved with a text key; a Norwegian take inserts once in English for both Live and Batch; Cancel during **Translating…** inserts nothing; a failed translation (offline, wrong text model) inserts the spoken text with a notice; **Original** restores a multi-sentence take in Notes, Messages and a web text field; and after moving the cursor it copies the original instead of editing the field.
 
+On a physical iPhone with a short Auto-Lock time (30 seconds), also check that the idle keyboard shows Dictate at full width with translation on, and that the screen does not dim during a take longer than Auto-Lock and dims again after it ends.
+
 ## Onboarding checks
 
 `Scripts/test-onboarding.sh` runs the first-use path on a disposable simulator. It checks that setup can be skipped, saved settings survive relaunch, and microphone denial leads to the app Settings action. The test types a placeholder key into the simulator and never contacts a provider. It does not verify permission acceptance, hardware capture, or keyboard settings on a physical iPhone.
