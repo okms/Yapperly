@@ -10,6 +10,7 @@ struct Preferences: View {
   let recorder: Recorder
   @State var options: Options
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var keys: [String: String] = [:]
   @State private var stored: Set<String> = []
   @State private var checkedKeys = false
@@ -53,6 +54,8 @@ struct Preferences: View {
       .formStyle(.grouped)
       .disabled(checking)
       .navigationTitle("Settings")
+      // A sheet with Cancel and Save. The inline title also leaves room for the notice below.
+      .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(checking) }
@@ -128,17 +131,16 @@ struct Preferences: View {
       options: $options, keys: $keys, stored: $stored, problem: $keyProblem,
       read: { try key($0) }, forget: { remove($0) })
   }
-  /// Shown under the toggle that has just made a text model necessary, because the
-  /// Models section is usually off screen by then.
-  @ViewBuilder private var textModelReminder: some View {
-    if let textWarning {
-      NavigationLink {
-        textModelPage
-      } label: {
-        Attention(text: "Text model: " + textWarning)
-      }
-      .accessibilityIdentifier("textModelReminder")
+  /// Repeated under each toggle that uses the text model, so who receives the transcript
+  /// and what is still missing are visible where the choice is made. The Models section is
+  /// usually off screen by then.
+  private var textModelReminder: some View {
+    NavigationLink {
+      textModelPage
+    } label: {
+      SettingSummary(title: "Text model", detail: textSummary, warning: textWarning)
     }
+    .accessibilityIdentifier("textModelReminder")
   }
 
   private var speechSummary: String {
@@ -188,8 +190,16 @@ struct Preferences: View {
         VStack(alignment: .leading, spacing: 3) {
           Text("Include cursor context")
           if options.cursorContext {
-            Text(options.route.cursorContextSupport.summary)
-              .font(.footnote).foregroundStyle(.secondary)
+            Group {
+              Text("Speech: " + options.route.cursorContextSupport.summary)
+              if options.polish {
+                Text("Cleanup: your text model receives the surrounding text.")
+              }
+              if options.translate {
+                Text("Keyboard translation: never included.")
+              }
+            }
+            .font(.footnote).foregroundStyle(.secondary)
           }
         }
       }
@@ -214,7 +224,7 @@ struct Preferences: View {
         VStack(alignment: .leading, spacing: 4) {
           Text("Instructions").font(.caption).foregroundStyle(.secondary)
           TextField("Cleanup instructions", text: $options.instruction, axis: .vertical)
-            .lineLimit(3...7)
+            .lineLimit(typeSize.isAccessibilitySize ? 3...24 : 3...7)
         }
         Button("Reset instructions") { options.instruction = Options().instruction }
           .disabled(options.instruction == Options().instruction)
@@ -253,8 +263,9 @@ struct Preferences: View {
   @ViewBuilder private var writingRules: some View {
     if options.usesTextProvider {
       Section {
-        TextField("Your writing rules (optional)", text: $options.writingRules, axis: .vertical)
-          .lineLimit(1...5)
+        TextField("Optional", text: $options.writingRules, axis: .vertical)
+          .lineLimit(typeSize.isAccessibilitySize ? 1...12 : 1...5)
+          .accessibilityLabel("Your writing rules")
       } header: {
         Text("Writing rules")
       } footer: {
@@ -294,7 +305,7 @@ struct Preferences: View {
             .id(options.localLanguage)
         } else {
           NavigationLink {
-            KeyboardModelsPage(options: $options, stored: $stored)
+            KeyboardModelsPage(options: $options, stored: $stored, warning: speechWarning)
           } label: {
             SettingSummary(title: "Models on the keyboard", detail: keyboardModelsSummary)
           }
@@ -475,16 +486,21 @@ extension Options {
     return speech.disclosure
   }
   /// The disclosure without its audio sentence, for the text model page.
-  /// The root shows the complete text.
+  /// The root shows the complete text. Only cleanup receives cursor context, so the
+  /// sentence about it is kept for cleanup and replaced for translation.
   fileprivate var textDisclosure: String {
+    var text = self
+    if !polish { text.cursorContext = false }
     var speech = self
     speech.polish = false
     speech.translate = false
     speech.cursorContext = false
-    let all = disclosure
+    let all = text.disclosure
     let audio = speech.disclosure
     guard all.hasPrefix(audio), all.count > audio.count else { return all }
-    return String(all.dropFirst(audio.count)).trimmingCharacters(in: .whitespaces)
+    var rest = String(all.dropFirst(audio.count)).trimmingCharacters(in: .whitespaces)
+    if cursorContext && translate { rest += " Keyboard translation never includes cursor context." }
+    return rest
   }
 
   /// Other providers' routes that the keyboard's model switcher could offer.
@@ -700,6 +716,8 @@ private struct ProviderAccess: View {
 private struct KeyboardModelsPage: View {
   @Binding var options: Options
   @Binding var stored: Set<String>
+  /// What the current speech model still lacks. It cannot change while this page is open.
+  let warning: String?
 
   private var saved: [Options] {
     options.keyboardCandidates.filter { candidate in
@@ -716,8 +734,9 @@ private struct KeyboardModelsPage: View {
     Form {
       Section {
         Text(included)
+        if let warning { Attention(text: warning) }
       } header: {
-        Text("Always available")
+        Text("Current speech provider")
       } footer: {
         Text(
           "Tap the model on the keyboard to switch before recording. Your current provider includes Live and batch where available."
@@ -867,7 +886,9 @@ private struct LanguageList: View {
         }
       }
       .navigationTitle("Dictation languages")
-      .searchable(text: $search, prompt: "Find a language")
+      .searchable(
+        text: $search, placement: .navigationBarDrawer(displayMode: .always),
+        prompt: "Find a language")
       .toolbar {
         ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
       }
@@ -935,7 +956,7 @@ struct TextModelPicker: View {
     Group {
       if catalog != nil {
         Picker(
-          "Model",
+          "Selected model",
           selection: Binding(
             get: { manual ? Self.other : model },
             set: { choice in
@@ -967,14 +988,26 @@ struct TextModelPicker: View {
       if loading { ProgressView("Loading models…") }
       if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
       else if catalog == nil && !loading {
-        Text("Add the key to list the models it can use. You can also type a model ID.")
-          .font(.footnote).foregroundStyle(.secondary)
+        Text(
+          hasKey
+            ? "Tap Load models to list what this key can use, or type a model ID."
+            : "Add the key to list the models it can use. You can also type a model ID."
+        )
+        .font(.footnote).foregroundStyle(.secondary)
       } else if let catalog, catalog.all.isEmpty {
         Text("The provider returned no models. Type a model ID.")
           .font(.footnote).foregroundStyle(.secondary)
       }
     }
     .task(id: loadID) { await load() }
+    .onChange(of: hasKey) {
+      // A list fetched with a key that is gone no longer describes what can be used.
+      guard !hasKey else { return }
+      catalog = nil
+      manual = false
+      showAll = false
+      problem = nil
+    }
   }
 
   private func load() async {

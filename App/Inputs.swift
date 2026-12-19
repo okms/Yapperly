@@ -86,7 +86,7 @@ struct AudioInput: Identifiable, Sendable {
   /// the switch writes nothing but its binding.
   struct VoiceIsolationRows: View {
     static let note =
-      "Keeps your voice and removes background sound on this device before anything is sent. The app uses Apple’s sound isolation. The Yapperly keyboard uses Apple’s voice processing, which reduces steady noise and echo. This is separate from Mic Mode in Control Center, which only you can choose. Audio goes to the same provider as before."
+      "Keeps your voice and reduces background sound on this device before the audio is transcribed. The app uses Apple’s sound isolation and the Yapperly keyboard uses Apple’s voice processing. It does not change where audio goes and is separate from Mic Mode in Control Center."
 
     @Binding var isOn: Bool
     var showsNote = true
