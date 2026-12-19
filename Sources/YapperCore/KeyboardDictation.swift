@@ -80,7 +80,73 @@ public struct KeyboardTake: Sendable {
     return text
   }
 
+  /// What a take that has stopped listening still owes, for whoever outlives its keyboard.
+  public struct Detached: Sendable, Equatable {
+    public let document: UUID
+    /// Translation was chosen at Finish and has not started yet.
+    public let translate: Bool
+
+    public init(document: UUID, translate: Bool) {
+      self.document = document
+      self.translate = translate
+    }
+  }
+
+  /// Hands over a take whose request is already running and returns this take to idle.
+  /// Nil while nothing has been sent, so the caller decides what happens to it.
+  public mutating func detach(id: UUID) -> Detached? {
+    guard self.id == id, let document, phase == .transcribing || phase == .translating else { return nil }
+    defer { cancel() }
+    return Detached(document: document, translate: translate && phase == .transcribing)
+  }
+
   public mutating func cancel() { self = Self() }
+}
+
+/// A finished take whose keyboard went away or whose field changed. The text lives in memory
+/// only and is never inserted unasked: a tap inserts it in the document it was spoken into,
+/// and anywhere else it can only be copied.
+public struct KeyboardSalvage: Sendable, Equatable {
+  public enum Offer: Sendable, Equatable {
+    case working
+    case insert(String)
+    case copy(String)
+    case retry
+  }
+
+  /// How long an unclaimed result is kept, counted from the interruption.
+  public static let lifetime: TimeInterval = 3600
+  public let document: UUID
+  private let started: Date
+  private var text: String?
+  private var failed = false
+
+  public init(document: UUID, now: Date = Date()) {
+    self.document = document
+    started = now
+  }
+
+  /// Records how the request ended. A missing or blank result uses `fallback`, such as the
+  /// words a live provider had already returned, and otherwise counts as a failure.
+  public mutating func resolve(_ result: String?, fallback: String? = nil) {
+    text = [result, fallback].compactMap { $0 }
+      .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    failed = text == nil
+  }
+
+  /// Returns a failed take to working. False when there is nothing to retry.
+  public mutating func retry() -> Bool {
+    guard failed else { return false }
+    failed = false
+    return true
+  }
+
+  /// Nil once the result has expired.
+  public func offer(in document: UUID, now: Date = Date()) -> Offer? {
+    guard now.timeIntervalSince(started) < Self.lifetime else { return nil }
+    if let text { return document == self.document ? .insert(text) : .copy(text) }
+    return failed ? .retry : .working
+  }
 }
 
 /// Only a fixed code may cross the app boundary, even for errors from system frameworks.

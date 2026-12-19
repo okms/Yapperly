@@ -48,6 +48,15 @@ import YapperCore
   private var poll: Task<Void, Never>?
   private var fastPolling = false
   private var work: Task<Void, Never>?
+  /// The provider request of the current take. It can outlive this keyboard view, see `hold`.
+  private var request: Task<String, Error>?
+  /// Transcribes the stored audio again. Nil for a streamed take, whose audio is not kept.
+  private var transcribe: (@Sendable () async throws -> String)?
+  /// What was said, while its translation runs.
+  private var spoken: String?
+  /// Everything a live provider has returned so far, in case the final answer never arrives.
+  private var liveText = ""
+  private var holding = false
   private var stopCapture: (() -> Void)?
   private var take = KeyboardTake()
   private var takeContext: CursorContext?
@@ -514,7 +523,9 @@ import YapperCore
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
-    if hasFullAccess { message = Bridge.keyboardNotice?.errorDescription }
+    if hasFullAccess { message = HeldTake.current == nil ? Bridge.keyboardNotice?.errorDescription : nil }
+    HeldTake.changed = { [weak self] in self?.heldChanged() }
+    HeldTake.current?.resume()
     handoffObserver = Bridge.HandoffObserver { [weak self] in
       guard let self else { return }
       Task { @MainActor in
@@ -533,7 +544,9 @@ import YapperCore
     poll = nil
     fastPolling = false
     handoffObserver = nil
-    if take.id != nil { reset(hasFullAccess ? Bridge.keyboardNotice : nil) }
+    // A lock or a dismissal must not cost the user what they said.
+    if take.id != nil, !hold(), take.id != nil { reset(hasFullAccess ? Bridge.keyboardNotice : nil) }
+    HeldTake.changed = nil
     revert = nil
     note = nil
     current = nil
@@ -596,9 +609,13 @@ import YapperCore
     current = access ? Bridge.read() : nil
     let menu = access && current == nil ? Bridge.keyboardMenu : nil
     displayedRevision = menu?.revision
-    if take.id != nil && (!access || revision != displayedRevision
-      || take.document != textDocumentProxy.documentIdentifier || current != nil) {
-      reset(.destination)
+    if take.id != nil, !holding {
+      if !access || revision != displayedRevision || current != nil {
+        reset(.destination)
+      } else if take.document != textDocumentProxy.documentIdentifier, !hold(), take.id != nil {
+        // Nothing was captured yet, so there is nothing to keep.
+        reset(.destination)
+      }
     }
     let active = current != nil || take.id != nil
     if active && !fastPolling && poll != nil { startPoll() }
@@ -649,6 +666,17 @@ import YapperCore
       case .failed:
         show("Dismiss", "xmark", job.text)
       }
+    } else if let offer = heldOffer() {
+      switch offer {
+      case .working:
+        show("Transcribing…", "waveform", "Finishing the take that was interrupted", enabled: false, dismissible: true)
+      case .insert(let text):
+        show("Insert", "text.cursor", text, dismissible: true)
+      case .copy(let text):
+        show("Copy", "doc.on.doc", text, dismissible: true)
+      case .retry:
+        show("Try again", "arrow.clockwise", "The interrupted take was not transcribed.", dismissible: true)
+      }
     } else if #available(iOS 26.0, *) {
       let detail = route.map { route in
         route.isLocal ? "Transcribes on this device" : (route.isLive ? "Streams as you speak" : "Sends when you finish")
@@ -676,9 +704,41 @@ import YapperCore
       case .failed: Bridge.clear()
       default: break
       }
+    } else if let offer = heldOffer() {
+      accept(offer)
     } else if #available(iOS 26.0, *) {
       start()
     }
+    refresh()
+  }
+
+  /// The result of a take that outlived its keyboard or its field, if it is still worth offering.
+  private func heldOffer() -> KeyboardSalvage.Offer? {
+    guard let held = HeldTake.current else { return nil }
+    if let offer = held.salvage.offer(in: textDocumentProxy.documentIdentifier) { return offer }
+    held.discard()
+    return nil
+  }
+
+  /// Only a tap puts a held result anywhere: into the document it was spoken into, or onto the
+  /// clipboard from any other field.
+  private func accept(_ offer: KeyboardSalvage.Offer) {
+    switch offer {
+    case .working: break
+    case .insert(let text):
+      guard canApplyEditingAction() else { return }
+      insert(text)
+      HeldTake.current?.discard()
+    case .copy(let text):
+      UIPasteboard.general.string = text
+      HeldTake.current?.discard()
+      note = "Copied. Paste it where it belongs."
+    case .retry: HeldTake.current?.retry()
+    }
+  }
+
+  private func heldChanged() {
+    if HeldTake.current == nil, hasFullAccess { message = Bridge.keyboardNotice?.errorDescription }
     refresh()
   }
 
@@ -766,7 +826,10 @@ import YapperCore
   }
 
   @objc private func discard() {
-    if take.id != nil || current == nil { reset() }
+    if take.id != nil || current == nil {
+      if take.id == nil { HeldTake.current?.discard() }
+      reset()
+    }
     else if let job = current, let fresh = Bridge.read(), fresh.id == job.id, fresh.action == job.action {
       if job.action == .recording { send(.cancel, job.id) }
       if job.action == .deliver { Bridge.invalidateDelivery(job.id) }
@@ -775,6 +838,16 @@ import YapperCore
   }
 
   private func reset(_ reason: KeyboardNotice? = nil) {
+    request?.cancel()
+    liveInput?.finish(throwing: CancellationError())
+    release()
+    if hasFullAccess { Bridge.keyboardNotice = reason }
+    message = reason?.errorDescription
+  }
+
+  /// Returns the keyboard to idle. A running request is left alone: `reset` cancels it first,
+  /// `hold` hands it on.
+  private func release() {
     take.cancel()
     takeContext = nil
     batchFilter = PauseFilter()
@@ -784,15 +857,69 @@ import YapperCore
     deadline = nil
     work?.cancel()
     work = nil
-    liveInput?.finish(throwing: CancellationError())
+    request = nil
+    transcribe = nil
+    spoken = nil
+    liveText = ""
     liveInput = nil
     provider = nil
     stopCapture?()
     stopCapture = nil
-    if hasFullAccess { Bridge.keyboardNotice = reason }
-    message = reason?.errorDescription
     revert = nil
     note = nil
+  }
+
+  /// Keeps a take whose keyboard went away or whose field changed. Listening ends, what was
+  /// captured is transcribed, and the result is offered later instead of being inserted or lost.
+  /// False when there is nothing to keep.
+  private func hold() -> Bool {
+    guard #available(iOS 26.0, *), !holding, hasFullAccess, let id = take.id else { return false }
+    holding = true
+    defer { holding = false }
+    if take.phase == .listening { finish(id) }
+    guard take.id == id, let request, let detached = take.detach(id: id) else { return false }
+    var translator: KeyboardTranslator?
+    if detached.translate { translator = try? Bridge.keyboardTranslator() }
+    // A long take is worth more than the translation: any failure keeps what was said.
+    let polish: @Sendable (String) async -> String = { [translator] spoken in
+      guard let translator, !spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        let translated = try? await translator.translate(spoken)
+      else { return spoken }
+      return translated
+    }
+    let running = Task<String, Error> {
+      let text = try await withTaskCancellationHandler { try await request.value } onCancel: { request.cancel() }
+      return await polish(text)
+    }
+    var rerun: (@Sendable () async throws -> String)?
+    if let transcribe {
+      rerun = {
+        let text = try await transcribe()
+        return await polish(text)
+      }
+    }
+    HeldTake.hold(
+      document: detached.document, running: running, rerun: rerun,
+      fallback: spoken ?? (liveText.isEmpty ? nil : liveText))
+    release()
+    message = nil
+    return true
+  }
+
+  /// Waits for the take's request without owning it, so `hold` can hand the request on.
+  private func follow(_ job: Task<String, Error>, id: UUID, failure: KeyboardNotice) {
+    request = job
+    work = Task { [weak self] in
+      do {
+        let text = try await job.value
+        guard !Task.isCancelled else { return }
+        self?.deliver(text, id: id)
+      } catch {
+        guard !Task.isCancelled, let self, self.take.id == id else { return }
+        self.reset(error as? KeyboardNotice ?? failure)
+        self.refresh()
+      }
+    }
   }
 
   @available(iOS 26.0, *)
@@ -816,33 +943,29 @@ import YapperCore
     let (frames, sink) = AsyncThrowingStream<Data, Error>.makeStream(
       bufferingPolicy: .bufferingOldest(256))
     liveInput = sink
-    work = Task { [weak self] in
-      do {
-        try Task.checkCancellation()
-        let socket = try Client.live(provider.options.route, key: provider.key)
-        let (updates, updateSink) = AsyncStream<Transcript>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let listener = Task { [weak self] in
-          for await transcript in updates {
-            guard let self, !Task.isCancelled, self.take.id == id else { return }
-            self.take.preview(transcript, id: id)
-            self.displayPreview(self.take.previewText)
-          }
-        }
-        defer {
-          updateSink.finish()
-          listener.cancel()
-        }
-        let result = try await provider.stream(frames, using: socket, context: context) { update in
-          updateSink.yield(update)
-        }
-        self?.deliver(result, id: id)
-      } catch {
-        if self?.take.id == id {
-          self?.reset(error as? KeyboardNotice ?? .providerFailed)
-          self?.refresh()
+    let job = Task<String, Error> { [weak self] in
+      try Task.checkCancellation()
+      let socket = try Client.live(provider.options.route, key: provider.key)
+      let (updates, updateSink) = AsyncStream<Transcript>.makeStream(bufferingPolicy: .bufferingNewest(1))
+      let listener = Task { [weak self] in
+        for await transcript in updates {
+          guard let self, !Task.isCancelled, self.take.id == id else { return }
+          self.take.preview(transcript, id: id)
+          self.liveText = [transcript.text, transcript.draft]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+          self.displayPreview(self.take.previewText)
         }
       }
+      defer {
+        updateSink.finish()
+        listener.cancel()
+      }
+      return try await provider.stream(frames, using: socket, context: context) { update in
+        updateSink.yield(update)
+      }
     }
+    follow(job, id: id, failure: .providerFailed)
   }
 
   @available(iOS 26.0, *)
@@ -954,24 +1077,15 @@ import YapperCore
       guard take.id == id else { return }
       Bridge.keyboardNotice = .transcribing
       let context = takeContext
-      work = Task { [weak self] in
-        do {
-          let text: String
-          if provider.requiresSpeechAssets {
-            text = try await KeyboardSpeech.transcribe(
-              pcm, locale: Self.locale(provider), context: context)
-          } else {
-            text = try await provider.batch(pcm, trimSilence: false, context: context)
-          }
-          self?.deliver(text, id: id)
-        } catch {
-          let fallback: KeyboardNotice = provider.requiresSpeechAssets ? .recognition : .providerFailed
-          if self?.take.id == id {
-            self?.reset(error as? KeyboardNotice ?? fallback)
-            self?.refresh()
-          }
-        }
+      let local = provider.requiresSpeechAssets
+      let locale = Self.locale(provider)
+      // The audio stays in this closure, in memory, so an interrupted request can run again.
+      let run: @Sendable () async throws -> String = {
+        if local { return try await KeyboardSpeech.transcribe(pcm, locale: locale, context: context) }
+        return try await provider.batch(pcm, trimSilence: false, context: context)
       }
+      transcribe = run
+      follow(Task { try await run() }, id: id, failure: local ? .recognition : .providerFailed)
     } catch {
       reset(.audio)
       refresh()
@@ -994,8 +1108,12 @@ import YapperCore
     Bridge.keyboardNotice = .translating
     refresh()
     guard take.id == id else { return }
+    self.spoken = spoken
+    transcribe = nil
+    let job = Task<String, Error> { try await translator.translate(spoken) }
+    request = job
     work = Task { [weak self] in
-      let translated = try? await translator.translate(spoken)
+      let translated = try? await job.value
       guard !Task.isCancelled else { return }
       if let translated {
         self?.complete(translated, id: id, translatedFrom: spoken, target: translator.target)
@@ -1011,6 +1129,17 @@ import YapperCore
   ) {
     guard take.id == id else { return }
     let document = textDocumentProxy.documentIdentifier
+    if let origin = take.document, origin != document,
+      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    {
+      // The field changed while the request ran. The words are kept for it, never put elsewhere.
+      HeldTake.keep(text, document: origin)
+      release()
+      if hasFullAccess { Bridge.keyboardNotice = nil }
+      message = nil
+      refresh()
+      return
+    }
     guard let result = take.complete(text, id: id, document: document) else {
       reset(.noSpeech)
       refresh()
@@ -1020,6 +1149,10 @@ import YapperCore
     takeContext = nil
     provider = nil
     work = nil
+    request = nil
+    transcribe = nil
+    self.spoken = nil
+    liveText = ""
     Bridge.keyboardNotice = nil
     let before = textDocumentProxy.documentContextBeforeInput
     let inserted = KeyboardText.dictation(result, before: before)
@@ -1035,6 +1168,101 @@ import YapperCore
       note = "Translation failed. Inserted as spoken."
     }
     refresh()
+  }
+}
+
+/// A take that outlived its keyboard view or its text field. iOS may build a new controller each
+/// time the keyboard appears, so the request and its result live here, once per extension
+/// process and in memory only. Nothing is written to shared preferences or the status file
+/// beyond the usual fixed status code.
+@MainActor final class HeldTake {
+  static private(set) var current: HeldTake?
+  /// Set by the visible keyboard, to redraw when a held take changes.
+  static var changed: (() -> Void)?
+
+  private(set) var salvage: KeyboardSalvage
+  private var running: Task<String, Error>?
+  private var watcher: Task<Void, Never>?
+  private let rerun: (@Sendable () async throws -> String)?
+  private let fallback: String?
+
+  private init(document: UUID, rerun: (@Sendable () async throws -> String)?, fallback: String?) {
+    salvage = KeyboardSalvage(document: document)
+    self.rerun = rerun
+    self.fallback = fallback
+  }
+
+  static func hold(
+    document: UUID, running: Task<String, Error>, rerun: (@Sendable () async throws -> String)?,
+    fallback: String?
+  ) {
+    current?.discard()
+    let held = HeldTake(document: document, rerun: rerun, fallback: fallback)
+    current = held
+    held.watch(running)
+  }
+
+  /// A result that is already final but may not go into the current document.
+  static func keep(_ text: String, document: UUID) {
+    current?.discard()
+    let held = HeldTake(document: document, rerun: nil, fallback: nil)
+    held.salvage.resolve(text)
+    current = held
+  }
+
+  private func watch(_ job: Task<String, Error>) {
+    running = job
+    let watcher = Task { [weak self] in
+      let result = try? await job.value
+      guard let self, !Task.isCancelled, HeldTake.current === self else { return }
+      self.running = nil
+      self.salvage.resolve(result, fallback: self.fallback)
+      if self.salvage.offer(in: self.salvage.document) == .retry {
+        // Without stored audio there is nothing to try again.
+        if self.rerun == nil { HeldTake.current = nil }
+        Bridge.keyboardNotice = .providerFailed
+      } else {
+        Bridge.keyboardNotice = nil
+      }
+      HeldTake.changed?()
+    }
+    self.watcher = watcher
+    let done = DispatchSemaphore(value: 0)
+    Task {
+      await watcher.value
+      done.signal()
+    }
+    Self.stayAwake(until: done)
+  }
+
+  /// Asks iOS for time to finish after the keyboard is gone. The system decides how much.
+  /// The block runs off the main thread and holds the grant until the request ends or expires.
+  private nonisolated static func stayAwake(until done: DispatchSemaphore) {
+    ProcessInfo.processInfo.performExpiringActivity(withReason: "Finish dictation") { expired in
+      if expired { done.signal() } else { done.wait() }
+    }
+  }
+
+  /// Runs a failed request again when the keyboard is back, since a suspended extension
+  /// usually loses its connection.
+  func resume() {
+    if salvage.offer(in: salvage.document) == .retry { retry() }
+  }
+
+  func retry() {
+    guard let rerun, salvage.retry() else { return }
+    Bridge.keyboardNotice = .transcribing
+    watch(Task { try await rerun() })
+    HeldTake.changed?()
+  }
+
+  func discard() {
+    watcher?.cancel()
+    running?.cancel()
+    if HeldTake.current === self {
+      HeldTake.current = nil
+      Bridge.keyboardNotice = nil
+    }
   }
 }
 
