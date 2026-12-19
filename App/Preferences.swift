@@ -211,16 +211,13 @@ struct Preferences: View {
 
   private var cursorContext: some View {
     Section {
-      Toggle(isOn: $options.cursorContext) {
+      Toggle("Include cursor context", isOn: $options.cursorContext)
+      // In a row of their own, so the switch stays beside its title at large text sizes.
+      if options.cursorContext, !cursorContextNotes.isEmpty {
         VStack(alignment: .leading, spacing: 3) {
-          Text("Include cursor context")
-          if options.cursorContext {
-            Group {
-              ForEach(cursorContextNotes, id: \.self) { Text($0) }
-            }
-            .font(.footnote).foregroundStyle(.secondary)
-          }
+          ForEach(cursorContextNotes, id: \.self) { Text($0) }
         }
+        .font(.footnote).foregroundStyle(.secondary)
       }
       Button("How providers use it", systemImage: "info.circle") {
         showingCursorContextInfo = true
@@ -356,13 +353,21 @@ struct Preferences: View {
     guard options.translate else {
       return "Turning this on shares your text provider’s key with the keyboard through Keychain."
     }
-    let enable = " and save to enable keyboard translation."
-    if let textMissing {
-      return "Add your text provider’s " + textMissing.noun + enable
-        + " The key will be shared with the keyboard through Keychain."
+    // Without a usable speech model the keyboard is given nothing at all, so both models
+    // are prerequisites. One key can serve both.
+    var needs = [String]()
+    if textMissing == .key, speechMissing == .key,
+      (try? options.account) == (try? options.editorAccount)
+    {
+      needs.append("the API key that your speech and text models share")
+    } else {
+      if let textMissing { needs.append("your text provider’s " + textMissing.noun) }
+      if let speechMissing { needs.append("your speech provider’s " + speechMissing.noun) }
     }
-    // Without a usable speech model the keyboard is given nothing at all.
-    if let speechMissing { return "Add your speech provider’s " + speechMissing.noun + enable }
+    if !needs.isEmpty {
+      return "Add " + needs.joined(separator: " and ")
+        + " and save to enable keyboard translation. Saving then shares your text provider’s key with the keyboard through Keychain."
+    }
     // Present tense only for what the keyboard already holds: translation is published and
     // this draft would publish the same text provider with the same key.
     if translationPublished, let account = try? options.editorAccount,
@@ -400,7 +405,7 @@ struct Preferences: View {
     let skipped = "The " + preset.name + " writing preset skips cleanup"
     return options.translate
       ? translation + " " + skipped + "."
-      : skipped + ", so nothing is sent to the text provider."
+      : skipped + ", so these rules aren’t sent during dictation."
   }
 
   private var connection: some View {
@@ -411,14 +416,27 @@ struct Preferences: View {
         Text(message).foregroundStyle(failed ? Color.red : Color.secondary)
       }
     } footer: {
-      Text(
-        options.route.isLocal
-          ? (options.usesTextProvider
-            ? "Checks on-device speech and sends a sample sentence to your text provider. Charges may apply."
-            : "Checks Speech Recognition access and on-device language support.")
-          : "Tests Live setup or uploads one second of silence. Cleanup and translation use a sample sentence if enabled. Provider charges may apply."
-      )
+      Text(connectionNote)
     }
+  }
+  /// The check runs on the draft as entered. It does not apply a writing preset, so the
+  /// cleanup check sends the instructions shown here even while a preset replaces them.
+  private var connectionNote: String {
+    var note =
+      options.route.isLocal
+      ? "Checks Speech Recognition access and on-device language support."
+      : options.route.isLive ? "Tests Live setup." : "Uploads one second of silence."
+    if options.polish && options.translate {
+      note +=
+        " Cleanup and translation each send a sample sentence and any writing rules to your text provider. The cleanup check also sends the instructions entered here, whatever writing preset is active."
+    } else if options.polish {
+      note +=
+        " Cleanup sends a sample sentence, the instructions entered here and any writing rules to your text provider, whatever writing preset is active."
+    } else if options.translate {
+      note += " Translation sends a sample sentence and any writing rules to your text provider."
+    }
+    if !options.route.isLocal || options.usesTextProvider { note += " Provider charges may apply." }
+    return note
   }
 
   private var keyboard: some View {
@@ -1145,7 +1163,10 @@ struct TextModelPicker: View {
               if choice == Self.other { manual = true } else { manual = false; model = choice }
             })
         ) {
-          ForEach(choices, id: \.self) { Text($0).tag($0) }
+          // A saved ID stays selectable even when the provider's list does not have it.
+          ForEach(choices, id: \.self) { id in
+            Text(catalog?.all.contains(id) == false ? id + " (not in catalog)" : id).tag(id)
+          }
           Text("Other…").tag(Self.other)
         }
         .accessibilityIdentifier("textModelPicker")
@@ -1174,13 +1195,17 @@ struct TextModelPicker: View {
           needsEndpoint
             ? "Enter a valid HTTPS endpoint above to add its API key. You can also type a model ID."
             : hasKey
-              ? "Tap Load models to list what this key can use, or type a model ID."
-              : "Add the key to list the models it can use. You can also type a model ID."
+              ? "Tap Load models to browse your provider’s catalog, or type a model ID."
+              : "Add the key to browse your provider’s catalog. You can also type a model ID."
         )
         .font(.footnote).foregroundStyle(.secondary)
-      } else if let catalog, catalog.all.isEmpty {
-        Text("The provider returned no models. Type a model ID.")
-          .font(.footnote).foregroundStyle(.secondary)
+      } else if let catalog, !loading {
+        Text(
+          catalog.all.isEmpty
+            ? "The provider returned no models. Type a model ID."
+            : "The list is your provider’s catalog. Access and suitability for text can vary."
+        )
+        .font(.footnote).foregroundStyle(.secondary)
       }
     }
     .task(id: loadID) { await load() }
@@ -1269,7 +1294,7 @@ private struct Catalog: View {
         }
         if results != nil || scope == .recommended {
           let matches = catalog.matches(scope, query: query)
-          Section("\(matches.count) models") {
+          Section(matches.count == 1 ? "1 model" : "\(matches.count) models") {
             if matches.isEmpty {
               Text(
                 query.isEmpty

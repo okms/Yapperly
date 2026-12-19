@@ -49,7 +49,7 @@ Speech and cleanup requests omit the built-in app-name hint. First-run setup and
 
 ## Test your connection
 
-The connection test opens a Live session or sends one second of silence. With cleanup or keyboard translation enabled, it also submits a sample sentence for each. Provider charges may apply.
+The connection test opens a Live session or sends one second of silence. With cleanup or keyboard translation enabled, it also submits a sample sentence for each, together with any writing rules. The cleanup check sends the instructions entered in Settings even while a writing preset replaces them or skips cleanup. Provider charges may apply.
 
 ## Additional source workflows
 

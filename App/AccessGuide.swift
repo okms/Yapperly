@@ -230,7 +230,7 @@ enum AccessGuide {
         )
         .font(.caption).foregroundStyle(.secondary)
         Text(
-          "On iOS 26 or later, hold the globe key and choose Yapperly. Tap Dictate, speak, then tap Finish and insert. On earlier versions, start in Yapperly or use Shortcuts."
+          "On iOS 26 or later, hold the globe key and choose Yapperly. Tap Dictate and speak, then tap Finish and insert. With keyboard translation on, tap Finish for your own wording or the language button for a translation. On earlier versions, start in Yapperly or use Shortcuts."
         )
         .font(.subheadline).padding(.top, 6)
         if let notice {
