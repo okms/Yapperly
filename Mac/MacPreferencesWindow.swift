@@ -80,6 +80,9 @@
     private let disclosureLabel = makeMacLabel(
       "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
 
+    private let isolationCheck = NSButton(
+      checkboxWithTitle: "Voice isolation", target: nil, action: nil)
+
     // Keys controls
     private let baseContainer = NSStackView()
     private let baseField = NSTextField()
@@ -283,6 +286,14 @@
       stack.addArrangedSubview(modelRow)
       modelRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
       stack.addArrangedSubview(disclosureLabel)
+
+      isolationCheck.target = self
+      isolationCheck.action = #selector(voiceIsolationChanged)
+      stack.addArrangedSubview(isolationCheck)
+      stack.addArrangedSubview(
+        makeMacLabel(
+          "Keeps your voice and removes background sound on this Mac before dictation is sent, using Apple’s sound isolation. This is separate from the Mic Mode that macOS offers during calls. Meeting recordings keep the unprocessed microphone. Audio goes to the same provider as before.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
       addSeparator(to: stack)
 
@@ -597,6 +608,7 @@
       contextBadgeLabel.stringValue = contextSupport.badge
       contextBadgeLabel.toolTip = contextSupport.summary
       contextCheck.state = options.cursorContext ? .on : .off
+      isolationCheck.state = options.voiceIsolation ? .on : .off
 
       baseContainer.isHidden = !usesOther
       if baseField.stringValue != options.base { baseField.stringValue = options.base }
@@ -757,6 +769,12 @@
 
     @objc private func cursorContextChanged() {
       options.cursorContext = contextCheck.state == .on
+      message = ""
+      refreshUI()
+    }
+
+    @objc private func voiceIsolationChanged() {
+      options.voiceIsolation = isolationCheck.state == .on
       message = ""
       refreshUI()
     }

@@ -82,6 +82,21 @@ struct AudioInput: Identifiable, Sendable {
 }
 
 #if os(iOS)
+  /// The voice isolation switch for Settings. Rows only, so Settings chooses the section, and
+  /// the switch writes nothing but its binding.
+  struct VoiceIsolationRows: View {
+    static let note =
+      "Keeps your voice and removes background sound on this device before anything is sent. The app uses Apple’s sound isolation. The Yapperly keyboard uses Apple’s voice processing, which reduces steady noise and echo. This is separate from Mic Mode in Control Center, which only you can choose. Audio goes to the same provider as before."
+
+    @Binding var isOn: Bool
+    var showsNote = true
+
+    var body: some View {
+      Toggle("Voice isolation", isOn: $isOn)
+      if showsNote { Text(Self.note).font(.footnote).foregroundStyle(.secondary) }
+    }
+  }
+
   struct InputsSheet: View {
     @State private var devices = AudioInput.list()
     @State private var order = AudioInput.order
