@@ -292,7 +292,7 @@
       stack.addArrangedSubview(isolationCheck)
       stack.addArrangedSubview(
         makeMacLabel(
-          "Keeps your voice and removes background sound on this Mac before dictation is sent, using Apple’s sound isolation. This is separate from the Mic Mode that macOS offers during calls. Meeting recordings keep the unprocessed microphone. Audio goes to the same provider as before.",
+          "Keeps your voice and reduces background sound on this Mac before dictation is transcribed, using Apple’s sound isolation. It does not change where audio goes and is separate from the Mic Mode that macOS offers during calls. Meeting recordings keep the unprocessed microphone.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
       addSeparator(to: stack)
