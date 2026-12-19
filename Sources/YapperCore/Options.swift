@@ -122,6 +122,14 @@ public struct Options: Codable, Sendable, Equatable {
         newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : newValue
     }
   }
+  // Optional storage keeps settings saved before voice isolation decodable, and makes them on.
+  private var isolatesVoice: Bool?
+  /// Keep the speaker's voice and remove other sound on the device before audio is used.
+  /// A capture setting only: it never changes which provider receives the audio.
+  public var voiceIsolation: Bool {
+    get { isolatesVoice ?? true }
+    set { isolatesVoice = newValue ? nil : false }
+  }
   private func withWritingRules(_ instruction: String) -> String {
     let rules = writingRules.trimmingCharacters(in: .whitespacesAndNewlines)
     return rules.isEmpty ? instruction : instruction + "\n\nAlso follow these rules from the user:\n" + rules

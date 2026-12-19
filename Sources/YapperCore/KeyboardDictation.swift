@@ -264,6 +264,7 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
     speech.model = settings.model
     speech.languageChoices = settings.languageChoices
     speech.cursorContext = settings.cursorContext
+    speech.voiceIsolation = settings.voiceIsolation
     if speech.route == .compatible { speech.base = try settings.compatibleAccount }
     try speech.validate()
     self.key = speech.route.isLocal ? "" : key.trimmingCharacters(in: .whitespacesAndNewlines)
