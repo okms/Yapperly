@@ -72,7 +72,7 @@ func saveWithMetadataAndUpdateTextPersistsFields() throws {
   #expect(saved.presetName == "Notes")
   #expect(saved.hasAudio)
 
-  let updated = try #require(store.updateText(id: saved.id, text: "one two three four five"))
+  let updated = try #require(try store.updateText(id: saved.id, text: "one two three four five"))
   #expect(updated.id == saved.id)
   #expect(updated.date == saved.date)
   #expect(updated.text == "one two three four five")
@@ -86,7 +86,7 @@ func saveWithMetadataAndUpdateTextPersistsFields() throws {
   #expect(try store.entries().first == updated)
 
   let withPreset = try #require(
-    store.updateText(id: saved.id, text: "fresh words", presetName: "Email")
+    try store.updateText(id: saved.id, text: "fresh words", presetName: "Email")
   )
   #expect(withPreset.presetName == "Email")
   #expect(withPreset.wordCount == 2)
