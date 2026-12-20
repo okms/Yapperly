@@ -420,6 +420,20 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
   let short = pcm(seconds: 0.5)
   #expect(AudioSegments.ranges(in: short, seconds: 14, absorbingTailUnder: 1) == [0..<short.count])
   #expect(AudioSegments.ranges(in: Data(), seconds: 14, absorbingTailUnder: 1).isEmpty)
+
+  // Only the last window can absorb the tail; the windows before it stay as they were.
+  let three = pcm(seconds: 28.5)
+  let threePlain = AudioSegments.ranges(in: three, seconds: 14)
+  #expect(threePlain.count == 3)
+  #expect(
+    AudioSegments.ranges(in: three, seconds: 14, absorbingTailUnder: 1)
+      == [threePlain[0], threePlain[1].lowerBound..<three.count])
+
+  // A tail of exactly one second is long enough to stand alone.
+  let boundary = pcm(seconds: 15)
+  let boundaryPlain = AudioSegments.ranges(in: boundary, seconds: 14)
+  #expect(boundaryPlain.last?.count == 32_000)
+  #expect(AudioSegments.ranges(in: boundary, seconds: 14, absorbingTailUnder: 1) == boundaryPlain)
 }
 
 // What dictation says when the selected model cannot be used.

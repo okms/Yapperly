@@ -3,7 +3,7 @@ Apache License 2.0, reproduced below. FluidAudio includes VBx (Apache License 2.
 
 Speech models are downloaded only when you choose one in Settings, and are used as published, without changes:
 Pianissimo Norwegian and Pianissimo Danish by Klang, fine-tuned from Parakeet TDT 0.6b v3 by NVIDIA. CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ · https://huggingface.co/KlangAI
-Pianissimo Swedish by Klang https://huggingface.co/KlangAI/pianissimo-sv, fine-tuned from Parakeet TDT 0.6b v3 by NVIDIA, converted to Core ML and compressed to 8 bits by magnushjelm. CC BY 4.0 · https://huggingface.co/magnushjelm/pianissimo-sv-coreml
+Pianissimo Swedish by Klang https://huggingface.co/KlangAI/pianissimo-sv, fine-tuned from Parakeet TDT 0.6b v3 by NVIDIA, converted to Core ML with its encoder compressed to 8 bits by magnushjelm. CC BY 4.0 · https://huggingface.co/magnushjelm/pianissimo-sv-coreml
 Parakeet TDT 0.6b v3 by NVIDIA, converted to Core ML by Fluid Inference. CC BY 4.0 · https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml
 
 Mac meeting mode:

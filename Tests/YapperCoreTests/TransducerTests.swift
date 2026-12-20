@@ -96,9 +96,6 @@ private func decode(frames: Int, _ answers: [String: (token: Int, duration: Int)
 
 @Test func transducerStopsWhenCancelled() async {
   let task = Task {
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-      continuation.resume()
-    }
     while !Task.isCancelled { await Task.yield() }
     return try decode(frames: 1_000, [:])
   }
