@@ -1,7 +1,8 @@
-# The required `checks` status: Apple verification for every pull request, skipped when only documentation changed.
+# The required `checks` status: Apple verification for pull requests against main, skipped when only documentation changed.
 name: PR checks
 on:
   pull_request:
+    branches: [main]
     types: [opened, synchronize, reopened]
 permissions:
   contents: read
