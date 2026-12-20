@@ -4,8 +4,29 @@ import UniformTypeIdentifiers
 import SwiftUI
 import YapperCore
 
+/// Receives the system's events for model downloads that ran while the app was away.
+final class PhoneDelegate: NSObject, UIApplicationDelegate {
+  func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    // Joins the download session early, so what finished while the app was away has arrived
+    // before the first screen asks about it.
+    OnDeviceSpeech.transfers.connect()
+    return true
+  }
+
+  func application(
+    _ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+    completionHandler: @escaping () -> Void
+  ) {
+    OnDeviceSpeech.finishBackgroundDownloads(completionHandler)
+  }
+}
+
 @main
 struct YapperlyApp: App {
+  @UIApplicationDelegateAdaptor(PhoneDelegate.self) private var phoneDelegate
   @State private var recorder = Recorder.shared
   @State private var configure = false
   @Environment(\.openWindow) private var openWindow
@@ -275,11 +296,13 @@ struct Studio: View {
     .onChange(of: lifecycle) { _, state in
       if state == .active {
         recorder.refreshAccessIfNeeded()
+        OnDeviceSpeech.adoptDownloads()
         if let take = recorder.failed, !take.permits(take.options) { recorder.failed = nil }
       }
     }
     .task {
       recorder.refreshAccessIfNeeded()
+      OnDeviceSpeech.adoptDownloads()
     }
     .sheet(isPresented: $recorder.showingExtras, onDismiss: { recorder.refreshAccess() }) {
       NavigationStack {

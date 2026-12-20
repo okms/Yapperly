@@ -13,23 +13,40 @@ enum OnDeviceSpeech {
   /// keeps them out of backups.
   static let store = LocalModelStore(root: root)
 
-  @MainActor static let library: LocalModelLibrary = {
-    let library = LocalModelLibrary(store: store)
-    #if os(iOS)
-      // A download runs only while the app is in front, and a model is hundreds of megabytes.
-      // Auto-Lock would suspend the app long before a download on mobile data finishes.
-      var keepsAwake = false
-      library.onChange = { [unowned library] in
-        let downloading = library.models.contains {
-          if case .downloading = library.status(of: $0) { true } else { false }
+  #if os(iOS)
+    /// On iPhone and iPad the system downloads model files, so a download continues while the
+    /// app is suspended or the screen is locked, and after the system has ended the app. Only the
+    /// app creates this session, never the keyboard.
+    static let transfers = SessionTransfers(
+      configuration: LocalModelDownloader.backgroundConfiguration(
+        identifier: (Bundle.main.bundleIdentifier ?? "Yapperly") + ".model-downloads"),
+      directory: LocalModelDownloader.transferDirectory(in: store))
+
+    @MainActor static let library = LocalModelLibrary(
+      store: store, downloader: LocalModelDownloader(store: store, transfers: transfers))
+
+    /// The system woke the app because model downloads finished without it. `completion` is the
+    /// handler it passed; it runs once the finished files have been picked up.
+    @MainActor static func finishBackgroundDownloads(_ completion: @escaping () -> Void) {
+      struct Handler: @unchecked Sendable { let run: () -> Void }
+      let handler = Handler(run: completion)
+      // Called on the main queue after the last waiting event.
+      transfers.finishBackgroundEvents {
+        Task { @MainActor in
+          await library.adoptTransfers()
+          handler.run()
         }
-        guard downloading != keepsAwake else { return }
-        keepsAwake = downloading
-        UIApplication.shared.isIdleTimerDisabled = downloading
       }
-    #endif
-    return library
-  }()
+    }
+  #else
+    @MainActor static let library = LocalModelLibrary(store: store)
+  #endif
+
+  /// Picks up downloads that kept going while the app was away. For app start and each return to
+  /// the front.
+  @MainActor static func adoptDownloads() {
+    Task { await library.adoptTransfers() }
+  }
 
   private static let root: URL = {
     #if os(iOS)

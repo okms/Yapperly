@@ -21,7 +21,8 @@ struct LocalModelsSection: View {
       "Models download from Hugging Face over your current connection, including mobile data."
     ]
     if orderedModels.contains(where: isDownloading) {
-      sentences.append("Keep Yapperly open until the download finishes.")
+      sentences.append(
+        "The download continues if you leave Yapperly or lock the screen. Without a connection it waits for one.")
     }
     if let note = options.localModelLanguageNote { sentences.append(note) }
     if options.keyboardUsesAppleSpeechInstead, let selected = options.localModel {

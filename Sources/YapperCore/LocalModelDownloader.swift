@@ -13,21 +13,43 @@ public struct LocalModelDownloader: Sendable {
   ) async throws -> URL
 
   private let store: LocalModelStore
-  private let fetch: Fetch
+  private let transfers: any ModelTransfers
   private let freeBytes: @Sendable (URL) -> Int64?
 
+  /// Downloads with `transfers`. By default that is a `URLSession` that runs while the app does,
+  /// and keeps what an interrupted download needs to continue under the store's root.
   public init(
     store: LocalModelStore,
-    fetch: @escaping Fetch = LocalModelDownloader.download,
+    transfers: (any ModelTransfers)? = nil,
     freeBytes: @escaping @Sendable (URL) -> Int64? = LocalModelDownloader.freeBytes
   ) {
     self.store = store
-    self.fetch = fetch
+    self.transfers =
+      transfers
+      ?? SessionTransfers(
+        configuration: Self.downloadConfiguration(), directory: Self.transferDirectory(in: store))
     self.freeBytes = freeBytes
   }
 
-  /// Downloads every missing file in catalog order, one at a time, then marks the model installed.
-  /// `progress` receives the fraction of the model's total bytes that is on disk or downloaded so far, 0...1.
+  /// Downloads with a plain closure. Nothing outlives a call.
+  public init(
+    store: LocalModelStore,
+    fetch: @escaping Fetch,
+    freeBytes: @escaping @Sendable (URL) -> Int64? = LocalModelDownloader.freeBytes
+  ) {
+    self.init(store: store, transfers: ClosureTransfers(body: fetch), freeBytes: freeBytes)
+  }
+
+  /// Where `SessionTransfers` keeps finished files and resume data for this store.
+  public static func transferDirectory(in store: LocalModelStore) -> URL {
+    store.root.appendingPathComponent(".transfers", isDirectory: true)
+  }
+
+  /// Downloads every missing file, then marks the model installed. All files are requested at
+  /// once, so none is left to be requested after the app has gone to the background. A file that
+  /// fails does not stop the others: what finishes stays on disk, and the first failure is thrown
+  /// when all are done. `progress` receives the fraction of the model's total bytes that is on
+  /// disk or downloaded so far, 0...1.
   public func install(
     _ model: LocalModel, progress: @escaping @Sendable (Double) -> Void = { _ in }
   ) async throws {
@@ -41,30 +63,46 @@ public struct LocalModelDownloader: Sendable {
       let megabytes = max(1, (needed + 999_999) / 1_000_000)
       throw Problem("Not enough free space to download \(model.title). It needs \(megabytes) MB.")
     }
-    let total = model.bytes
-    let reporter = ProgressReporter(progress)
-    var onDisk = total - needed
-    reporter.report(total > 0 ? Double(onDisk) / Double(total) : 1)
-    for file in missing {
-      try Task.checkCancellation()
-      let base = onDisk
-      let temporary = try await fetch(model.url(for: file)) { received in
-        guard total > 0 else { return }
-        reporter.report(Double(base + received) / Double(total))
+    try store.begin(model)
+    let tally = Tally(total: model.bytes, onDisk: model.bytes - needed, ProgressReporter(progress))
+    let store = self.store
+    let transfers = self.transfers
+    var failure: Error?
+    await withTaskGroup(of: Error?.self) { group in
+      for file in missing {
+        group.addTask {
+          do {
+            let temporary = try await transfers.fetch(model.url(for: file)) { received in
+              tally.received(received, of: file)
+            }
+            try store.place(temporary, as: file, of: model)
+            tally.received(file.bytes, of: file)
+            return nil
+          } catch {
+            return error
+          }
+        }
       }
-      try store.place(temporary, as: file, of: model)
-      onDisk += file.bytes
-      if total > 0 {
-        reporter.report(Double(onDisk) / Double(total))
+      for await error in group {
+        // A real failure says more than the cancellation that may follow it.
+        if let error, failure == nil || failure is CancellationError { failure = error }
       }
     }
+    try Task.checkCancellation()
+    if let failure { throw failure }
     try store.markInstalled(model)
-    reporter.report(1)
+    tally.finish()
   }
 
-  /// The default `Fetch`, built on URLSession.
-  public static let download: Fetch = { url, received in
-    try await downloadTask(for: url, received: received, configuration: downloadConfiguration())
+  /// Stops this model's transfers and deletes what they left outside the model's folder.
+  public func discard(_ model: LocalModel) async {
+    await transfers.discard(model.files.map(model.url(for:)))
+  }
+
+  /// True when a transfer for this model is running, or has finished, with nobody waiting for it.
+  public func hasUnattendedTransfers(_ model: LocalModel) async -> Bool {
+    let urls = store.missingFiles(of: model).map(model.url(for:))
+    return await !transfers.unattended(among: urls).isEmpty
   }
 
   /// Free space available for important usage on the volume holding `url`, or nil when unknown.
@@ -87,23 +125,8 @@ public struct LocalModelDownloader: Sendable {
     #endif
   }
 
-  static func downloadTask(
-    for url: URL,
-    received: @escaping @Sendable (Int64) -> Void,
-    configuration: URLSessionConfiguration
-  ) async throws -> URL {
-    if Task.isCancelled { throw CancellationError() }
-    let delegate = ModelDownloadDelegate(received: received)
-    return try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { continuation in
-        delegate.start(configuration: configuration, url: url, continuation: continuation)
-      }
-    } onCancel: {
-      delegate.cancel()
-    }
-  }
-
-  static func downloadConfiguration() -> URLSessionConfiguration {
+  /// Downloads that run while the app does, for the Mac.
+  public static func downloadConfiguration() -> URLSessionConfiguration {
     let configuration = URLSessionConfiguration.default
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     configuration.urlCache = nil
@@ -115,6 +138,52 @@ public struct LocalModelDownloader: Sendable {
       configuration.allowsExpensiveNetworkAccess = true
     #endif
     return configuration
+  }
+
+  #if os(iOS) || os(macOS)
+    /// Downloads that the system keeps going while the app is suspended, for iPhone and iPad. It
+    /// relaunches the app when they are done. Such a session waits for a connection instead of
+    /// failing without one.
+    public static func backgroundConfiguration(identifier: String) -> URLSessionConfiguration {
+      let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
+      configuration.sessionSendsLaunchEvents = true
+      // The person asked for this download and is waiting for it.
+      configuration.isDiscretionary = false
+      configuration.allowsExpensiveNetworkAccess = true
+      configuration.timeoutIntervalForResource = 24 * 60 * 60
+      return configuration
+    }
+  #endif
+}
+
+/// Adds up what each file has received, for one fraction of the whole model.
+private final class Tally: @unchecked Sendable {
+  // `lock` guards `partial`.
+  private let lock = NSLock()
+  private let total: Int64
+  private let onDisk: Int64
+  private let reporter: ProgressReporter
+  private var partial: [String: Int64] = [:]
+
+  init(total: Int64, onDisk: Int64, _ reporter: ProgressReporter) {
+    self.total = total
+    self.onDisk = onDisk
+    self.reporter = reporter
+    report(onDisk)
+  }
+
+  func received(_ bytes: Int64, of file: LocalModel.File) {
+    let sum = lock.withLock { () -> Int64 in
+      partial[file.path] = min(max(bytes, partial[file.path] ?? 0), file.bytes)
+      return partial.values.reduce(0, +)
+    }
+    report(onDisk + sum)
+  }
+
+  func finish() { reporter.report(1) }
+
+  private func report(_ bytes: Int64) {
+    reporter.report(total > 0 ? Double(bytes) / Double(total) : 1)
   }
 }
 
@@ -136,148 +205,5 @@ private final class ProgressReporter: @unchecked Sendable {
     guard value >= last else { return }
     last = value
     emit(value)
-  }
-}
-
-private final class ModelDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-  // `lock` guards every stored property below, including the continuation and stored result.
-  private let lock = NSLock()
-  private let received: @Sendable (Int64) -> Void
-  private var session: URLSession?
-  private var task: URLSessionDownloadTask?
-  private var continuation: CheckedContinuation<URL, Error>?
-  private var result: Result<URL, Error>?
-  private var finished = false
-  private var cancelled = false
-
-  init(received: @escaping @Sendable (Int64) -> Void) {
-    self.received = received
-    super.init()
-  }
-
-  func start(
-    configuration: URLSessionConfiguration,
-    url: URL,
-    continuation: CheckedContinuation<URL, Error>
-  ) {
-    let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
-    let task = session.downloadTask(with: url)
-    lock.lock()
-    self.session = session
-    self.task = task
-    if cancelled {
-      finished = true
-      self.session = nil
-      self.task = nil
-      lock.unlock()
-      task.cancel()
-      session.invalidateAndCancel()
-      continuation.resume(throwing: CancellationError())
-      return
-    }
-    self.continuation = continuation
-    task.resume()
-    lock.unlock()
-  }
-
-  func cancel() {
-    lock.lock()
-    cancelled = true
-    if finished {
-      lock.unlock()
-      return
-    }
-    finished = true
-    let task = self.task
-    let session = self.session
-    let continuation = self.continuation
-    let stored = result
-    self.task = nil
-    self.session = nil
-    self.continuation = nil
-    self.result = nil
-    lock.unlock()
-    if case .success(let url) = stored { try? FileManager.default.removeItem(at: url) }
-    task?.cancel()
-    session?.invalidateAndCancel()
-    continuation?.resume(throwing: CancellationError())
-  }
-
-  private func store(_ result: Result<URL, Error>) {
-    lock.lock()
-    if finished {
-      lock.unlock()
-      if case .success(let url) = result { try? FileManager.default.removeItem(at: url) }
-      return
-    }
-    self.result = result
-    lock.unlock()
-  }
-
-  func urlSession(
-    _ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64
-  ) {
-    lock.lock()
-    let active = !finished && !cancelled
-    lock.unlock()
-    if active { received(totalBytesWritten) }
-  }
-
-  func urlSession(
-    _ session: URLSession, downloadTask: URLSessionDownloadTask,
-    didFinishDownloadingTo location: URL
-  ) {
-    guard let response = downloadTask.response as? HTTPURLResponse else {
-      store(.failure(Problem("The model server sent an invalid response.")))
-      return
-    }
-    guard (200..<300).contains(response.statusCode) else {
-      store(.failure(Problem("The model server answered with status \(response.statusCode).")))
-      return
-    }
-    do {
-      let destination = FileManager.default.temporaryDirectory
-        .appendingPathComponent("yapperly-model-\(UUID().uuidString)")
-      try FileManager.default.moveItem(at: location, to: destination)
-      store(.success(destination))
-    } catch {
-      store(.failure(error))
-    }
-  }
-
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?
-  ) {
-    lock.lock()
-    if finished {
-      lock.unlock()
-      return
-    }
-    finished = true
-    let continuation = self.continuation
-    let stored = result
-    let wasCancelled = cancelled
-    let activeSession = self.session
-    self.continuation = nil
-    self.result = nil
-    self.session = nil
-    self.task = nil
-    lock.unlock()
-
-    let outcome: Result<URL, Error>
-    if wasCancelled || (error as? URLError)?.code == .cancelled {
-      if case .success(let url) = stored { try? FileManager.default.removeItem(at: url) }
-      outcome = .failure(CancellationError())
-    } else if let error {
-      if case .success(let url) = stored { try? FileManager.default.removeItem(at: url) }
-      outcome = .failure(error)
-    } else if let stored {
-      outcome = stored
-    } else {
-      outcome = .failure(Problem("The model download failed."))
-    }
-    activeSession?.invalidateAndCancel()
-    continuation?.resume(with: outcome)
   }
 }

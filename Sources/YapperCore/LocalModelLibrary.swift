@@ -139,24 +139,56 @@ public final class LocalModelLibrary {
     for task in tasks { task.cancel() }
     setStatus(.missing, for: id)
 
+    // With nothing running the files go at once. Either way the transfers are told to stop and
+    // to delete what they hold, and a download that follows waits for that.
     if tasks.isEmpty {
       do {
         try store.remove(model)
       } catch {
         setStatus(.failed(error.localizedDescription), for: id)
       }
-      return
     }
+    discardTransfers(of: model, after: tasks, removingFiles: !tasks.isEmpty)
+  }
 
+  /// Continues downloads that kept going, or finished, while nobody was waiting for them: after
+  /// a relaunch, or a return from the background. Call it when the app starts and when it comes
+  /// to the front.
+  public func adoptTransfers() async {
+    for model in models where isIdle(model) {
+      guard store.wasStarted(model) else {
+        // Not wanted: at most the leftovers of a download cancelled as its last file arrived.
+        discardTransfers(of: model, after: [], removingFiles: false)
+        continue
+      }
+      guard store.state(of: model) != .installed else { continue }
+      if await downloader.hasUnattendedTransfers(model), isIdle(model) { download(model) }
+    }
+  }
+
+  private func isIdle(_ model: LocalModel) -> Bool {
+    switch status(of: model) {
+    case .downloading, .installed: return false
+    case .missing, .failed: break
+    }
+    return !removalTasks.values.contains { $0.modelID == model.id }
+  }
+
+  private func discardTransfers(
+    of model: LocalModel, after tasks: [Task<Void, Never>], removingFiles: Bool
+  ) {
+    let id = model.id
     nextRemovalToken += 1
     let removalID = nextRemovalToken
     let store = self.store
+    let downloader = self.downloader
     let removalTask = Task { @MainActor [weak self] in
       for task in tasks {
         await task.value
       }
+      await downloader.discard(model)
       do {
-        try store.remove(model)
+        if removingFiles { try store.remove(model) }
         self?.finishRemoval(removalID, modelID: id, failure: nil)
       } catch {
         self?.finishRemoval(
