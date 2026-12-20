@@ -116,3 +116,22 @@ import Testing
   options.model = "gemini-transcribe-1"
   #expect(options.modelTitle == "gemini-transcribe-1")
 }
+
+/// Notes that name the recognizer or describe hints must follow the selected on-device model.
+@Test func onDeviceNotesFollowTheSelectedRecognizer() {
+  var options = Options()
+  options.route = .apple
+  #expect(options.localRecognizerName == "Apple Speech")
+  #expect(options.cursorContextSupport == Route.apple.cursorContextSupport)
+
+  options.model = "klang-pianissimo-no"
+  #expect(options.localRecognizerName == "Pianissimo Norwegian")
+  #expect(options.cursorContextSupport.level == .unused)
+  #expect(options.cursorContextSupport.badge == "Cursor context: not used by this model")
+  #expect(
+    options.cursorContextSupport.summary
+      == "A downloaded model takes no hints, so cursor context changes nothing for speech. Nothing is uploaded.")
+
+  options.route = .openAIBatch
+  #expect(options.cursorContextSupport == Route.openAIBatch.cursorContextSupport)
+}

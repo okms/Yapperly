@@ -831,7 +831,7 @@
       speechHintSupportLabel.stringValue =
         options.route.isLocal || style.sharesVocabulary ? options.speechHintSupport : ""
       disclosureLabel.stringValue = options.disclosure
-      let contextSupport = options.route.cursorContextSupport
+      let contextSupport = options.cursorContextSupport
       contextBadgeLabel.stringValue = contextSupport.badge
       contextBadgeLabel.toolTip = contextSupport.summary
       contextCheck.state = options.cursorContext ? .on : .off

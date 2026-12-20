@@ -53,3 +53,19 @@ extension Options {
       ? route.speechHintSupport : "A downloaded model does not use dictionary terms as hints."
   }
 }
+
+extension Options {
+  /// The recognizer that runs on this device for the On-device route, as notes name it.
+  public var localRecognizerName: String { localModel?.title ?? "Apple Speech" }
+
+  /// How the selected speech route and model use opt-in cursor context.
+  public var cursorContextSupport: ProviderContextSupport {
+    guard localModel != nil else { return route.cursorContextSupport }
+    return ProviderContextSupport(
+      level: .unused,
+      badge: "Cursor context: not used by this model",
+      summary:
+        "A downloaded model takes no hints, so cursor context changes nothing for speech. Nothing is uploaded."
+    )
+  }
+}
