@@ -50,14 +50,17 @@ import YapperCore
     #expect(MacPanelStyle.bottomCapsule.rawValue == "Bottom capsule")
     #expect(MacPanelStyle.notch.rawValue == "Notch")
     #expect(MacPanelStyle.topCenter.rawValue == "Top center")
-    #expect(MacPanelStyle.allCases == [.bottomPanel, .bottomCapsule, .notch, .topCenter])
+    #expect(MacPanelStyle.none.rawValue == "None")
+    #expect(MacPanelStyle.allCases == [.bottomPanel, .bottomCapsule, .notch, .topCenter, .none])
     #expect(MacPanelStyle.storageKey == "macPanelStyle")
-    #expect(MacPanelStyle.defaultStyle == .bottomPanel)
+    #expect(MacPanelStyle.alwaysShowMiniKey == "macAlwaysShowMiniCapsule")
+    #expect(MacPanelStyle.clickMenuBarToRecordKey == "macClickMenuBarToRecord")
+    #expect(MacPanelStyle.defaultStyle == .bottomCapsule)
 
-    #expect(MacPanelStyle(storedRawValue: nil) == .bottomPanel)
-    #expect(MacPanelStyle(storedRawValue: "") == .bottomPanel)
-    #expect(MacPanelStyle(storedRawValue: "garbage") == .bottomPanel)
-    #expect(MacPanelStyle(storedRawValue: "notch") == .bottomPanel)  // raw values are case sensitive
+    #expect(MacPanelStyle(storedRawValue: nil) == .bottomCapsule)
+    #expect(MacPanelStyle(storedRawValue: "") == .bottomCapsule)
+    #expect(MacPanelStyle(storedRawValue: "garbage") == .bottomCapsule)
+    #expect(MacPanelStyle(storedRawValue: "notch") == .bottomCapsule)  // raw values are case sensitive
     for style in MacPanelStyle.allCases {
       #expect(MacPanelStyle(storedRawValue: style.rawValue) == style)
     }
@@ -78,11 +81,25 @@ import YapperCore
     #expect(!MacPanelStyle.bottomPanel.isCompact)
     #expect(!MacPanelStyle.notch.isCompact)
     #expect(!MacPanelStyle.topCenter.isCompact)
+    #expect(!MacPanelStyle.none.anchorsAtTop)
+    #expect(!MacPanelStyle.none.isCompact)
+    #expect(MacPanelStyle.none.isHidden)
+    #expect(!MacPanelStyle.bottomPanel.isHidden)
+    #expect(!MacPanelGeometry.usesHardwareNotch(style: .none, metrics: Self.notchedMetrics))
 
     #expect(MacPanelStyle.bottomPanel.summary == "Floating glass panel near the bottom of the active display.")
     #expect(MacPanelStyle.bottomCapsule.summary == "Compact glass pill with an inline waveform near the bottom.")
     #expect(MacPanelStyle.notch.summary == "Expands from the MacBook notch, or top center on external displays.")
     #expect(MacPanelStyle.topCenter.summary == "Floating glass panel centered below the menu bar.")
+    #expect(MacPanelStyle.none.summary == "Menu bar indicator only; no floating dictation panel.")
+  }
+
+  @Test func noneStyleGeometry() {
+    let metrics = Self.notchedMetrics
+    // .none uses generic (non-capsule, non-top) geometry
+    #expect(MacPanelGeometry.panelWidth(for: .none, metrics: metrics) == 388)
+    let frame = MacPanelGeometry.initialFrame(style: .none, metrics: metrics, height: 56)
+    #expect(frame == MacRect(x: 562, y: 24, width: 388, height: 56))
   }
 
   // MARK: Rect and metrics
