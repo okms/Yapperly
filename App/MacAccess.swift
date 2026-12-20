@@ -111,6 +111,9 @@
       MediaDuckingMode(rawValue: UserDefaults.standard.string(forKey: mediaDuckingKey) ?? "")
         ?? .off
     }
+    static var selectedTextCommands: Bool {
+      UserDefaults.standard.bool(forKey: SelectedTextCommand.preferenceKey)
+    }
     static var isLidClosed: Bool {
       let service = IOServiceGetMatchingService(
         kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
@@ -603,6 +606,7 @@
     let bundleID: String?
     let appName: String?
     let urlHost: String?
+    let rawSelectedText: String?
     private let bundlesElectron: Bool
     private let isPasteableRole: Bool
     private let pid: pid_t?
@@ -617,7 +621,10 @@
     private var insertionAttempted = false
 
     // A shortcut with no external target still needs a panel and clipboard delivery.
-    init(board: NSPasteboard = .general, captureContext: Bool = false, captureURLHost: Bool = false) {
+    init(
+      board: NSPasteboard = .general, captureContext: Bool = false,
+      captureURLHost: Bool = false, captureSelectedText: Bool = false
+    ) {
       self.board = board
       let front = NSWorkspace.shared.frontmostApplication
       let app = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
@@ -651,6 +658,16 @@
           field = focus
           before = snapshot.state
           isPasteableRole = snapshot.isPasteableRole
+          if captureSelectedText, snapshot.isPasteableRole,
+            snapshot.state.selection?.length != 0,
+            let raw = Self.attribute(kAXSelectedTextAttribute, of: focus) as? String,
+            raw.count <= SelectedTextCommand.maxSelectionCharacters,
+            !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          {
+            rawSelectedText = raw
+          } else {
+            rawSelectedText = nil
+          }
           let boxed = SendableAXElement(element: focus)
           if captureContext, snapshot.isPasteableRole, let selection = snapshot.state.selection {
             let documentLength = snapshot.state.count
@@ -672,6 +689,7 @@
           field = nil
           before = nil
           isPasteableRole = false
+          rawSelectedText = nil
           contextTask = nil
           ancestorRolesTask = nil
         }
@@ -679,6 +697,7 @@
         field = nil
         before = nil
         isPasteableRole = false
+        rawSelectedText = nil
         contextTask = nil
         ancestorRolesTask = nil
       }
@@ -908,6 +927,20 @@
         && Delivery.prefersPaste(electron: bundlesElectron, ancestorRoles: roles)
       return await verdict.perform(
         text, to: self, allowPaste: MacAccess.pasteFallback, preferPaste: preferPaste)
+    }
+
+    /// Replaces currently selected text only if the original app, non-secure field, and verbatim
+    /// selected text still match. Otherwise copies the rewritten text to the clipboard cleanly.
+    func replaceSelectedText(expected original: String, with replacement: String) async -> Delivery {
+      guard let (activeField, _) = matchingFieldAndState,
+        let current = Self.attribute(kAXSelectedTextAttribute, of: activeField) as? String,
+        SelectedTextCommand.canReplaceInPlace(originalSelection: original, currentSelection: current)
+      else {
+        originalCount = board.changeCount
+        insertionAttempted = false
+        return copy(replacement, forPaste: false) ? .clipboard : .review
+      }
+      return await deliver(replacement)
     }
 
     /// Replaces the just-inserted wording in the same field only while the text before the caret

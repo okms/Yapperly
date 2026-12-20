@@ -1928,4 +1928,356 @@
       hostWindow?.endSheet(sheet)
     }
   }
+
+  // MARK: - Meetings Workspace Sheet (Search, Private Notes & Summary Templates)
+
+  @MainActor
+  final class MacMeetingsSheetController: NSWindowController, NSSearchFieldDelegate {
+    private var hits: [MeetingArchiveSearch.Hit] = []
+    private var selectedFile: URL?
+    private var searchQuery = ""
+    private var regenerating = false
+    private var searchTask: Task<Void, Never>?
+
+    private let searchField = NSSearchField()
+    private let listStack = NSStackView()
+    private let titleLabel = makeMacLabel(
+      "Select a meeting", font: .systemFont(ofSize: 15, weight: .semibold), wrapping: true)
+    private let templatePopup = NSPopUpButton()
+    private let notesScroll: NSScrollView
+    private let notesTextView: NSTextView
+    private let previewScroll: NSScrollView
+    private let previewTextView: NSTextView
+    private let statusLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 12), color: .secondaryLabelColor, wrapping: true)
+    private let regenerateBtn = NSButton(title: "Regenerate summary", target: nil, action: nil)
+    private let saveNotesBtn = NSButton(title: "Save notes", target: nil, action: nil)
+    private let openBtn = NSButton(title: "Open", target: nil, action: nil)
+    private let speakersBtn = NSButton(title: "Speakers…", target: nil, action: nil)
+    private let finderBtn = NSButton(title: "Finder", target: nil, action: nil)
+
+    init() {
+      let (nScroll, nView) = makeLeanTextView(font: .systemFont(ofSize: 12))
+      self.notesScroll = nScroll
+      self.notesTextView = nView
+      let (pScroll, pView) = makeLeanTextView(font: .systemFont(ofSize: 12))
+      pView.isEditable = false
+      self.previewScroll = pScroll
+      self.previewTextView = pView
+
+      let win = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 760, height: 540),
+        styleMask: [.titled, .closable, .resizable],
+        backing: .buffered, defer: false)
+      win.title = "Meetings"
+      win.minSize = NSSize(width: 640, height: 420)
+      super.init(window: win)
+      buildUI()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func showStandalone() {
+      if let idx = MeetingSummaryTemplate.allCases.firstIndex(of: MacMeetingSession.summaryTemplate) {
+        templatePopup.selectItem(at: idx)
+      }
+      reload()
+      window?.center()
+      window?.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func buildUI() {
+      guard let content = window?.contentView else { return }
+
+      let left = NSView()
+      left.translatesAutoresizingMaskIntoConstraints = false
+
+      searchField.placeholderString = "Search meetings…"
+      searchField.delegate = self
+      searchField.translatesAutoresizingMaskIntoConstraints = false
+      left.addSubview(searchField)
+
+      let listScroll = NSScrollView()
+      listScroll.hasVerticalScroller = true
+      listScroll.drawsBackground = false
+      listScroll.translatesAutoresizingMaskIntoConstraints = false
+      let listDoc = NSView()
+      listDoc.translatesAutoresizingMaskIntoConstraints = false
+      listStack.orientation = .vertical
+      listStack.alignment = .leading
+      listStack.spacing = 6
+      listStack.translatesAutoresizingMaskIntoConstraints = false
+      listDoc.addSubview(listStack)
+      NSLayoutConstraint.activate([
+        listStack.leadingAnchor.constraint(equalTo: listDoc.leadingAnchor, constant: 6),
+        listStack.trailingAnchor.constraint(equalTo: listDoc.trailingAnchor, constant: -6),
+        listStack.topAnchor.constraint(equalTo: listDoc.topAnchor, constant: 6),
+        listStack.bottomAnchor.constraint(equalTo: listDoc.bottomAnchor, constant: -6),
+        listDoc.widthAnchor.constraint(equalToConstant: 240),
+      ])
+      listScroll.documentView = listDoc
+      left.addSubview(listScroll)
+
+      NSLayoutConstraint.activate([
+        searchField.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 12),
+        searchField.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -12),
+        searchField.topAnchor.constraint(equalTo: left.topAnchor, constant: 12),
+        listScroll.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 6),
+        listScroll.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -6),
+        listScroll.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
+        listScroll.bottomAnchor.constraint(equalTo: left.bottomAnchor, constant: -12),
+      ])
+
+      let right = NSStackView()
+      right.orientation = .vertical
+      right.alignment = .leading
+      right.spacing = 8
+      right.translatesAutoresizingMaskIntoConstraints = false
+
+      right.addArrangedSubview(titleLabel)
+
+      let controls = NSStackView()
+      controls.orientation = .horizontal
+      controls.spacing = 8
+      for template in MeetingSummaryTemplate.allCases {
+        templatePopup.addItem(withTitle: template.title)
+      }
+      if let idx = MeetingSummaryTemplate.allCases.firstIndex(of: MacMeetingSession.summaryTemplate) {
+        templatePopup.selectItem(at: idx)
+      }
+      templatePopup.target = self
+      templatePopup.action = #selector(templateChanged)
+      regenerateBtn.bezelStyle = .rounded
+      regenerateBtn.target = self
+      regenerateBtn.action = #selector(regenerateTapped)
+      saveNotesBtn.target = self
+      saveNotesBtn.action = #selector(saveNotesTapped)
+      controls.addArrangedSubview(templatePopup)
+      controls.addArrangedSubview(regenerateBtn)
+      controls.addArrangedSubview(saveNotesBtn)
+      right.addArrangedSubview(controls)
+
+      right.addArrangedSubview(
+        makeMacLabel("Private notes (local, used when regenerating summary)", font: .systemFont(ofSize: 11), color: .secondaryLabelColor))
+      right.addArrangedSubview(notesScroll)
+      right.addArrangedSubview(
+        makeMacLabel("Meeting document", font: .systemFont(ofSize: 11), color: .secondaryLabelColor))
+      right.addArrangedSubview(previewScroll)
+      right.addArrangedSubview(statusLabel)
+
+      let actions = NSStackView()
+      actions.orientation = .horizontal
+      actions.spacing = 8
+      openBtn.target = self
+      openBtn.action = #selector(openTapped)
+      speakersBtn.target = self
+      speakersBtn.action = #selector(speakersTapped)
+      finderBtn.target = self
+      finderBtn.action = #selector(finderTapped)
+      actions.addArrangedSubview(openBtn)
+      actions.addArrangedSubview(speakersBtn)
+      actions.addArrangedSubview(finderBtn)
+      right.addArrangedSubview(actions)
+
+      content.addSubview(left)
+      content.addSubview(right)
+      NSLayoutConstraint.activate([
+        left.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+        left.topAnchor.constraint(equalTo: content.topAnchor),
+        left.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        left.widthAnchor.constraint(equalToConstant: 260),
+        right.leadingAnchor.constraint(equalTo: left.trailingAnchor, constant: 12),
+        right.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+        right.topAnchor.constraint(equalTo: content.topAnchor, constant: 14),
+        right.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
+        notesScroll.widthAnchor.constraint(equalTo: right.widthAnchor),
+        notesScroll.heightAnchor.constraint(equalToConstant: 84),
+        previewScroll.widthAnchor.constraint(equalTo: right.widthAnchor),
+        previewScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 180),
+      ])
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+      searchQuery = searchField.stringValue
+      let query = searchQuery
+      let folder = MacMeetingSession.shared.transcriptsFolder
+      searchTask?.cancel()
+      searchTask = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .milliseconds(120))
+        guard !Task.isCancelled else { return }
+        let results = await Task.detached(priority: .userInitiated) {
+          MeetingArchiveSearch.search(in: folder, query: query, limit: 50)
+        }.value
+        guard !Task.isCancelled, let self, self.searchQuery == query else { return }
+        self.applySearchResults(results)
+      }
+    }
+
+    private func reload() {
+      let query = searchQuery
+      let folder = MacMeetingSession.shared.transcriptsFolder
+      searchTask?.cancel()
+      searchTask = Task { @MainActor [weak self] in
+        let results = await Task.detached(priority: .userInitiated) {
+          MeetingArchiveSearch.search(in: folder, query: query, limit: 50)
+        }.value
+        guard !Task.isCancelled, let self, self.searchQuery == query else { return }
+        self.applySearchResults(results)
+      }
+    }
+
+    private func applySearchResults(_ results: [MeetingArchiveSearch.Hit]) {
+      hits = results
+      if let selected = selectedFile, !hits.contains(where: { $0.file == selected }) {
+        selectedFile = hits.first?.file
+      } else if selectedFile == nil {
+        selectedFile = hits.first?.file
+      }
+      renderList()
+      loadSelected()
+    }
+
+    private func renderList() {
+      for view in listStack.arrangedSubviews {
+        listStack.removeArrangedSubview(view)
+        view.removeFromSuperview()
+      }
+      if hits.isEmpty {
+        listStack.addArrangedSubview(
+          makeMacLabel(
+            searchQuery.isEmpty ? "No saved meetings yet." : "No matching meetings.",
+            font: .systemFont(ofSize: 12), color: .secondaryLabelColor, wrapping: true))
+        return
+      }
+      for (idx, hit) in hits.enumerated() {
+        let btn = NSButton(
+          title: hit.title, target: self, action: #selector(hitSelected(_:)))
+        btn.tag = idx
+        btn.bezelStyle = .recessed
+        btn.alignment = .left
+        btn.state = hit.file == selectedFile ? .on : .off
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        listStack.addArrangedSubview(btn)
+        btn.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
+        if !hit.snippet.isEmpty {
+          let snip = makeMacLabel(
+            hit.snippet, font: .systemFont(ofSize: 10), color: .secondaryLabelColor, wrapping: true)
+          snip.maximumNumberOfLines = 2
+          listStack.addArrangedSubview(snip)
+        }
+      }
+    }
+
+    private func loadSelected() {
+      let hasFile = selectedFile != nil
+      regenerateBtn.isEnabled = hasFile && !regenerating
+      saveNotesBtn.isEnabled = hasFile && !regenerating
+      openBtn.isEnabled = hasFile
+      speakersBtn.isEnabled = hasFile
+      finderBtn.isEnabled = hasFile
+      guard let file = selectedFile else {
+        titleLabel.stringValue = "No meeting selected"
+        notesTextView.string = ""
+        previewTextView.string = ""
+        return
+      }
+      titleLabel.stringValue = hits.first(where: { $0.file == file })?.title ?? file.lastPathComponent
+      if let handle = try? FileHandle(forReadingFrom: file) {
+        defer { try? handle.close() }
+        if let data = try? handle.read(upToCount: MeetingArchiveSearch.maxFileBytes) {
+          let md = String(decoding: data, as: UTF8.self)
+          notesTextView.string = MeetingMarkdownDocument.extractPrivateNotes(from: md)
+          previewTextView.string = md
+        } else {
+          notesTextView.string = ""
+          previewTextView.string = ""
+        }
+      } else {
+        notesTextView.string = ""
+        previewTextView.string = ""
+      }
+    }
+
+    @objc private func hitSelected(_ sender: NSButton) {
+      guard sender.tag >= 0, sender.tag < hits.count else { return }
+      selectedFile = hits[sender.tag].file
+      statusLabel.stringValue = ""
+      renderList()
+      loadSelected()
+    }
+
+    @objc private func templateChanged() {
+      let idx = templatePopup.indexOfSelectedItem
+      if idx >= 0, idx < MeetingSummaryTemplate.allCases.count {
+        MacMeetingSession.summaryTemplate = MeetingSummaryTemplate.allCases[idx]
+      }
+    }
+
+    @objc private func saveNotesTapped() {
+      guard let file = selectedFile else { return }
+      do {
+        try MacMeetingSession.shared.savePrivateNotes(notesTextView.string, for: file)
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.stringValue = "Saved private notes."
+        loadSelected()
+      } catch {
+        statusLabel.textColor = .systemOrange
+        statusLabel.stringValue = error.localizedDescription
+      }
+    }
+
+    @objc private func regenerateTapped() {
+      guard !regenerating, let file = selectedFile else { return }
+      let idx = templatePopup.indexOfSelectedItem
+      let template =
+        (idx >= 0 && idx < MeetingSummaryTemplate.allCases.count)
+        ? MeetingSummaryTemplate.allCases[idx] : .standard
+      let notes = notesTextView.string
+      regenerating = true
+      regenerateBtn.isEnabled = false
+      saveNotesBtn.isEnabled = false
+      statusLabel.textColor = .secondaryLabelColor
+      statusLabel.stringValue = "Regenerating \(template.title)…"
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        defer {
+          self.regenerating = false
+          self.regenerateBtn.isEnabled = self.selectedFile != nil
+          self.saveNotesBtn.isEnabled = self.selectedFile != nil
+        }
+        do {
+          let updated = try await MacMeetingSession.shared.regenerateSummary(
+            for: file, template: template, privateNotes: notes)
+          if self.selectedFile == file {
+            self.previewTextView.string = updated
+            self.statusLabel.textColor = .secondaryLabelColor
+            self.statusLabel.stringValue = "Updated summary (\(template.title))."
+          }
+        } catch {
+          if self.selectedFile == file {
+            self.statusLabel.textColor = .systemOrange
+            self.statusLabel.stringValue = error.localizedDescription
+          }
+        }
+      }
+    }
+
+    @objc private func openTapped() {
+      guard let file = selectedFile else { return }
+      NSWorkspace.shared.open(file)
+    }
+
+    @objc private func speakersTapped() {
+      guard let file = selectedFile else { return }
+      MacMeetingSession.shared.editSpeakers(file)
+      loadSelected()
+    }
+
+    @objc private func finderTapped() {
+      guard let file = selectedFile else { return }
+      NSWorkspace.shared.activateFileViewerSelecting([file])
+    }
+  }
 #endif

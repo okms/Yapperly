@@ -164,10 +164,20 @@ public struct Options: Codable, Sendable, Equatable {
   private var storedVocabularyHints: [String]?
   private var storedSpeechPrompt: String?
   private var storedCleanupVocabulary: [String]?
+  private var storedUntrustedSystemSuffix: String?
   /// Dictionary terms the text model may see for one take. Set only when the user shares them.
   public var cleanupVocabulary: [String] {
     get { storedCleanupVocabulary ?? [] }
     set { storedCleanupVocabulary = newValue.isEmpty ? nil : newValue }
+  }
+  /// Non-templated system suffix (such as `<untrusted_selected_text>` or `<private_notes>`)
+  /// appended after `PromptTemplate.render` so untrusted text can never expand `{{...}}` tokens.
+  public var untrustedSystemSuffix: String {
+    get { storedUntrustedSystemSuffix ?? "" }
+    set {
+      let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      storedUntrustedSystemSuffix = trimmed.isEmpty ? nil : trimmed
+    }
   }
   public var vocabularyHints: [String] {
     get { storedVocabularyHints ?? [] }
@@ -243,6 +253,9 @@ public struct Options: Codable, Sendable, Equatable {
     if !PromptTemplate.uses([.writingRules], in: template) { system = withWritingRules(system) }
     if let target, !PromptTemplate.uses([.appName, .appBundleID], in: template) {
       system += "\n\n" + target.cleanupSystemAddendum
+    }
+    if !untrustedSystemSuffix.isEmpty {
+      system += "\n\n" + untrustedSystemSuffix
     }
     var user = text
     if let cursor,
@@ -414,6 +427,7 @@ extension Options {
     safe.vocabularyHints = []
     safe.cleanupVocabulary = []
     safe.speechPrompt = ""
+    safe.untrustedSystemSuffix = ""
     return safe
   }
 

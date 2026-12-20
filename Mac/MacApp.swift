@@ -70,6 +70,7 @@
   final class MacAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let recorder = Recorder.shared
     private var studioController: MacStudioWindowController?
+    private var meetingsController: MacMeetingsSheetController?
     private var statusItem: NSStatusItem?
     private var statusCell: LeanStatusButtonCell?
     private var statusMenu = NSMenu()
@@ -433,6 +434,11 @@
         menu.addItem(item)
       }
       if meeting.hasTranscripts {
+        let searchMeetings = NSMenuItem(
+          title: "Search & summarize meetings…", action: #selector(showMeetingsWorkspace),
+          keyEquivalent: "")
+        searchMeetings.target = self
+        menu.addItem(searchMeetings)
         let item = NSMenuItem(
           title: "Meeting transcripts", action: #selector(showMeetingTranscripts),
           keyEquivalent: "")
@@ -709,6 +715,12 @@
     @objc private func toggleMeetingFromMenu() { MacMeetingSession.shared.toggle() }
     @objc private func transcribeMeetingFromMenu() {
       MacMeetingSession.shared.transcribeUnfinished()
+    }
+    @objc private func showMeetingsWorkspace() {
+      if meetingsController == nil {
+        meetingsController = MacMeetingsSheetController()
+      }
+      meetingsController?.showStandalone()
     }
     @objc private func showMeetingTranscripts() {
       NSWorkspace.shared.open(MacMeetingSession.shared.transcriptsFolder)
