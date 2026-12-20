@@ -27,6 +27,8 @@ struct Preferences: View {
   @State private var translationPublished = false
   /// Whether the keyboard currently holds any speech setup, read when Settings opens.
   @State private var keyboardPublished = false
+  @State private var holdSpacebarToDictate = Bridge.holdSpacebarToDictate
+  @State private var autoInsertHandoff = Bridge.autoInsertHandoff
 
   private var usesOther: Bool {
     options.route == .compatible || (options.usesTextProvider && options.editor == .compatible)
@@ -342,11 +344,11 @@ struct Preferences: View {
     return preset
   }
   private var cleanupNote: String {
-    let keyboard = " Direct keyboard dictation skips cleanup."
+    let keyboard =
+      " When cleanup is on, the keyboard can also apply it using the writing preset chosen in the keyboard picker."
     guard options.polish else {
       return
         "When this is on, a text model edits each finished transcript, for example to fix punctuation and spoken corrections."
-        + keyboard
     }
     guard let preset = activePreset else {
       return "Your text model edits each finished transcript with these instructions." + keyboard
@@ -560,6 +562,10 @@ struct Preferences: View {
           .accessibilityIdentifier("keyboardModelsSettings")
         }
       }
+      Toggle("Hold spacebar to dictate", isOn: $holdSpacebarToDictate)
+        .onChange(of: holdSpacebarToDictate) { _, value in Bridge.holdSpacebarToDictate = value }
+      Toggle("Auto-insert from Action Button", isOn: $autoInsertHandoff)
+        .onChange(of: autoInsertHandoff) { _, value in Bridge.autoInsertHandoff = value }
       NavigationLink {
         Form { ExtrasGuide(part: .keyboard) }
           .formStyle(.grouped)
@@ -574,6 +580,10 @@ struct Preferences: View {
       .accessibilityIdentifier("keyboardSetupGuide")
     } header: {
       Text("Keyboard")
+    } footer: {
+      Text(
+        "Hold Dictate for push-to-talk, or turn on Hold spacebar to dictate (dragging the spacebar horizontally still moves the cursor). Auto-insert places finished Action Button or app recordings into standard fields when you return to the keyboard; password fields still require tapping Insert."
+      )
     }
   }
 

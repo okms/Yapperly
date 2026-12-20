@@ -5,6 +5,7 @@ import YapperCore
 @MainActor final class ModelBadgeButton: UIControl {
   private struct Configuration: Equatable {
     let choice: KeyboardChoice?
+    let presetName: String?
     let canSwitch: Bool
     let pickerOpen: Bool
   }
@@ -29,15 +30,17 @@ import YapperCore
     didSet { if oldValue != isHighlighted { updateBackground() } }
   }
 
-  func configure(choice: KeyboardChoice?, canSwitch: Bool, pickerOpen: Bool) {
-    let next = Configuration(choice: choice, canSwitch: canSwitch, pickerOpen: pickerOpen)
+  func configure(choice: KeyboardChoice?, presetName: String? = nil, canSwitch: Bool, pickerOpen: Bool) {
+    let next = Configuration(
+      choice: choice, presetName: presetName, canSwitch: canSwitch, pickerOpen: pickerOpen)
     guard next != shownConfiguration else { return }
-    let choiceChanged = next.choice != shownConfiguration?.choice
+    let labelChanged =
+      next.choice != shownConfiguration?.choice || next.presetName != shownConfiguration?.presetName
     shownConfiguration = next
     self.canSwitch = canSwitch
     self.pickerOpen = pickerOpen
     let badge = choice.map(KeyboardBadge.init(choice:))
-    if choiceChanged {
+    if labelChanged {
       if let badge {
         providerIconView.image = KeyboardIcons.providerImage(for: badge.providerIcon)
         providerIconView.isHidden = false
@@ -45,7 +48,11 @@ import YapperCore
         modeIconView.image = modeImage
         modeIconView.tintColor = KeyboardIcons.modeTintColor(for: badge.mode)
         modeIconView.isHidden = modeImage == nil
-        modelLabel.text = badge.compactLabel
+        if let presetName, !presetName.isEmpty {
+          modelLabel.text = "\(badge.compactLabel) · \(presetName)"
+        } else {
+          modelLabel.text = badge.compactLabel
+        }
       } else {
         providerIconView.image = nil
         providerIconView.isHidden = true
@@ -63,9 +70,13 @@ import YapperCore
     }
     isUserInteractionEnabled = canSwitch
     updateBackground()
-    accessibilityLabel = badge?.accessibilityLabel ?? "Yapperly"
+    if let badge, let presetName, !presetName.isEmpty {
+      accessibilityLabel = "\(badge.accessibilityLabel), preset \(presetName)"
+    } else {
+      accessibilityLabel = badge?.accessibilityLabel ?? "Yapperly"
+    }
     accessibilityTraits = canSwitch ? .button : .staticText
-    accessibilityHint = canSwitch ? "Choose a keyboard model" : nil
+    accessibilityHint = canSwitch ? "Choose a keyboard model or writing preset" : nil
     accessibilityValue = pickerOpen ? "Expanded" : nil
   }
 
@@ -228,5 +239,85 @@ import YapperCore
   private static func font(_ style: UIFont.TextStyle, weight: UIFont.Weight) -> UIFont {
     let base = UIFont.preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large))
     return UIFontMetrics(forTextStyle: style).scaledFont(for: .systemFont(ofSize: base.pointSize, weight: weight))
+  }
+}
+
+/// One selectable writing preset card inside the keyboard's model & preset picker.
+@MainActor final class PresetChoiceRow: UIControl {
+  init(name: String, subtitle: String, selected: Bool, identifier: String) {
+    super.init(frame: .zero)
+    backgroundColor = .secondarySystemFill
+    layer.cornerRadius = 10
+    layer.cornerCurve = .continuous
+
+    let icon = UIImageView(
+      image: UIImage(
+        systemName: "textformat",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)))
+    ModelBadgeButton.configureIcon(icon, size: 16, tint: .label)
+
+    let title = UILabel()
+    title.text = name
+    title.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+      for: .systemFont(ofSize: 15, weight: .semibold))
+    title.adjustsFontForContentSizeCategory = true
+    title.textColor = .label
+    title.numberOfLines = 1
+
+    let detail = UILabel()
+    detail.text = subtitle
+    detail.font = .preferredFont(forTextStyle: .caption1)
+    detail.adjustsFontForContentSizeCategory = true
+    detail.textColor = .secondaryLabel
+    detail.numberOfLines = 1
+    detail.lineBreakMode = .byTruncatingTail
+
+    let text = UIStackView(arrangedSubviews: [title, detail])
+    text.axis = .vertical
+    text.spacing = 1
+    text.alignment = .leading
+    text.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+    let spacer = UIView()
+    spacer.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
+
+    let check = UIImageView(
+      image: UIImage(
+        systemName: selected ? "checkmark.circle.fill" : "circle",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)))
+    ModelBadgeButton.configureIcon(check, size: 22, tint: selected ? .systemIndigo : .tertiaryLabel)
+
+    let stack = UIStackView(arrangedSubviews: [icon, text, spacer, check])
+    stack.axis = .horizontal
+    stack.alignment = .center
+    stack.spacing = 10
+    stack.isUserInteractionEnabled = false
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    for view in stack.arrangedSubviews { view.isUserInteractionEnabled = false }
+    addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.topAnchor.constraint(equalTo: topAnchor, constant: 7),
+      stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -7),
+      stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+      stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+    ])
+
+    isAccessibilityElement = true
+    accessibilityIdentifier = "keyboardPreset." + identifier
+    accessibilityLabel = "\(name), \(subtitle)"
+    accessibilityTraits = selected ? [.button, .selected] : .button
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override var isHighlighted: Bool {
+    didSet {
+      guard oldValue != isHighlighted else { return }
+      backgroundColor = isHighlighted ? .tertiarySystemFill : .secondarySystemFill
+      alpha = isHighlighted ? 0.85 : 1
+    }
   }
 }

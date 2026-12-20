@@ -8,8 +8,16 @@ import YapperCore
   var onDeleteBackward: (() -> Bool)?
   var onMoveCursor: ((Int) -> Bool)?
   var onTrackpadStateChanged: ((Bool) -> Void)?
+  /// Hold-to-dictate on the spacebar (opt-in); returns whether dictation started.
+  var onSpacebarHoldDictateBegan: (() -> Bool)?
+  var onSpacebarHoldDictateEnded: (() -> Void)?
   /// The host document's identifier; every touch gesture is bound to the document it started in.
   var documentIdentifier: (() -> UUID)?
+
+  var spacebarHoldMode: SpacebarHoldMode {
+    get { space.holdMode }
+    set { space.holdMode = newValue }
+  }
 
   private let comma = KeycapControl(style: .character)
   private let period = KeycapControl(style: .character)
@@ -41,12 +49,31 @@ import YapperCore
   }
 
   func setEditingEnabled(_ enabled: Bool) {
-    guard editingEnabled != enabled else { return }
+    let keepSpaceForHold = !enabled && space.isHoldDictating
+    if editingEnabled == enabled && !keepSpaceForHold { return }
     editingEnabled = enabled
-    if !enabled { cancelInteractions() }
-    for key in [comma, period, space, backspace, returnKey] as [UIControl] { key.isEnabled = enabled }
-    alpha = enabled ? 1 : 0.45
-    isUserInteractionEnabled = enabled
+    if !enabled {
+      if keepSpaceForHold {
+        keyDocument = nil
+        backspaceDocument = nil
+        backspace.cancelRepeat()
+        for key in [comma, period, returnKey, backspace] as [UIControl]
+          where key.isTracking || key.isHighlighted
+        {
+          key.cancelTracking(with: nil)
+          key.isHighlighted = false
+        }
+      } else {
+        cancelInteractions()
+      }
+    }
+    for key in [comma, period, backspace, returnKey] as [UIControl] {
+      key.isEnabled = enabled
+      key.alpha = enabled ? 1 : 0.45
+    }
+    space.isEnabled = enabled || keepSpaceForHold
+    space.alpha = (enabled || keepSpaceForHold) ? 1 : 0.45
+    isUserInteractionEnabled = enabled || keepSpaceForHold
   }
 
   func setTrackpadDimming(_ active: Bool) {
@@ -131,6 +158,15 @@ import YapperCore
     }
     space.onTrackpadStateChanged = { [weak self] active in
       self?.onTrackpadStateChanged?(active)
+    }
+    space.onHoldDictateBegan = { [weak self] in
+      guard let self, self.editingEnabled, self.isSameDocument(self.spaceDocument) else {
+        return false
+      }
+      return self.onSpacebarHoldDictateBegan?() ?? false
+    }
+    space.onHoldDictateEnded = { [weak self] in
+      self?.onSpacebarHoldDictateEnded?()
     }
 
     let stack = UIStackView(arrangedSubviews: [comma, period, space, backspace, returnKey])
@@ -371,10 +407,25 @@ import YapperCore
   var onInsertSpace: (() -> Void)?
   var onMoveCursor: ((Int) -> Void)?
   var onTrackpadStateChanged: ((Bool) -> Void)?
+  var onHoldDictateBegan: (() -> Bool)?
+  var onHoldDictateEnded: (() -> Void)?
   var onGestureBegan: (() -> Void)?
   var onGestureEnded: (() -> Void)?
   /// VoiceOver cursor steps; returns whether the cursor moved.
   var onAccessibilityMoveCursor: ((Int) -> Bool)?
+
+  var holdMode: SpacebarHoldMode {
+    get { trackpad.holdMode }
+    set {
+      guard trackpad.holdMode != newValue else { return }
+      trackpad.holdMode = newValue
+      accessibilityHint =
+        newValue == .holdToDictate
+        ? "Hold to dictate, or drag to move the cursor"
+        : "Hold or drag to move the cursor"
+    }
+  }
+  var isHoldDictating: Bool { trackpad.isHoldDictating }
 
   private var trackpad = KeyboardTrackpad()
   private var holdTask: Task<Void, Never>?
@@ -425,8 +476,13 @@ import YapperCore
     touchActive = false
     isHighlighted = false
     let wasActive = trackpad.isActive
+    let wasHoldDictating = trackpad.isHoldDictating
     trackpad.cancel()
     if wasActive { trackpadDidEnd() }
+    if wasHoldDictating {
+      holdDictateDidEnd()
+      onHoldDictateEnded?()
+    }
   }
 
   override func didMoveToWindow() {
@@ -447,8 +503,12 @@ import YapperCore
     lightImpact.prepare()
     mediumImpact.prepare()
     selectionFeedback.prepare()
+    let delay =
+      trackpad.holdMode == .holdToDictate
+      ? KeyboardHoldDictation.defaultThreshold
+      : KeyboardTrackpad.holdActivationDelay
     holdTask = Task { [weak self] in
-      do { try await Task.sleep(for: KeyboardTrackpad.holdActivationDelay) } catch { return }
+      do { try await Task.sleep(for: delay) } catch { return }
       self?.holdElapsed()
     }
   }
@@ -481,10 +541,14 @@ import YapperCore
     guard touchActive, let touch = touches.first else { return }
     touchActive = false
     let wasActive = trackpad.isActive
+    let wasHoldDictating = trackpad.isHoldDictating
     let inside = bounds.insetBy(dx: -16, dy: -16).contains(touch.location(in: self))
     let outcome = trackpad.endTouch(inside: inside)
     if wasActive {
       trackpadDidEnd()
+    } else if wasHoldDictating {
+      holdDictateDidEnd()
+      onHoldDictateEnded?()
     } else if outcome == .insertSpace {
       lightImpact.impactOccurred()
       onInsertSpace?()
@@ -498,11 +562,24 @@ import YapperCore
     isHighlighted = false
     touchActive = false
     let wasActive = trackpad.isActive
+    let wasHoldDictating = trackpad.isHoldDictating
     trackpad.cancel()
     if wasActive { trackpadDidEnd() }
+    if wasHoldDictating {
+      holdDictateDidEnd()
+      onHoldDictateEnded?()
+    }
   }
 
   override func applyAppearance() {
+    if trackpad.isHoldDictating {
+      let red = UIColor.systemRed
+      backgroundColor = red.withAlphaComponent(0.22)
+      layer.borderWidth = 1
+      layer.borderColor = red.resolvedColor(with: traitCollection).cgColor
+      layer.shadowOpacity = 0
+      return
+    }
     guard trackpad.isActive else {
       super.applyAppearance()
       layer.borderWidth = 0
@@ -521,8 +598,25 @@ import YapperCore
 
   private func holdElapsed() {
     holdTask = nil
-    guard touchActive, trackpad.activateFromHold() else { return }
+    guard touchActive else { return }
+    if trackpad.holdMode == .holdToDictate {
+      guard trackpad.activateHoldDictation() else { return }
+      if onHoldDictateBegan?() == true {
+        mediumImpact.impactOccurred()
+        titleLabel.text = "Release to finish"
+        applyAppearance()
+      } else {
+        trackpad.cancel()
+      }
+      return
+    }
+    guard trackpad.activateFromHold() else { return }
     trackpadDidBegin()
+  }
+
+  private func holdDictateDidEnd() {
+    titleLabel.text = "space"
+    applyAppearance()
   }
 
   private func trackpadDidBegin() {
