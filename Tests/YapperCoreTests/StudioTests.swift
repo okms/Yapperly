@@ -53,7 +53,17 @@ import Testing
   }
 }
 
-@Test func historyDefaultsToOffAndBoundsStorage() throws {
+// A Mac refuses files that ask for complete protection while its screen is locked or in a
+// session without the login keychain, as on a build host overnight. The store cannot be
+// exercised there, so the test is skipped instead of failing.
+private let protectedFilesWritable: Bool = {
+  let probe = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: probe) }
+  return (try? Data([0]).write(to: probe, options: [.atomic, .completeFileProtection])) != nil
+}()
+
+@Test(.enabled(if: protectedFilesWritable))
+func historyDefaultsToOffAndBoundsStorage() throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: directory) }
   let store = TakeStore(folder: directory, limit: 2)
