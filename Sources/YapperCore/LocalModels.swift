@@ -172,15 +172,15 @@ public struct LocalModelStore: Sendable {
 
   /// Checks a downloaded temporary file against the catalog entry, then moves it into place.
   public func place(_ temporary: URL, as file: LocalModel.File, of model: LocalModel) throws {
+    // Whatever goes wrong below, the download does not stay behind in the temporary folder.
+    var moved = false
+    defer { if !moved { try? FileManager.default.removeItem(at: temporary) } }
     guard model.files.contains(file) else {
       throw Problem("The file \(file.path) is not part of this model.")
     }
     guard !file.path.hasPrefix("/"), !file.path.split(separator: "/").contains("..") else {
       throw Problem("The file path \(file.path) is invalid.")
     }
-    // Whatever goes wrong below, the download does not stay behind in the temporary folder.
-    var moved = false
-    defer { if !moved { try? FileManager.default.removeItem(at: temporary) } }
     let dir = directory(for: model)
     let destination = dir.appendingPathComponent(file.path)
     let attrs = try? FileManager.default.attributesOfItem(atPath: temporary.path)

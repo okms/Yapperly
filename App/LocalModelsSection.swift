@@ -142,7 +142,7 @@ private struct ModelRow: View {
           Button("Remove", role: .destructive) { showingRemoveConfirmation = true }
         }
         if case .failed = status {
-          Button("Remove", role: .destructive) { library.remove(model) }
+          Button("Remove", role: .destructive) { removeFiles() }
         }
       }
       statusContent
@@ -157,11 +157,7 @@ private struct ModelRow: View {
     .confirmationDialog(
       "Remove \(model.title)?", isPresented: $showingRemoveConfirmation, titleVisibility: .visible
     ) {
-      Button("Remove", role: .destructive) {
-        if isSelected { options.model = LocalModels.appleSpeech }
-        library.remove(model)
-        Task { await OnDeviceSpeech.unload() }
-      }
+      Button("Remove", role: .destructive) { removeFiles() }
       Button("Cancel", role: .cancel) {}
     } message: {
       Text("Its files are deleted from this device. You can download it again.")
@@ -175,6 +171,13 @@ private struct ModelRow: View {
         OnDeviceSpeech.warm(model)
       }
     }
+  }
+
+  /// Deletes the model's files. The choice goes back to Apple speech when this model was selected.
+  private func removeFiles() {
+    if isSelected { options.model = LocalModels.appleSpeech }
+    library.remove(model)
+    Task { await OnDeviceSpeech.unload() }
   }
 
   private func select() {
@@ -217,7 +220,7 @@ private struct ModelRow: View {
           .accessibilityLabel("Try downloading \(model.title) again")
           // Deletes what an unfinished download left on disk. Nothing usable is lost, so no
           // confirmation.
-          Button("Remove", role: .destructive) { library.remove(model) }
+          Button("Remove", role: .destructive) { removeFiles() }
             .buttonStyle(.borderless)
             .accessibilityLabel("Remove \(model.title)")
         }

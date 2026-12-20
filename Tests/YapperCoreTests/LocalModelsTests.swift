@@ -329,6 +329,12 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
 
   #expect(throws: (any Error).self) { try store.place(download, as: file, of: model) }
   #expect(!FileManager.default.fileExists(atPath: download.path))
+
+  // A file the model does not list is refused, and its download goes too.
+  let stray = LocalModel.File(path: "a/two.bin", bytes: 3, sha256: file.sha256)
+  try Data("abc".utf8).write(to: download)
+  #expect(throws: (any Error).self) { try store.place(download, as: stray, of: model) }
+  #expect(!FileManager.default.fileExists(atPath: download.path))
 }
 
 /// CC BY 4.0 asks for the creator of the work and of the work it was adapted from.
