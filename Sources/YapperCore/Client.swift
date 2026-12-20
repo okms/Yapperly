@@ -134,17 +134,25 @@ public enum Client {
     return try Options.cleaned(await send(request))
   }
 
-  public static func translate(_ text: String, options: Options, key: String) async throws -> String {
-    try await translate(text, options: options, key: key) { request in
+  public static func translate(
+    _ text: String, to target: TranslationTarget? = nil, options: Options, key: String
+  ) async throws -> String {
+    try await translate(text, to: target, options: options, key: key) { request in
       try await send(request)
     }
   }
 
   static func translate(
-    _ text: String, options: Options, key: String,
+    _ text: String, to target: TranslationTarget? = nil, options: Options, key: String,
     send response: @Sendable (URLRequest) async throws -> Data
   ) async throws -> String {
-    let request = try authorize(options.translationRequest(text), key: key, google: false)
+    let translation: URLRequest
+    if let target {
+      translation = try options.translationRequest(text, to: target)
+    } else {
+      translation = try options.translationRequest(text)
+    }
+    let request = try authorize(translation, key: key, google: false)
     return try Options.cleaned(await response(request)).trimmingCharacters(in: .whitespacesAndNewlines)
   }
 }

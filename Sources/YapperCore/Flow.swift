@@ -1,7 +1,9 @@
 import Foundation
 
 public struct Flow: Sendable {
-  public enum Phase: Sendable { case idle, preparing, recording, finishing, delivering }
+  public enum Phase: Sendable {
+    case idle, preparing, recording, finishing, translating, delivering
+  }
   public private(set) var phase: Phase = .idle
   public private(set) var id: UUID?
   public init() {}
@@ -22,21 +24,31 @@ public struct Flow: Sendable {
     phase = .finishing
     return true
   }
+  /// Translating holds the same recording before committing to another app.
+  public mutating func beginTranslation(_ token: UUID) -> Bool {
+    guard phase == .finishing, id == token else { return false }
+    phase = .translating
+    return true
+  }
   /// Committing to another app is irreversible. Keep ownership until verification finishes.
   public mutating func beginDelivery(_ token: UUID) -> Bool {
-    guard phase == .finishing, id == token else { return false }
+    guard phase == .finishing || phase == .translating, id == token else { return false }
     phase = .delivering
     return true
   }
   public var canCancel: Bool { phase != .idle && phase != .delivering }
   public func livePreview(route: Route, text: String, draft: String) -> String {
-    guard route.isLive, phase == .recording || phase == .finishing || phase == .delivering
+    guard route.isLive,
+      phase == .recording || phase == .finishing || phase == .translating || phase == .delivering
     else { return "" }
     return Transcript.preview(text: text, draft: draft)
   }
-  public func canExpire(_ token: UUID) -> Bool { phase == .finishing && id == token }
+  public func canExpire(_ token: UUID) -> Bool {
+    (phase == .finishing || phase == .translating) && id == token
+  }
   public mutating func complete(_ token: UUID) -> Bool {
-    guard phase == .finishing || phase == .delivering, id == token else { return false }
+    guard phase == .finishing || phase == .translating || phase == .delivering, id == token
+    else { return false }
     phase = .idle
     id = nil
     return true

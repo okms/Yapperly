@@ -51,8 +51,13 @@ extension Options {
       #endif
     }
     if translate {
-      detail +=
-        " \(editor == .google ? "Google" : host) receives your transcript when you choose translation on the keyboard."
+      #if os(macOS)
+        detail +=
+          " \(editor == .google ? "Google" : host) receives your transcript when you choose translation."
+      #else
+        detail +=
+          " \(editor == .google ? "Google" : host) receives your transcript when you choose translation on the keyboard."
+      #endif
     }
     if cursorContext {
       if route.isLocal && !polish {
