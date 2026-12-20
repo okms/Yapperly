@@ -9,6 +9,8 @@ struct DictateIntent: AudioRecordingIntent {
   static let title: LocalizedStringResource = "Toggle Yapperly Dictation"
   static let description = IntentDescription("Run to start recording. Run again to finish and copy the result.")
   static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
+  @Parameter(title: "Preset name") var presetName: String?
+
   @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
     let recorder = Recorder.shared
     if recorder.flow.phase == .recording {
@@ -20,16 +22,26 @@ struct DictateIntent: AudioRecordingIntent {
       recorder.consent.next == .record else {
       throw Problem("Open Yapperly and complete setup or finish the current session first.")
     }
+    let presetOverride: UUID?
+    if let presetName, !presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      let trimmed = presetName.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard let match = recorder.style.presets.first(where: {
+        $0.name.localizedCaseInsensitiveCompare(trimmed) == .orderedSame
+      }) else {
+        throw Problem("Choose a preset saved in Yapperly.")
+      }
+      presetOverride = match.id
+    } else {
+      presetOverride = nil
+    }
     #if os(iOS)
       guard recorder.activity == nil else { throw Problem("A recording is already starting.") }
-      async let startedActivity = ListeningActivityController.start()
-      recorder.start(keyboard: true, copy: true)
+      Recorder.bindListeningActivityActions()
+      recorder.start(keyboard: true, copy: true, presetOverride: presetOverride)
       guard let id = recorder.flow.id else {
-        if let activity = try? await startedActivity {
-          await ListeningActivityController.end(activity)
-        }
         throw Problem("Open Yapperly to finish setup.")
       }
+      async let startedActivity = ListeningActivityController.start(sessionID: id)
       await recorder.waitUntilStarted(id)
       let activity: String
       do {
@@ -46,7 +58,7 @@ struct DictateIntent: AudioRecordingIntent {
       }
       return .result(dialog: "Listening.")
     #else
-      recorder.start(copy: true)
+      recorder.start(copy: true, presetOverride: presetOverride)
       guard let id = recorder.flow.id else {
         throw Problem("Open Yapperly to finish setup.")
       }

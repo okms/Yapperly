@@ -352,6 +352,10 @@ final class Recorder {
       let cursorContext: Bool
       let shortcuts: [Route]
       let translation: TranslationTarget?
+      let polish: Bool?
+      let instruction: String?
+      let presets: [KeyboardPresetChoice]?
+      let activePreset: UUID?
       let textEditor: Editor?
       let textModel: String
       let textBase: String
@@ -374,10 +378,20 @@ final class Recorder {
         cursorContext = options.cursorContext
         shortcuts = options.optionalKeyboardRoutes.filter { options.hasKeyboardShortcut($0) }
         translation = options.translate ? options.translationTarget : nil
-        textEditor = options.translate ? options.editor : nil
-        textModel = options.translate ? options.textModel : ""
-        textBase = options.translate && options.editor == .compatible ? options.base : ""
-        writingRules = options.translate ? options.writingRules : ""
+        polish = options.polish ? true : nil
+        instruction = options.polish ? options.instruction : nil
+        let presetChoices = style.presets.map {
+          KeyboardPresetChoice(
+            id: $0.id, name: $0.name,
+            skipsCleanup: $0.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        presets = presetChoices.isEmpty ? nil : presetChoices
+        activePreset = style.active
+        let usesText = options.translate || options.polish
+        textEditor = usesText ? options.editor : nil
+        textModel = usesText ? options.textModel : ""
+        textBase = usesText && options.editor == .compatible ? options.base : ""
+        writingRules = usesText ? options.writingRules : ""
         vocabulary = style.vocabulary
         rules = style.rules
         speechInstructions = style.modelInstructions.filter { $0.role == .speech }
@@ -416,8 +430,16 @@ final class Recorder {
         do {
           let profiles = try snapshot.keyboardProfiles(style: styleSnapshot, key: Vault.read)
           let translator = snapshot.keyboardTranslator(key: Vault.read)
+          let cleaner = snapshot.keyboardCleaner(style: styleSnapshot, key: Vault.read)
+          let presets = styleSnapshot.presets.map {
+            KeyboardPresetChoice(
+              id: $0.id, name: $0.name,
+              skipsCleanup: $0.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          }
           try Task.checkCancellation()
-          try Bridge.publish(profiles, translator: translator)
+          try Bridge.publish(
+            profiles, translator: translator, cleaner: cleaner,
+            presets: presets, selectedPresetID: styleSnapshot.active)
           await MainActor.run {
             guard let self, KeyboardSignature(self.options, style: self.style) == sigValue else {
               return
@@ -570,9 +592,24 @@ final class Recorder {
     refreshAccess()
   }
 
+    #if os(iOS)
+      static func bindListeningActivityActions() {
+        ListeningActivityController.onActivityAction = { sessionID, action in
+          let rec = Recorder.shared
+          guard rec.flow.id == sessionID else { return }
+          switch action {
+          case .stop:
+            if rec.flow.phase == .recording { rec.stop() }
+          case .cancel:
+            if rec.flow.canCancel { rec.cancel() }
+          }
+        }
+      }
+    #endif
   func start(
     keyboard: Bool = false, copy: Bool = false, atCursor: Bool = false,
-    translate: Bool = false, target: TranslationTarget? = nil, refresh: Bool = true
+    translate: Bool = false, target: TranslationTarget? = nil, presetOverride: UUID? = nil,
+    refresh: Bool = true
   ) {
     guard !busy, !translatingTranscript, !modal, !showingSetup, !showingExtras else { return }
     if refresh { refreshAccess() }
@@ -626,7 +663,9 @@ final class Recorder {
       let playedStartCue = false
       let appContext: AppContext? = nil
     #endif
-    let config = style.configured(options, for: appID)
+    var effectiveStyle = style
+    if let presetOverride { effectiveStyle.active = presetOverride }
+    let config = effectiveStyle.configured(options, for: appID)
     #if os(macOS)
       work = Task { [target, appContext] in
         await self.record(
