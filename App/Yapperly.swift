@@ -329,7 +329,7 @@ struct Studio: View {
     #if os(iOS)
       GeometryReader { proxy in
         ScrollView {
-          content.frame(minHeight: proxy.size.height)
+          content.frame(minHeight: proxy.size.height, alignment: .top)
         }.scrollDismissesKeyboard(.interactively)
       }
       .background(
@@ -389,7 +389,12 @@ struct Studio: View {
             .buttonStyle(.plain)
         }.padding(12).background(.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 14))
       }
-      output
+      #if os(iOS)
+        // The transcript takes the height the other rows leave, so the screen is filled.
+        output.frame(maxHeight: .infinity)
+      #else
+        output
+      #endif
       #if os(macOS)
         Button(
           "\(shortcutKey.rawValue)   ·   \(shortcutMode.rawValue)", systemImage: "cursorarrow.click"
@@ -579,13 +584,14 @@ struct Studio: View {
                   .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
               }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
           } else {
             // Defer UITextView / TextKit 2 initialization on cold launch until tapped or populated.
             Text("Your words will appear here.")
               .foregroundStyle(.secondary)
               .padding(.horizontal, 5)
               .padding(.vertical, 8)
-              .frame(maxWidth: .infinity, minHeight: 110, alignment: .topLeading)
+              .frame(maxWidth: .infinity, minHeight: 110, maxHeight: .infinity, alignment: .topLeading)
               .contentShape(Rectangle())
               .onTapGesture {
                 guard !recorder.busy else { return }
@@ -593,7 +599,7 @@ struct Studio: View {
                 transcriptFocused = true
               }
           }
-        }.frame(minHeight: 110)
+        }.frame(minHeight: 110, maxHeight: .infinity, alignment: .topLeading)
       #else
         ZStack(alignment: .topLeading) {
           TextEditor(text: $recorder.text).scrollContentBackground(.hidden).font(.body).disabled(
@@ -616,7 +622,11 @@ struct Studio: View {
         Spacer()
         Text("\(recorder.wordCount) words")
       }.font(.caption).foregroundStyle(.secondary)
-    }.padding(16).background(
+    }
+    #if os(iOS)
+      .frame(maxHeight: .infinity, alignment: .top)
+    #endif
+    .padding(16).background(
       scheme == .dark ? Color(white: 0.14) : Color.white, in: RoundedRectangle(cornerRadius: 20))
   }
 }
