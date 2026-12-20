@@ -142,6 +142,8 @@ enum AccessGuide {
       .onChange(of: scenePhase) { _, phase in
         if phase == .active { refreshAccess() }
       }
+      // The speech row appears when on-device speech is chosen while this view is showing.
+      .onChange(of: showSpeech) { refreshAccess() }
     }
 
     private var speechRow: some View {
@@ -316,8 +318,12 @@ enum AccessGuide {
           Task {
             defer { preparing = false }
             do {
-              guard await AccessGuide.requestMicrophone() == .allowed else {
-                throw Problem("Allow microphone access for Yapperly in Settings.")
+              let microphone = await AccessGuide.requestMicrophone()
+              guard microphone == .allowed else {
+                throw Problem(
+                  microphone == .restricted
+                    ? "Microphone access is restricted on this device."
+                    : "Allow microphone access for Yapperly in Settings.")
               }
               try await KeyboardSpeech.prepare(locale: chosen)
               message = "Ready for on-device dictation."

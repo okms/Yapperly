@@ -340,8 +340,8 @@ struct Preferences: View {
     let change = " Change the preset under Writing presets and dictionary on the main screen."
     if preset.instruction.isEmpty {
       return "While the " + preset.name
-        + " writing preset is active, your transcript isn’t sent to the text model for cleanup. Word replacements still apply."
-        + change + keyboard
+        + " writing preset is active, your transcript isn’t sent to the text model for cleanup. Word replacements still apply in the app."
+        + change + " Direct keyboard dictation skips cleanup and word replacements."
     }
     return "Your text model edits each finished transcript with the " + preset.name
       + " writing preset’s instructions instead of these." + change + keyboard
@@ -368,46 +368,22 @@ struct Preferences: View {
     }
   }
 
-  /// Accounts whose keys the saved settings give the keyboard for speech.
-  private var keyboardSpeechAccounts: Set<String> {
-    let saved = recorder.options
-    guard !saved.route.isLocal else { return [] }
-    var routes = saved.optionalKeyboardRoutes.filter { saved.hasKeyboardShortcut($0) }
-    routes.append(saved.route)
+  /// Accounts whose keys the given settings give the keyboard for speech, once saved.
+  private func keyboardSpeechAccounts(_ settings: Options) -> Set<String> {
+    guard !settings.route.isLocal else { return [] }
+    var routes = settings.optionalKeyboardRoutes.filter { settings.hasKeyboardShortcut($0) }
+    routes.append(settings.route)
     return Set(
       routes.compactMap { route in
-        var candidate = saved
+        var candidate = settings
         candidate.route = route
         return try? candidate.account
       })
   }
-  /// The keyboard gets no translator until the text provider has a usable key, and nothing
-  /// at all without a usable speech model, so the note must not claim a key is shared
-  /// before one is.
-  private var translationKeyNote: String {
-    guard options.translate else {
-      // Switched off here but not saved yet: the keyboard keeps what it was given.
-      if translationPublished {
-        let alsoSpeech =
-          (try? recorder.options.editorAccount).map(keyboardSpeechAccounts.contains) == true
-        return alsoSpeech
-          ? "The keyboard can still translate until you save. It keeps this key for speech."
-          : "The keyboard still has your text provider’s key for translation. Save to stop sharing it."
-      }
-      // The keyboard may hold the same key already, for speech.
-      if keyboardPublished, let account = try? options.editorAccount,
-        keyboardSpeechAccounts.contains(account)
-      {
-        return (keys[account] ?? "").isEmpty
-          ? "Your text model uses a key that the keyboard already holds for speech, through Keychain. Turning this on also lets the keyboard translate with it."
-          : "The keyboard still has your previous key for speech. Turning this on and saving shares the replacement for translation through Keychain."
-      }
-      return "Turning this on shares your text provider’s key with the keyboard through Keychain."
-    }
-    // Without a usable speech model the keyboard is given nothing at all, so both models
-    // are prerequisites. The note lists every gap, since Save would stop at the next one.
-    let text = textGaps
-    let speech = speechGaps
+  /// Everything both models still lack before the keyboard can translate. Without a usable
+  /// speech model the keyboard is given nothing at all, so both are prerequisites, and Save
+  /// would stop at the next gap. Shared requirements are named once.
+  private func translationNeeds(text: [Missing], speech: [Missing]) -> String? {
     var needs = [String]()
     // Custom speech and custom text use one endpoint address, and one account can serve both.
     if text.contains(.endpoint), speech.contains(.endpoint) {
@@ -417,17 +393,14 @@ struct Preferences: View {
     } else if speech.contains(.endpoint) {
       needs.append("your speech provider’s endpoint address")
     }
-    if text.contains(.key), speech.contains(.key),
-      (try? options.account) == (try? options.editorAccount)
-    {
+    let sameAccount = (try? options.account) == (try? options.editorAccount)
+    if text.contains(.key), speech.contains(.key), sameAccount {
       needs.append("the API key that your speech and text models share")
     } else {
       if text.contains(.key) { needs.append("your text provider’s API key") }
       if speech.contains(.key) { needs.append("your speech provider’s API key") }
     }
-    if text.contains(.replacement), speech.contains(.replacement),
-      (try? options.account) == (try? options.editorAccount)
-    {
+    if text.contains(.replacement), speech.contains(.replacement), sameAccount {
       needs.append("the replacement key that your speech and text models share")
     } else {
       if text.contains(.replacement) { needs.append("your text provider’s replacement key") }
@@ -435,11 +408,40 @@ struct Preferences: View {
     }
     if text.contains(.model) { needs.append("a text model ID") }
     if speech.contains(.model) { needs.append("a speech model ID") }
-    if !needs.isEmpty {
-      let list =
-        needs.count > 1
-        ? needs.dropLast().joined(separator: ", ") + " and " + needs[needs.count - 1] : needs[0]
-      return "Add " + list
+    guard let last = needs.last else { return nil }
+    return needs.count > 1 ? needs.dropLast().joined(separator: ", ") + " and " + last : last
+  }
+  /// The sheet edits a draft, and the keyboard is given nothing before Save. The note says
+  /// what saving will share, and separately what the keyboard holds now where that differs.
+  private var translationKeyNote: String {
+    guard options.translate else {
+      // Switched off here but not saved yet: the keyboard keeps what it was given.
+      if translationPublished {
+        let staysForSpeech =
+          (try? recorder.options.editorAccount).map(keyboardSpeechAccounts(options).contains)
+          == true
+        return staysForSpeech
+          ? "The keyboard can still translate until you save. It keeps this key for speech."
+          : "The keyboard still has your text provider’s key for translation. Save to stop sharing it."
+      }
+      var note = "Turning this on and saving shares your text provider’s key with the keyboard through Keychain."
+      // The keyboard may hold the same key already, for speech.
+      if keyboardPublished, let account = try? options.editorAccount,
+        keyboardSpeechAccounts(recorder.options).contains(account)
+      {
+        note =
+          (keys[account] ?? "").isBlank
+          ? "Your text model uses a key that the keyboard already holds for speech, through Keychain. Turning this on and saving also lets the keyboard translate with it."
+          : "The keyboard still has your previous key for speech. Turning this on and saving shares the replacement for translation through Keychain."
+      }
+      // While this is off the text model is not looked at, so only speech gaps are known.
+      if let needs = translationNeeds(text: [], speech: speechGaps) {
+        note += " Keyboard translation also needs " + needs + "."
+      }
+      return note
+    }
+    if let needs = translationNeeds(text: textGaps, speech: speechGaps) {
+      return "Add " + needs
         + " and save to enable keyboard translation. Saving then shares your text provider’s key with the keyboard through Keychain."
     }
     // Present tense only for what the keyboard already holds: translation is published and
@@ -450,7 +452,7 @@ struct Preferences: View {
       return "The text provider’s key is shared with the keyboard through Keychain."
     }
     if keyboardPublished, let account = try? options.editorAccount,
-      keyboardSpeechAccounts.contains(account), (keys[account] ?? "").isEmpty
+      keyboardSpeechAccounts(recorder.options).contains(account), (keys[account] ?? "").isEmpty
     {
       return
         "The keyboard already holds your text model’s key for speech, through Keychain. Saving also lets the keyboard translate with it."
@@ -1034,7 +1036,7 @@ private struct KeyboardModelsPage: View {
       Section {
         Text(included)
         if let warning {
-          Attention(text: warning + ". The keyboard gets no models until this is set up.")
+          Attention(text: warning + ". Saving like this leaves the keyboard with no models.")
         }
       } header: {
         Text("Current speech provider")
@@ -1053,8 +1055,8 @@ private struct KeyboardModelsPage: View {
           // Stated before the first switch, so it is read before a key is shared.
           Text(
             (warning == nil
-              ? "Each switch shares that provider’s saved key with the keyboard through Keychain."
-              : "Until your speech model is set up, the keyboard gets no models, including the ones below. Once it is, each switch shares that provider’s saved key with the keyboard through Keychain.")
+              ? "When you save, each switch that is on shares that provider’s saved key with the keyboard through Keychain."
+              : "Saving without a usable speech model leaves the keyboard with no models, including the ones below. Once it is set up, saving shares each enabled provider’s saved key with the keyboard through Keychain.")
               + " Only the provider selected on the keyboard receives your recording."
           )
           .font(.footnote).foregroundStyle(.secondary)
@@ -1406,9 +1408,11 @@ private struct Catalog: View {
           Section(matches.count == 1 ? "1 model" : "\(matches.count) models") {
             if matches.isEmpty {
               Text(
-                query.isEmpty
-                  ? "No candidates found. Try All models or enter an ID manually."
-                  : "No matching models."
+                !query.isEmpty
+                  ? "No matching models."
+                  : scope == .all
+                    ? "The provider returned no models. Close and type a model ID."
+                    : "No candidates found. Try All models, or close and type a model ID."
               )
               .foregroundStyle(.secondary)
             }
