@@ -68,3 +68,18 @@ public struct WaveformSmoother: Sendable, Equatable {
     return true
   }
 }
+
+/// A spatial envelope, not a timeline. Speech changes height at fixed horizontal positions.
+public enum RecorderEnvelope {
+  public static func bars(level: Float, count: Int) -> [Float] {
+    guard count > 0 else { return [] }
+    let amplitude = level.isFinite ? min(1, max(0, level)) : 0
+    return (0..<count).map { index in
+      let x = (Double(index) + 0.5) / Double(count)
+      let taper = min(1, min(x, 1 - x) * 5)
+      let lobes = abs(sin(.pi * (8 * x + 0.22 * sin(10 * .pi * x))))
+      let texture = 0.76 + 0.24 * cos(27 * .pi * x)
+      return amplitude * Float(taper * (0.12 + 0.88 * lobes) * texture)
+    }
+  }
+}

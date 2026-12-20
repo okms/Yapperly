@@ -596,8 +596,16 @@
     private var smoother = WaveformSmoother()
     nonisolated(unsafe) private var link: CADisplayLink?
 
+    var stationaryBarCount: Int?
+    private var targets = MicrophoneHistory().bars
+
     var history = MicrophoneHistory() {
       didSet {
+        if let stationaryBarCount {
+          targets = RecorderEnvelope.bars(level: history.bars.last ?? 0, count: stationaryBarCount)
+        } else {
+          targets = history.bars
+        }
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
           stopLink()
           needsDisplay = true
@@ -622,7 +630,7 @@
       super.viewDidMoveToWindow()
       if window == nil {
         stopLink()
-      } else if !isHiddenOrHasHiddenAncestor, !smoother.isSettled(against: history.bars) {
+      } else if !isHiddenOrHasHiddenAncestor, !smoother.isSettled(against: targets) {
         startLinkIfNeeded()
       }
     }
@@ -634,7 +642,7 @@
 
     override func viewDidUnhide() {
       super.viewDidUnhide()
-      if window != nil, !smoother.isSettled(against: history.bars) {
+      if window != nil, !smoother.isSettled(against: targets) {
         startLinkIfNeeded()
       }
     }
@@ -667,9 +675,9 @@
         needsDisplay = true
         return
       }
-      _ = smoother.step(toward: history.bars)
+      _ = smoother.step(toward: targets)
       needsDisplay = true
-      if smoother.isSettled(against: history.bars) {
+      if smoother.isSettled(against: targets) {
         stopLink()
       }
     }
@@ -684,10 +692,11 @@
       ctx.setFillColor(color)
       let bars =
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        ? history.bars
+        ? targets
         : smoother.displayed
       WaveformRenderer.draw(
-        bars: bars, in: ctx, size: bounds.size, color: color, heightScale: heightScale)
+        bars: bars, in: ctx, size: bounds.size, color: color,
+        fadesHistory: stationaryBarCount == nil, heightScale: heightScale)
     }
   }
 

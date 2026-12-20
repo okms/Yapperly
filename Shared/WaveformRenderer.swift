@@ -23,6 +23,7 @@ enum WaveformRenderer {
     in context: CGContext,
     size: CGSize,
     color: CGColor? = nil,
+    fadesHistory: Bool = true,
     heightScale: (Float) -> Float = { $0 }
   ) {
     guard size.width > 0, size.height > 0 else { return }
@@ -41,7 +42,7 @@ enum WaveformRenderer {
       let x = size.width * position
       let halfSpan = max(0, (CGFloat(heightScale(level)) * size.height - width) * 0.5)
       // Fade the oldest samples. Keep the newest sample easy to spot at the right.
-      let fade = min(1, 0.16 + position * 5)
+      let fade = fadesHistory ? min(1, 0.16 + position * 5) : 1
       context.setAlpha(fade * (0.36 + min(0.64, CGFloat(level) * 2)))
       context.move(to: CGPoint(x: x, y: centerY - halfSpan))
       context.addLine(to: CGPoint(x: x, y: centerY + halfSpan))

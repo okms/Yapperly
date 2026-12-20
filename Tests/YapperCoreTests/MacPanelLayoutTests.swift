@@ -74,7 +74,7 @@ import YapperCore
 
   @Test func stylePresentation() {
     #expect(!MacPanelStyle.bottomPanel.anchorsAtTop)
-    #expect(!MacPanelStyle.bottomCapsule.anchorsAtTop)
+    #expect(MacPanelStyle.bottomCapsule.anchorsAtTop)
     #expect(MacPanelStyle.notch.anchorsAtTop)
     #expect(MacPanelStyle.topCenter.anchorsAtTop)
     #expect(MacPanelStyle.bottomCapsule.isCompact)
@@ -87,8 +87,8 @@ import YapperCore
     #expect(!MacPanelStyle.bottomPanel.isHidden)
     #expect(!MacPanelGeometry.usesHardwareNotch(style: .none, metrics: Self.notchedMetrics))
 
-    #expect(MacPanelStyle.bottomPanel.summary == "Floating glass panel near the bottom of the active display.")
-    #expect(MacPanelStyle.bottomCapsule.summary == "Compact glass pill with an inline waveform near the bottom.")
+    #expect(MacPanelStyle.bottomPanel.summary == "Centered recorder with a waveform or inline live text.")
+    #expect(MacPanelStyle.bottomCapsule.summary == "Compact recorder below the menu bar. Hover for controls.")
     #expect(MacPanelStyle.notch.summary == "Expands from the MacBook notch, or top center on external displays.")
     #expect(MacPanelStyle.topCenter.summary == "Floating glass panel centered below the menu bar.")
     #expect(MacPanelStyle.none.summary == "Menu bar indicator only; no floating dictation panel.")
@@ -211,15 +211,15 @@ import YapperCore
 
   @Test func panelWidthsByDisplay() {
     let metrics = Self.notchedMetrics
-    #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: metrics) == 388)
-    #expect(MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: metrics) == 324)
+    #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: metrics) == 429)
+    #expect(MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: metrics) == 240)
     #expect(MacPanelGeometry.panelWidth(for: .topCenter, metrics: metrics) == 388)
     // notch 200 + 2 × 122 of wing space
     #expect(MacPanelGeometry.panelWidth(for: .notch, metrics: metrics) == 444)
 
     for metrics in [Self.external1440, Self.external4K] {
-      #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: metrics) == 388)
-      #expect(MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: metrics) == 324)
+      #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: metrics) == 429)
+      #expect(MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: metrics) == 240)
       #expect(MacPanelGeometry.panelWidth(for: .topCenter, metrics: metrics) == 388)
       #expect(MacPanelGeometry.panelWidth(for: .notch, metrics: metrics) == 388)
     }
@@ -248,12 +248,12 @@ import YapperCore
     #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: medium) == 268)
     #expect(MacPanelGeometry.panelWidth(for: .topCenter, metrics: medium) == 268)
     #expect(MacPanelGeometry.panelWidth(for: .notch, metrics: medium) == 268)
-    #expect(MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: medium) == 268)
+    #expect(MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: medium) == 240)
 
     let tiny = Self.narrow(width: 200)
     #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: tiny) == 260)
     #expect(MacPanelGeometry.panelWidth(for: .topCenter, metrics: tiny) == 260)
-    #expect(MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: tiny) == 240)
+    #expect(MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: tiny) == 200)
 
     // 300pt screen, 200pt notch: a 252pt panel would leave 12pt wings (< 72).
     let narrowNotched = MacScreenMetrics(
@@ -314,10 +314,10 @@ import YapperCore
     let metrics = Self.notchedMetrics
     #expect(
       MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 120)
-        == MacRect(x: 562, y: 24, width: 388, height: 120))
+        == MacRect(x: 541.5, y: 412.5, width: 429, height: 120))
     #expect(
       MacPanelGeometry.initialFrame(style: .bottomCapsule, metrics: metrics, height: 56)
-        == MacRect(x: 594, y: 20, width: 324, height: 56))
+        == MacRect(x: 636, y: 887, width: 240, height: 56))
     #expect(
       MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 120)
         == MacRect(x: 562, y: 815, width: 388, height: 120))
@@ -331,10 +331,10 @@ import YapperCore
       let metrics = Self.external1440
       #expect(
         MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 120)
-          == MacRect(x: 1086, y: 24, width: 388, height: 120))
+          == MacRect(x: 1065.5, y: 647.5, width: 429, height: 120))
       #expect(
         MacPanelGeometry.initialFrame(style: .bottomCapsule, metrics: metrics, height: 56)
-          == MacRect(x: 1118, y: 20, width: 324, height: 56))
+          == MacRect(x: 1160, y: 1357, width: 240, height: 56))
       #expect(
         MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 120)
           == MacRect(x: 1086, y: 1285, width: 388, height: 120))
@@ -352,10 +352,10 @@ import YapperCore
       // visibleFrame: x 1512…5352 (midX 3432), y -300…1735.
       #expect(
         MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 120)
-          == MacRect(x: 3238, y: -276, width: 388, height: 120))
+          == MacRect(x: 3217.5, y: 657.5, width: 429, height: 120))
       #expect(
         MacPanelGeometry.initialFrame(style: .bottomCapsule, metrics: metrics, height: 56)
-          == MacRect(x: 3270, y: -280, width: 324, height: 56))
+          == MacRect(x: 3312, y: 1677, width: 240, height: 56))
       #expect(
         MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: 120)
           == MacRect(x: 3238, y: 1605, width: 388, height: 120))
@@ -379,7 +379,7 @@ import YapperCore
       for height in [0.0, -20, .nan, .infinity, -.infinity] {
         let bottom = MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: height)
         #expect(bottom.height == 56)
-        #expect(bottom.y == 24)
+        #expect(bottom.y == 679.5)
         let top = MacPanelGeometry.initialFrame(style: .topCenter, metrics: metrics, height: height)
         #expect(top.height == 56)
         #expect(top.y == 1415 - 56 - 10)
@@ -411,22 +411,21 @@ import YapperCore
       #expect(capsule.y == metrics.visibleFrame.minY)
       // Just too tall for the default margin: shifted down so the top stays on screen.
       let tall = MacPanelGeometry.initialFrame(style: .bottomPanel, metrics: metrics, height: 1400)
-      #expect(tall.y == 15)
-      #expect(tall.maxY == metrics.visibleFrame.maxY)
+      #expect(tall.y == 7.5)
+      #expect(tall.midY == metrics.visibleFrame.midY)
     }
   }
 
   // MARK: Resizing
 
-  @Test func bottomAnchoredResizing() {
+  @Test func recorderResizing() {
     let metrics = Self.notchedMetrics
     for style in [MacPanelStyle.bottomPanel, .bottomCapsule] {
       let start = MacPanelGeometry.initialFrame(style: style, metrics: metrics, height: 56)
       let grown = MacPanelGeometry.resizedFrame(
         current: start, newHeight: 240, style: style, metrics: metrics)
-      #expect(grown.minY == start.minY)
+      #expect(style.isCompact ? grown.maxY == start.maxY : grown.midY == start.midY)
       #expect(grown.height == 240)
-      #expect(grown.maxY == start.minY + 240)
       #expect(grown.x == start.x)
       #expect(grown.width == start.width)
       let shrunk = MacPanelGeometry.resizedFrame(
@@ -439,10 +438,10 @@ import YapperCore
       let start = MacRect(x: 562, y: 24, width: 388, height: 120)
       let tall = MacPanelGeometry.resizedFrame(
         current: start, newHeight: 930, style: .bottomPanel, metrics: metrics)
-      #expect(tall == MacRect(x: 562, y: 3, width: 388, height: 930))
+      #expect(tall == MacRect(x: 562, y: 7.5, width: 388, height: 930))
       let exact = MacPanelGeometry.resizedFrame(
         current: start, newHeight: 909, style: .bottomPanel, metrics: metrics)
-      #expect(exact.y == 24)
+      #expect(exact.y == 18)
       let huge = MacPanelGeometry.resizedFrame(
         current: start, newHeight: 2000, style: .bottomCapsule, metrics: metrics)
       #expect(huge.y == metrics.visibleFrame.minY)
@@ -531,4 +530,14 @@ import YapperCore
   let frame = MacRect(x: 0, y: 0, width: 3200, height: 1800)
   let metrics = MacScreenMetrics(screenFrame: frame, visibleFrame: frame)
   #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: metrics) == 429)
+}
+
+@Test func stationaryBarsHaveFixedPeaksAndFollowCurrentEnergy() {
+  let quiet = RecorderEnvelope.bars(level: 0.2, count: 96)
+  let loud = RecorderEnvelope.bars(level: 0.8, count: 96)
+  #expect(quiet.count == 96)
+  #expect(zip(quiet, loud).allSatisfy { abs($0 * 4 - $1) < 0.0001 })
+  #expect(loud.max()! > 0.65)
+  #expect(loud.first! < 0.1)
+  #expect(RecorderEnvelope.bars(level: 0, count: 96).allSatisfy { $0 == 0 })
 }

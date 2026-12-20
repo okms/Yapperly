@@ -326,7 +326,7 @@
       stack.addArrangedSubview(translateHintLabel)
       stack.addArrangedSubview(shortcutConflictLabel)
 
-      panelPopup.addItems(withTitles: MacPanelStyle.allCases.map(\.rawValue))
+      panelPopup.addItems(withTitles: MacPanelStyle.allCases.map(\.displayName))
       panelPopup.target = self
       panelPopup.action = #selector(panelStyleChanged)
       addLabeledRow("Dictation panel", control: panelPopup, to: stack)

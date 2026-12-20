@@ -1559,8 +1559,14 @@
       panel.invalidateShadow()
       panel.orderFrontRegardless()
       if !wasVisible && !reduceMotion {
+        if effectiveStyle == .bottomPanel {
+          let entrance = CAKeyframeAnimation(keyPath: "transform.scale.x")
+          entrance.values = [0.991, 1.005, 1]
+          entrance.duration = 0.175
+          strip.layer?.add(entrance, forKey: "classic.enter")
+        }
         NSAnimationContext.runAnimationGroup { ctx in
-          ctx.duration = 0.14
+          ctx.duration = 0.175
           ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
           panel.animator().alphaValue = 1
         }
@@ -1755,13 +1761,12 @@
           syncPersistentMini(recorder, forceIdle: true)
           return
         }
-        hideCompletely()
-        return
       }
       dismiss = Task {
-        do { try await Task.sleep(for: .seconds(4)) } catch { return }
+        if !immediately {
+          do { try await Task.sleep(for: .seconds(4)) } catch { return }
+        }
         guard !Task.isCancelled else { return }
-        dismiss = nil
         if let recorder, MacAccess.alwaysShowMiniCapsule, !MacAccess.panelStyle.isHidden {
           recorder.clearCursorSwap()
           syncPersistentMini(recorder, forceIdle: true)
@@ -1770,11 +1775,11 @@
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
           NSAnimationContext.runAnimationGroup(
             { ctx in
-              ctx.duration = 0.18
-              ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+              ctx.duration = 0.26
+              ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.08, 0.85, 0.15, 1)
               panel.animator().alphaValue = 0
             }, completionHandler: nil)
-          do { try await Task.sleep(for: .milliseconds(190)) } catch { return }
+          do { try await Task.sleep(for: .milliseconds(270)) } catch { return }
           // A new `show()` cancels this task, so it never orders out a freshly shown panel.
           guard !Task.isCancelled else { return }
         }
@@ -1790,6 +1795,11 @@
   private final class CaptureStripView: NSView {
     private enum Layout { case panel, capsule, notch }
 
+    /// Geometry and motion for the Mini presentation (the bottom capsule layout).
+    private var miniWidth: NSLayoutConstraint?
+    private static let miniHoverRevealDuration: TimeInterval = 0.4
+    private static let miniHoverCollapseDuration: TimeInterval = 0.28
+
     private let recorder: Recorder
     private let session: UUID?
     private let stripWidth: CGFloat
@@ -1800,7 +1810,7 @@
     private let usesHardwareNotch: Bool
     var isHardwareNotch: Bool { usesHardwareNotch }
     private let layoutKind: Layout
-    private var panelControlRow: NSStackView?
+    private let classicStage = NSView()
     private var capsuleControlRow: NSStackView?
     private var stateToken: UUID?
     private var waveformToken: UUID?
@@ -1808,6 +1818,7 @@
     // Interaction & presentation state
     private var isHovered = false
     private var hoverCollapseTask: Task<Void, Never>?
+    private var miniIsExpanded = false
     private var confirmingCancel = false
     private var dragStartScreen: NSPoint?
     private var dragStartOrigin: NSPoint?
@@ -1897,12 +1908,13 @@
       self.layoutKind = kind
       switch kind {
       case .panel:
-        horizontalPadding = 14
+        horizontalPadding = 18
         topPadding = 11
         bottomPadding = 11
-        cornerRadius = 20
+        cornerRadius = 24
       case .capsule:
-        horizontalPadding = 12
+        // 13 pt side pads leave an 18 pt glyph centered in a 44 pt collapsed pill.
+        horizontalPadding = 13
         topPadding = 7
         bottomPadding = 7
         cornerRadius = 22
@@ -1984,19 +1996,154 @@
     override func mouseEntered(with event: NSEvent) {
       hoverCollapseTask?.cancel()
       hoverCollapseTask = nil
+      guard layoutKind == .capsule else {
+        if !isHovered {
+          isHovered = true
+          refresh()
+        }
+        return
+      }
+      if isHovered && miniIsExpanded { return }
+      let wasCollapsing = isHovered && !miniIsExpanded
+      let previouslyVisible = Set(miniVisibleControls().map { ObjectIdentifier($0) })
       if !isHovered {
         isHovered = true
         refresh()
+      } else if wasCollapsing {
+        refresh()
       }
+      let visible = miniVisibleControls()
+      let revealed =
+        wasCollapsing
+        ? visible
+        : visible.filter { !previouslyVisible.contains(ObjectIdentifier($0)) }
+      animateMiniHover(expanded: true, controls: revealed)
     }
 
     override func mouseExited(with event: NSEvent) {
       hoverCollapseTask?.cancel()
       hoverCollapseTask = Task { @MainActor [weak self] in
-        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
         guard let self else { return }
-        self.isHovered = false
-        self.refresh()
+        guard self.layoutKind == .capsule else {
+          self.isHovered = false
+          self.refresh()
+          return
+        }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+          self.finishMiniCollapse()
+          return
+        }
+        let targets = self.miniCollapseControls()
+        self.animateMiniHover(expanded: false, controls: targets)
+        do {
+          try await Task.sleep(
+            for: .milliseconds(Int(CaptureStripView.miniHoverCollapseDuration * 1000)))
+        } catch { return }
+        guard !Task.isCancelled else { return }
+        self.finishMiniCollapse()
+      }
+    }
+
+    // MARK: Mini hover motion
+
+    private func miniVisibleControls() -> [NSView] {
+      guard let row = capsuleControlRow else { return [] }
+      return [recordMiniButton, swapButton, sendButton, translateButton, finishButton, cancelButton]
+        .compactMap { $0 }
+        .filter { !$0.isHidden && $0.superview === row }
+    }
+
+    private func miniCollapseControls() -> [NSView] {
+      // The swap action is a persistent idle control, not a hover-only reveal.
+      miniVisibleControls().filter { $0 !== swapButton }
+    }
+
+    private func finishMiniCollapse() {
+      guard layoutKind == .capsule else { return }
+      isHovered = false
+      refresh()
+      clearMiniHoverAnimations()
+    }
+
+    private func clearMiniHoverAnimations() {
+      guard layoutKind == .capsule, let row = capsuleControlRow else { return }
+      row.layer?.removeAnimation(forKey: "mini.hover.row")
+      for subview in row.arrangedSubviews {
+        subview.layer?.removeAnimation(forKey: "mini.hover.control")
+      }
+    }
+
+    private func miniTransform(
+      scale: CGFloat, translationX: CGFloat, for view: NSView
+    ) -> CATransform3D {
+      // Scale around the view center regardless of whether the backing layer uses a
+      // zero or centered anchor point, then slide by the outward translation.
+      let bounds = view.bounds
+      let anchor = view.layer?.anchorPoint ?? CGPoint(x: 0.5, y: 0.5)
+      let pivotX = bounds.minX + bounds.width * (0.5 - anchor.x)
+      let pivotY = bounds.minY + bounds.height * (0.5 - anchor.y)
+      var transform = CATransform3DIdentity
+      transform = CATransform3DTranslate(transform, pivotX + translationX, pivotY, 0)
+      transform = CATransform3DScale(transform, scale, scale, 1)
+      transform = CATransform3DTranslate(transform, -pivotX, -pivotY, 0)
+      return transform
+    }
+
+    private func animateMiniHover(expanded: Bool, controls: [NSView]) {
+      guard layoutKind == .capsule, let row = capsuleControlRow else { return }
+      clearMiniHoverAnimations()
+      miniIsExpanded = expanded
+      guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+      layoutSubtreeIfNeeded()
+      let duration = expanded
+        ? CaptureStripView.miniHoverRevealDuration
+        : CaptureStripView.miniHoverCollapseDuration
+      let timing = CAMediaTimingFunction(controlPoints: 0.2, 0.85, 0.25, 1.0)
+      let rowCenter = row.bounds.midX
+
+      let rowAnimation = CABasicAnimation(keyPath: "transform")
+      rowAnimation.fromValue =
+        expanded
+        ? miniTransform(scale: 0.96, translationX: 0, for: row)
+        : CATransform3DIdentity
+      rowAnimation.toValue =
+        expanded
+        ? CATransform3DIdentity
+        : miniTransform(scale: 0.96, translationX: 0, for: row)
+      rowAnimation.duration = duration
+      rowAnimation.timingFunction = timing
+      if !expanded {
+        rowAnimation.fillMode = .forwards
+        rowAnimation.isRemovedOnCompletion = false
+      }
+      row.wantsLayer = true
+      row.layer?.add(rowAnimation, forKey: "mini.hover.row")
+
+      for control in controls where !control.isHidden {
+        control.wantsLayer = true
+        let midX = control.convert(
+          NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: row
+        ).x
+        let offset = midX - rowCenter
+        let direction: CGFloat = abs(offset) < 1 ? 0 : (offset > 0 ? 1 : -1)
+        let inward = miniTransform(scale: 0.36, translationX: -direction * min(abs(offset), 44), for: control)
+
+        let transform = CABasicAnimation(keyPath: "transform")
+        transform.fromValue = expanded ? inward : CATransform3DIdentity
+        transform.toValue = expanded ? CATransform3DIdentity : inward
+        let opacity = CABasicAnimation(keyPath: "opacity")
+        opacity.fromValue = expanded ? 0 : 1
+        opacity.toValue = expanded ? 1 : 0
+        let group = CAAnimationGroup()
+        group.animations = [transform, opacity]
+        group.duration = duration
+        group.timingFunction = timing
+        if !expanded {
+          group.fillMode = .forwards
+          group.isRemovedOnCompletion = false
+        }
+        control.layer?.add(group, forKey: "mini.hover.control")
       }
     }
 
@@ -2124,7 +2271,7 @@
 
       // Expand / Compact toggle
       let toggleStyleTitle =
-        MacAccess.panelStyle == .bottomCapsule ? "Expand to Full Panel" : "Compact to Mini Pill"
+        MacAccess.panelStyle == .bottomCapsule ? "Expand to Classic" : "Switch to Mini"
       let toggleStyle = NSMenuItem(
         title: toggleStyleTitle, action: #selector(contextToggleCompact), keyEquivalent: "")
       toggleStyle.target = self
@@ -2306,7 +2453,17 @@
       }
       surfaceView.translatesAutoresizingMaskIntoConstraints = false
       addSubview(surfaceView)
-      pin(surfaceView, to: self)
+      if layoutKind == .capsule {
+        let width = surfaceView.widthAnchor.constraint(equalToConstant: stripWidth)
+        miniWidth = width
+        NSLayoutConstraint.activate([
+          width, surfaceView.centerXAnchor.constraint(equalTo: centerXAnchor),
+          surfaceView.topAnchor.constraint(equalTo: topAnchor),
+          surfaceView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+      } else {
+        pin(surfaceView, to: self)
+      }
 
       stack.orientation = .vertical
       stack.alignment = .leading
@@ -2422,7 +2579,7 @@
       let finishSize: CGFloat
       let cancelSize: CGFloat
       switch layoutKind {
-      case .panel: (finishSize, cancelSize) = (28, 24)
+      case .panel: (finishSize, cancelSize) = (26, 26)
       case .capsule: (finishSize, cancelSize) = (26, 22)
       case .notch: (finishSize, cancelSize) = (24, 20)
       }
@@ -2520,17 +2677,21 @@
         size: stopSize, color: MacTheme.hudRecordingDotCG(dark: false))
       let stopDark = MacAssets.glyphStopSquareCG(
         size: stopSize, color: MacTheme.hudRecordingDotCG(dark: true))
+      let labeled = layoutKind == .panel && contentWidth >= 350
       let finishButton = MacClickButton(
+        title: labeled ? "Stop  " + MacAccess.activeKeycapLabel : "",
+        font: .systemFont(ofSize: 12, weight: .medium),
+        textColor: { dark, _ in MacTheme.hudPrimary(dark: dark) },
         fill: { dark, active in MacTheme.hudStopTintFillCG(dark: dark || forced, active: active) },
         cornerRadius: finishSize / 2,
         iconPointSize: stopSize,
-        iconResolver: { dark in dark || forced ? stopDark : stopLight },
+        iconResolver: { dark in labeled ? nil : (dark || forced ? stopDark : stopLight) },
         useAutoLayout: true,
         onClick: { [weak self] in self?.finishPressed() })
       finishButton.toolTip = "Finish dictation"
       finishButton.accessibilityText = "Finish dictation"
       NSLayoutConstraint.activate([
-        finishButton.widthAnchor.constraint(equalToConstant: finishSize),
+        finishButton.widthAnchor.constraint(equalToConstant: labeled ? ceil(finishButton.measuredSize().width) + 16 : finishSize),
         finishButton.heightAnchor.constraint(equalToConstant: finishSize),
       ])
       self.finishButton = finishButton
@@ -2542,18 +2703,21 @@
         size: cancelSize, fill: MacTheme.hudControlFillCG(dark: true, active: false),
         stroke: MacTheme.hudSecondaryCG(dark: true))
       let cancelButton = MacClickButton(
+        title: labeled ? "Cancel  esc" : "",
+        font: .systemFont(ofSize: 12, weight: .medium),
+        textColor: { dark, _ in MacTheme.hudSecondary(dark: dark) },
         fill: { dark, active in
           active ? MacTheme.hudControlFillCG(dark: dark || forced, active: false) : MacTheme.clearCG
         },
         cornerRadius: cancelSize / 2,
         iconPointSize: cancelSize,
-        iconResolver: { dark in dark || forced ? xDark : xLight },
+        iconResolver: { dark in labeled ? nil : (dark || forced ? xDark : xLight) },
         useAutoLayout: true,
         onClick: { [weak self] in self?.cancelPressed() })
       cancelButton.toolTip = "Cancel recording (Esc)"
       cancelButton.accessibilityText = "Cancel recording"
       NSLayoutConstraint.activate([
-        cancelButton.widthAnchor.constraint(equalToConstant: cancelSize),
+        cancelButton.widthAnchor.constraint(equalToConstant: labeled ? 78 : cancelSize),
         cancelButton.heightAnchor.constraint(equalToConstant: cancelSize),
       ])
       self.cancelButton = cancelButton
@@ -2656,11 +2820,7 @@
       let sections: [NSView]
       switch layoutKind {
       case .panel:
-        guard let controlRow = panelControlRow else { return }
-        sections =
-          growsUpward
-          ? [previewContainer, divider, silentMicRow, cancelGuardRow, waveform, controlRow]
-          : [controlRow, waveform, cancelGuardRow, silentMicRow, divider, previewContainer]
+        return
       case .capsule:
         guard let capsuleRow = capsuleControlRow else { return }
         sections =
@@ -2683,8 +2843,23 @@
     private func setupPanelLayout() {
       stack.spacing = 8
 
-      waveform.heightAnchor.constraint(equalToConstant: 20).isActive = true
-      waveform.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+      waveform.stationaryBarCount = 96
+      classicStage.translatesAutoresizingMaskIntoConstraints = false
+      for view in [waveform, previewContainer, silentMicRow, cancelGuardRow] {
+        classicStage.addSubview(view)
+        view.centerXAnchor.constraint(equalTo: classicStage.centerXAnchor).isActive = true
+        if view === previewContainer {
+          view.topAnchor.constraint(equalTo: classicStage.topAnchor, constant: 4).isActive = true
+        } else {
+          view.centerYAnchor.constraint(equalTo: classicStage.centerYAnchor).isActive = true
+        }
+      }
+      NSLayoutConstraint.activate([
+        classicStage.widthAnchor.constraint(equalToConstant: contentWidth),
+        classicStage.heightAnchor.constraint(equalToConstant: 62),
+        waveform.heightAnchor.constraint(equalToConstant: 36),
+        waveform.widthAnchor.constraint(equalToConstant: contentWidth - 18),
+      ])
 
       songbirdBadge.wantsLayer = true
       songbirdBadge.layer?.cornerRadius = 15
@@ -2747,20 +2922,17 @@
         controlRow.setCustomSpacing(6, after: finishButton)
       }
       controlRow.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
-      panelControlRow = controlRow
-
-      let sections: [NSView] =
-        growsUpward
-        ? [previewContainer, divider, silentMicRow, cancelGuardRow, waveform, controlRow]
-        : [controlRow, waveform, cancelGuardRow, silentMicRow, divider, previewContainer]
-      for section in sections { stack.addArrangedSubview(section) }
+      controlRow.heightAnchor.constraint(equalToConstant: 30).isActive = true
+      stack.addArrangedSubview(classicStage)
+      stack.addArrangedSubview(controlRow)
     }
 
-    // MARK: B. Capsule (speech bubble pill)
+    // MARK: B. Mini (bottom capsule)
 
     private func setupCapsuleLayout() {
       stack.spacing = 7
 
+      waveform.stationaryBarCount = 28
       waveform.heightScale = style.waveformLevel
       waveform.heightAnchor.constraint(equalToConstant: MacPanelStyle.capsuleWaveformHeight)
         .isActive = true
@@ -2800,8 +2972,10 @@
       capsuleRow.setCustomSpacing(8, after: recordingDot)
       NSLayoutConstraint.activate([
         capsuleRow.heightAnchor.constraint(equalToConstant: 30),
-        capsuleRow.widthAnchor.constraint(equalToConstant: contentWidth),
+        capsuleRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
       ])
+      capsuleRow.wantsLayer = true
+      capsuleRow.layer?.masksToBounds = false
       capsuleControlRow = capsuleRow
 
       let sections: [NSView] =
@@ -2956,7 +3130,7 @@
       let fitted = ceil(stack.fittingSize.height + topPadding + bottomPadding)
       let minimum: CGFloat =
         switch layoutKind {
-        case .panel: 44
+        case .panel: 122
         case .capsule: 44
         case .notch: notchRowHeight + bottomPadding
         }
@@ -3093,28 +3267,37 @@
 
       switch layoutKind {
       case .panel:
-        divider.isHidden = !showPreview
-        waveform.isHidden = !recording
-        statusLabel.stringValue = statusText
-        badgeContainer.isHidden = currentPhase == .idle
-        modelLabel.isHidden = currentPhase == .idle
-        if currentPhase != .idle {
-          badgeLabel.stringValue = recorder.options.route.dictationTitle
-          modelLabel.stringValue = recorder.options.modelTitle
-        }
-        var available = contentWidth - 30 - 10
-        if showsSend { available -= 28 + 8 }
-        if showsTranslate, let tw = translateWidthConstraint?.constant { available -= tw + 6 }
-        if swapTitle != nil, let sw = swapWidthConstraint?.constant { available -= sw + 10 }
-        if showsFinish { available -= 28 + 6 }
-        if showsCancel { available -= 24 + 10 }
-        if !badgeContainer.isHidden { available -= badgeContainer.fittingSize.width + 8 }
-        statusLabel.preferredMaxLayoutWidth = max(60, available)
+        previewContainer.isHidden = !showPreview || confirmingCancel || showSilentMic
+        waveform.isHidden = !recording || showPreview || confirmingCancel || showSilentMic
+        statusLabel.stringValue = recording ? recorder.options.route.dictationTitle : statusText
+        statusLabel.maximumNumberOfLines = 1
+        statusLabel.lineBreakMode = .byTruncatingTail
+        badgeContainer.isHidden = true
+        modelLabel.isHidden = true
+        finishButton?.isHidden = !showsFinish || confirmingCancel
+        cancelButton?.isHidden = !showsCancel || confirmingCancel
+        statusLabel.preferredMaxLayoutWidth = max(60, contentWidth - 240)
       case .capsule:
         divider.isHidden = !showPreview
         waveform.isHidden = !recording
-        timerLabel.isHidden = !recording
-        statusLabel.isHidden = recording || (idleMini && isHovered)
+        timerLabel.isHidden = true
+        recordingDot.isHidden = true
+        songbird.isHidden = recording && !confirmingCancel
+        keycapContainer.isHidden = !idleMini || !isHovered
+        statusLabel.isHidden = recording || idleMini
+        let wide = showPreview || confirmingCancel || showSilentMic || (!recording && !idleMini)
+        let width = wide || isHovered ? stripWidth : (idleMini ? 44 : 112)
+        if let miniWidth, miniWidth.constant != width {
+          if window == nil || wide || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            miniWidth.constant = width
+          } else {
+            NSAnimationContext.runAnimationGroup { context in
+              context.duration = isHovered ? Self.miniHoverRevealDuration : Self.miniHoverCollapseDuration
+              context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+              miniWidth.animator().constant = width
+            }
+          }
+        }
         timerLabel.stringValue = Self.clock(recorder.seconds)
         statusLabel.stringValue = recording ? "" : statusText
         setCornerRadius(showPreview || confirmingCancel || showSilentMic ? 18 : 22)
