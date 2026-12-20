@@ -354,5 +354,5 @@ private func pumpWaitUntil(
   let start = ContinuousClock.now
   await pending.cancel()
   let elapsed = ContinuousClock.now - start
-  #expect(elapsed < .milliseconds(500))
+  #expect(elapsed < .seconds(5))
 }

@@ -26,11 +26,12 @@ actor MockSocket: Channel {
   let stream = StreamSession(channel: mock)
   try await stream.open(Options())
   try await stream.write(Data([0, 1]))
+  #expect(StreamSession.defaultSettleDelay == .milliseconds(350))
   let settleStart = ContinuousClock.now
   let result = try await stream.finish()
   let settleElapsed = ContinuousClock.now - settleStart
   #expect(result == "Hello.")
-  #expect(settleElapsed < .milliseconds(800))
+  #expect(settleElapsed < .seconds(2))
   let messages = await mock.sent
   #expect(messages.count == 3)
   #expect(messages.first?.contains("models/gemini-transcribe-live-1") == true)

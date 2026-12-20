@@ -807,7 +807,11 @@ final class Recorder {
             waterfall.mark(.liveConnecting)
             let resolvedContext = await contextTask?.value
             let socket = try Client.live(config.route, key: key)
-            try await socket.open(config, context: resolvedContext, update: onLiveUpdate)
+            try await withTaskCancellationHandler {
+              try await socket.open(config, context: resolvedContext, update: onLiveUpdate)
+            } onCancel: {
+              Task { await socket.close() }
+            }
             waterfall.mark(.liveReady)
             return socket
           }
@@ -820,7 +824,12 @@ final class Recorder {
             streamingEncoder = StreamingM4AEncoder()
           }
         }
-        if config.polish || config.translate {
+        #if os(macOS)
+          let shouldPreconnectText = config.polish || config.translate
+        #else
+          let shouldPreconnectText = config.polish
+        #endif
+        if shouldPreconnectText, let editorKey = try? prefetchedEditorKey?.get(), !editorKey.isEmpty {
           Client.preconnectText(config)
         }
 

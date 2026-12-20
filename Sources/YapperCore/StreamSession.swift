@@ -32,6 +32,7 @@ private final class GoogleChannel: Channel {
 }
 
 public actor StreamSession {
+  static let defaultSettleDelay: Duration = .milliseconds(350)
   private let channel: any Channel
   private let timeout: Duration
   private let settleDelay: Duration
@@ -49,11 +50,11 @@ public actor StreamSession {
   public init(key: String) throws {
     channel = try GoogleChannel(key: key)
     timeout = .seconds(8)
-    settleDelay = .milliseconds(350)
+    settleDelay = Self.defaultSettleDelay
   }
   init(
     channel: any Channel, timeout: Duration = .seconds(8),
-    settleDelay: Duration = .milliseconds(350)
+    settleDelay: Duration = StreamSession.defaultSettleDelay
   ) {
     self.channel = channel
     self.timeout = timeout

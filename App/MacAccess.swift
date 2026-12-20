@@ -109,8 +109,9 @@
           }
         }
         guard !loaded.isEmpty else { return }
+        let sounds = loaded
         Task { @MainActor in
-          for (resource, soundID) in loaded {
+          for (resource, soundID) in sounds {
             if soundIDs[resource] == nil {
               soundIDs[resource] = soundID
             } else {

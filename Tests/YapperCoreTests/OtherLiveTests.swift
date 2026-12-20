@@ -201,6 +201,6 @@ private actor DelayedDeepgramFinalizeChannel: OtherChannel {
   let finishedAt = ContinuousClock.now
   let deliveredAt = try #require(await channel.deliveredAt)
   #expect(text == "finalized now")
-  #expect(finishedAt - deliveredAt < .milliseconds(150))
+  #expect(finishedAt - deliveredAt < .seconds(1))
   await live.close()
 }

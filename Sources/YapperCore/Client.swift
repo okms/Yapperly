@@ -20,17 +20,20 @@ struct TextStreamResponse: @unchecked Sendable {
   let contentType: String?
   let retryAfter: String?
   let chunks: AsyncThrowingStream<Data, Error>
+  let cancel: @Sendable () -> Void
 
   init(
     statusCode: Int,
     contentType: String? = nil,
     retryAfter: String? = nil,
-    chunks: AsyncThrowingStream<Data, Error>
+    chunks: AsyncThrowingStream<Data, Error>,
+    cancel: @escaping @Sendable () -> Void = {}
   ) {
     self.statusCode = statusCode
     self.contentType = contentType
     self.retryAfter = retryAfter
     self.chunks = chunks
+    self.cancel = cancel
   }
 }
 
@@ -356,31 +359,35 @@ public enum Client {
         throw Problem("Invalid provider response.")
       }
       let boxedBytes = UncheckedSendable(value: bytes)
-      let chunks = AsyncThrowingStream<Data, Error> { continuation in
-        let producer = Task {
-          do {
-            var line = Data()
-            line.reserveCapacity(256)
-            for try await byte in boxedBytes.value {
-              line.append(byte)
-              if byte == 0x0A {
-                continuation.yield(line)
-                line.removeAll(keepingCapacity: true)
-              }
+      let (chunks, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
+      let producer = Task {
+        do {
+          var line = Data()
+          line.reserveCapacity(256)
+          for try await byte in boxedBytes.value {
+            if Task.isCancelled { break }
+            line.append(byte)
+            if byte == 0x0A {
+              continuation.yield(line)
+              line.removeAll(keepingCapacity: true)
             }
-            if !line.isEmpty { continuation.yield(line) }
-            continuation.finish()
-          } catch {
-            continuation.finish(throwing: error)
           }
+          if !Task.isCancelled, !line.isEmpty { continuation.yield(line) }
+          continuation.finish()
+        } catch {
+          continuation.finish(throwing: error)
         }
-        continuation.onTermination = { _ in producer.cancel() }
       }
+      continuation.onTermination = { _ in producer.cancel() }
       return TextStreamResponse(
         statusCode: http.statusCode,
         contentType: http.value(forHTTPHeaderField: "Content-Type"),
         retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
-        chunks: chunks)
+        chunks: chunks,
+        cancel: {
+          producer.cancel()
+          continuation.finish()
+        })
     #else
       let (data, response) = try await session.data(for: request)
       guard let http = response as? HTTPURLResponse else {
@@ -470,6 +477,7 @@ public enum Client {
     let boxedRequest = UncheckedSendable(value: request)
     return try await withSoftTimeout(softTimeout) {
       let response = try await transport(boxedRequest.value)
+      defer { response.cancel() }
       switch response.statusCode {
       case 200..<300:
         break
