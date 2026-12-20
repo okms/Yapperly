@@ -58,6 +58,7 @@ if [[ "$(plutil -extract status raw notary.json 2>/dev/null)" != Accepted ]]; th
   echo "Notarization was not accepted."
   exit 1
 fi
+echo "Notarization accepted: $submission"
 rm notarize.zip
 xcrun stapler staple "$app"
 codesign --verify --strict --deep "$app"
