@@ -66,6 +66,9 @@ import Testing
     #expect(!body.contains("SECRET_VOCAB_MARKER"))
     // Normal writing rules footer stays attached outside `<untrusted_selected_text>`.
     #expect(body.contains("SECRET_RULE_MARKER"))
+    // Storage sanitization clears the runtime-only untrusted suffix.
+    let stored = try result.forStorage()
+    #expect(stored.untrustedSystemSuffix.isEmpty)
   }
 
   @Test func appAddendumOnlyWhenOptedIn() throws {

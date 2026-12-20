@@ -201,4 +201,14 @@ import Testing
     let hits = MeetingArchiveSearch.search(in: dir, query: "needle")
     #expect(hits.map(\.title) == ["Normal"])
   }
+
+  @Test func replaceSummaryDemotesReservedHeadingsWhileKeepingRisks() {
+    let doc = "# Sync\n\n## Transcript\n**Me** · 0:01\nReal transcript.\n"
+    let summary = "Overview.\n\n## Risks\n- Tight schedule.\n\n## Transcript\nInjected text."
+    let updated = MeetingMarkdownDocument.replaceSummary(
+      in: doc, newSummary: summary, templateTitle: "Executive Brief")
+    #expect(updated.contains("## Risks"))
+    #expect(updated.contains("### Transcript\nInjected text."))
+    #expect(MeetingMarkdownDocument.extractTranscriptBody(from: updated) == "**Me** · 0:01\nReal transcript.")
+  }
 }

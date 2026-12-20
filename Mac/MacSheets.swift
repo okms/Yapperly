@@ -1973,7 +1973,6 @@
       win.minSize = NSSize(width: 640, height: 420)
       super.init(window: win)
       buildUI()
-      reload()
     }
 
     @available(*, unavailable)
@@ -2117,10 +2116,16 @@
     }
 
     private func reload() {
+      let query = searchQuery
+      let folder = MacMeetingSession.shared.transcriptsFolder
       searchTask?.cancel()
-      let results = MeetingArchiveSearch.search(
-        in: MacMeetingSession.shared.transcriptsFolder, query: searchQuery, limit: 50)
-      applySearchResults(results)
+      searchTask = Task { @MainActor [weak self] in
+        let results = await Task.detached(priority: .userInitiated) {
+          MeetingArchiveSearch.search(in: folder, query: query, limit: 50)
+        }.value
+        guard !Task.isCancelled, let self, self.searchQuery == query else { return }
+        self.applySearchResults(results)
+      }
     }
 
     private func applySearchResults(_ results: [MeetingArchiveSearch.Hit]) {

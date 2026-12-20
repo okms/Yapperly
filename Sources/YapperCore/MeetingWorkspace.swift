@@ -199,7 +199,19 @@ public enum MeetingMarkdownDocument: Sendable {
   public static func replaceSummary(
     in markdown: String, newSummary: String, templateTitle: String? = nil, privateNotes: String? = nil
   ) -> String {
-    let trimmedSummary = normalizedNewlines(newSummary).trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedSummary = normalizedNewlines(newSummary)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .components(separatedBy: "\n")
+      .map { line -> String in
+        let t = line.trimmingCharacters(in: .whitespaces)
+        if t.caseInsensitiveCompare("## Transcript") == .orderedSame
+          || t.caseInsensitiveCompare("## Private Notes") == .orderedSame
+        {
+          return "#" + t
+        }
+        return line
+      }
+      .joined(separator: "\n")
     let headingName: String
     if let t = templateTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, t != "Summary" {
       headingName = "Summary (\(t))"

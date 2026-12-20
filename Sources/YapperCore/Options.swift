@@ -427,6 +427,7 @@ extension Options {
     safe.vocabularyHints = []
     safe.cleanupVocabulary = []
     safe.speechPrompt = ""
+    safe.untrustedSystemSuffix = ""
     return safe
   }
 

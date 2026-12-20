@@ -659,7 +659,9 @@
           before = snapshot.state
           isPasteableRole = snapshot.isPasteableRole
           if captureSelectedText, snapshot.isPasteableRole,
+            snapshot.state.selection?.length != 0,
             let raw = Self.attribute(kAXSelectedTextAttribute, of: focus) as? String,
+            raw.count <= SelectedTextCommand.maxSelectionCharacters,
             !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
           {
             rawSelectedText = raw

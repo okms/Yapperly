@@ -896,9 +896,6 @@ final class Recorder {
           !config.cursorContext, !config.appContext,
           case .success(let editorKey) = prefetchedEditorKey, !editorKey.isEmpty
         else { return nil }
-        #if os(macOS)
-          guard !MacAccess.selectedTextCommands else { return nil }
-        #endif
         return LiveIncrementalCleaner(options: config, key: editorKey)
       }()
       defer { incrementalCleaner?.cancel() }
@@ -1205,6 +1202,7 @@ final class Recorder {
       translationTargetOverride = nil
       var translatedTarget: TranslationTarget?
       var rewrittenSelection: String?
+      var selectedCommandFailed = false
       switch postProcess {
       case .translate(let target):
         incrementalCleaner?.cancel()
@@ -1223,19 +1221,21 @@ final class Recorder {
           notice = "Translation failed. Kept your transcript. " + error.localizedDescription
         }
       case .polish:
+        #if os(macOS)
+          let rawSelection = destination?.rawSelectedText
+          let selectedCommandOptions: Options? =
+            (destination != nil && MacAccess.selectedTextCommands)
+            ? rawSelection.flatMap { selected in
+              SelectedTextCommand.cleanupOptions(
+                from: config,
+                request: SelectedTextCommand.Request(
+                  selectedText: selected, voiceCommand: raw, app: activeApp))
+            }
+            : nil
+        #endif
         do {
           let editorKey = try prefetchedEditorKey?.get() ?? Vault.read(config.editorAccount)
           #if os(macOS)
-            let rawSelection = destination?.rawSelectedText
-            let selectedCommandOptions: Options? =
-              (destination != nil && MacAccess.selectedTextCommands)
-              ? rawSelection.flatMap { selected in
-                SelectedTextCommand.cleanupOptions(
-                  from: config,
-                  request: SelectedTextCommand.Request(
-                    selectedText: selected, voiceCommand: raw, app: activeApp))
-              }
-              : nil
             if let selected = rawSelection, let commandOptions = selectedCommandOptions {
               incrementalCleaner?.cancel()
               let rewritten = try await Client.polish(
@@ -1263,7 +1263,18 @@ final class Recorder {
           #endif
         } catch {
           try Task.checkCancellation()
-          notice = "Cleanup failed. Kept your transcript. " + error.localizedDescription
+          #if os(macOS)
+            if selectedCommandOptions != nil {
+              selectedCommandFailed = true
+              notice =
+                "Rewrite failed. Your selected text was left unchanged. "
+                + error.localizedDescription
+            } else {
+              notice = "Cleanup failed. Kept your transcript. " + error.localizedDescription
+            }
+          #else
+            notice = "Cleanup failed. Kept your transcript. " + error.localizedDescription
+          #endif
         }
       case .none:
         incrementalCleaner?.cancel()
@@ -1271,7 +1282,7 @@ final class Recorder {
           notice = "Turn on translation in Settings to translate dictation."
         }
       }
-      if rewrittenSelection == nil {
+      if rewrittenSelection == nil && !selectedCommandFailed {
         let transformed = try applyLocalTransforms(text, using: style)
         if !transformed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = transformed }
       }
@@ -1282,7 +1293,9 @@ final class Recorder {
         // Keep the take busy while the destination processes the edit.
         if destination != nil, !flow.beginDelivery(id) { return }
         let delivery: Delivery?
-        if let rewrittenSelection {
+        if selectedCommandFailed {
+          delivery = destination != nil ? .review : nil
+        } else if let rewrittenSelection {
           delivery = await destination?.replaceSelectedText(expected: rewrittenSelection, with: text)
         } else {
           delivery = await destination?.deliver(text)
@@ -1299,7 +1312,7 @@ final class Recorder {
         }
       #endif
       guard flow.complete(id) else { return }
-      completedTakeCount += 1
+      if !selectedCommandFailed { completedTakeCount += 1 }
       waterfall.mark(.delivered)
       lastTimings = waterfall.timings()
       activeTranslationTarget = nil
@@ -1361,8 +1374,12 @@ final class Recorder {
               notice =
                 "Couldn’t confirm insertion. Copied to clipboard. Check the field before pressing ⌘V."
             case .review:
-              shortcutResult = "Copy from Yapperly"
-              notice = "Couldn’t confirm delivery. Your transcript is here."
+              if selectedCommandFailed {
+                shortcutResult = "Rewrite failed · Selection unchanged"
+              } else {
+                shortcutResult = "Copy from Yapperly"
+                notice = "Couldn’t confirm delivery. Your transcript is here."
+              }
             }
             sendAfterFinish = false
             if !delivery.dismissesPanelImmediately { CapturePanel.finish() }
