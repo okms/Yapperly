@@ -202,17 +202,24 @@ import YapperCore
           }
           Section("Word replacements") {
             Text(
-              "One phrase = replacement per line. Applied locally after cleanup, ignoring case. Concise targets also act as spelling hints."
+              "One phrase = replacement per line. Applied on this device after cleanup, ignoring case."
+                + (style.sharesVocabulary
+                  ? " Short replacements are also sent as spelling hints, like the dictionary below."
+                  : "")
             )
             .font(.footnote).foregroundStyle(.secondary)
             TextEditor(text: $style.rules).frame(minHeight: 80)
           }
-          Section("Vocabulary dictionary") {
+          Section("Dictionary") {
             Text(
-              "One name, product or term per line. Sent as spelling hints to supported speech providers and to cleanup when enabled. Apple Speech uses the first 100 on this device."
+              style.sharesVocabulary
+                ? "One name, product or term per line. Sent as spelling hints to your speech provider where it supports them, and to the text model when cleanup is on. Apple Speech uses the first 100 on this device."
+                : "One name, product or term per line. Stays on this device, where Apple Speech uses the first 100 as hints."
             )
             .font(.footnote).foregroundStyle(.secondary)
             TextEditor(text: $style.vocabulary).frame(minHeight: 80)
+            Toggle("Send to speech and text providers", isOn: $style.sharesVocabulary)
+              .accessibilityIdentifier("sharesVocabulary")
           }
           Section("Model instructions") {
             Text(

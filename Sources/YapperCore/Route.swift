@@ -15,15 +15,15 @@ public enum Route: String, Codable, CaseIterable, Sendable {
   public var speechHintSupport: String {
     switch self {
     case .live, .batch:
-      "Your vocabulary dictionary terms are sent as speech biasing hints."
+      "Your dictionary terms are sent as speech biasing hints."
     case .openAILive, .openAIBatch, .compatible:
-      "Your vocabulary dictionary terms and optional speech model instructions are sent as a transcription prompt."
+      "Your dictionary terms and optional speech model instructions are sent as a transcription prompt."
     case .deepgramLive, .deepgramBatch:
-      "Your vocabulary dictionary terms are sent as keyterms (nova-3 and nova-3-general) or single-word keywords (older models)."
+      "Your dictionary terms are sent as keyterms (nova-3 and nova-3-general) or single-word keywords (older models)."
     case .xaiLive, .xaiBatch:
-      "Up to 100 of your vocabulary dictionary terms (50 characters each) are sent as keyterms."
+      "Up to 100 of your dictionary terms (50 characters each) are sent as keyterms."
     case .apple:
-      "The first 100 vocabulary dictionary terms are used as hints on this device."
+      "The first 100 dictionary terms are used as hints on this device."
     }
   }
   public var provider: String {

@@ -484,7 +484,7 @@ final class NearbySheetController: NSWindowController {
         inner.translatesAutoresizingMaskIntoConstraints = false
         let desc = NSTextField(
           wrappingLabelWithString:
-            "Saving replaces the presets, vocabulary, replacement rules and model instructions on this device.")
+            "Saving replaces the presets, dictionary, replacement rules and model instructions on this device. Whether the dictionary is sent to providers stays as it is set here.")
         desc.font = .systemFont(ofSize: 12)
         inner.addArrangedSubview(desc)
 

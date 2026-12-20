@@ -147,6 +147,12 @@ public struct Options: Codable, Sendable, Equatable {
   private var customModels: [String: String]?
   private var storedVocabularyHints: [String]?
   private var storedSpeechPrompt: String?
+  private var storedCleanupVocabulary: [String]?
+  /// Dictionary terms the text model may see for one take. Set only when the user shares them.
+  public var cleanupVocabulary: [String] {
+    get { storedCleanupVocabulary ?? [] }
+    set { storedCleanupVocabulary = newValue.isEmpty ? nil : newValue }
+  }
   public var vocabularyHints: [String] {
     get { storedVocabularyHints ?? [] }
     set { storedVocabularyHints = newValue.isEmpty ? nil : newValue }
@@ -217,7 +223,7 @@ public struct Options: Codable, Sendable, Equatable {
     var system = PromptTemplate.render(
       template,
       values: PromptValues(
-        cursor: cursor, app: target, vocabulary: vocabularyHints, writingRules: writingRules))
+        cursor: cursor, app: target, vocabulary: cleanupVocabulary, writingRules: writingRules))
     if !PromptTemplate.uses([.writingRules], in: template) { system = withWritingRules(system) }
     if let target, !PromptTemplate.uses([.appName, .appBundleID], in: template) {
       system += "\n\n" + target.cleanupSystemAddendum
@@ -267,6 +273,7 @@ extension Options {
     var safe = self
     if (try? compatibleAccount) == nil { safe.base = Options().base }
     safe.vocabularyHints = []
+    safe.cleanupVocabulary = []
     safe.speechPrompt = ""
     return safe
   }

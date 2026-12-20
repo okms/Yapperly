@@ -668,7 +668,9 @@
         speechHintView.string = style.modelInstruction(for: options.model, role: .speech) ?? ""
       }
       speechHintContainer.isHidden = hideSpeechHint
-      speechHintSupportLabel.stringValue = options.route.speechHintSupport
+      // The dictionary reaches a cloud speech provider only when its own switch is on.
+      speechHintSupportLabel.stringValue =
+        options.route.isLocal || style.sharesVocabulary ? options.route.speechHintSupport : ""
       disclosureLabel.stringValue = options.disclosure
       let contextSupport = options.route.cursorContextSupport
       contextBadgeLabel.stringValue = contextSupport.badge

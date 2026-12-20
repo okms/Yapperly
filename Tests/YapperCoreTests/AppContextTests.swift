@@ -47,7 +47,7 @@ private func messages(_ request: URLRequest) throws -> (system: String, user: St
   options.cursorContext = true
   options.appContext = true
   options.writingRules = "Use British spelling."
-  options.vocabularyHints = ["Zorp", "Kestrel"]
+  options.cleanupVocabulary = ["Zorp", "Kestrel"]
   options.instruction =
     "Tidy this for {{app_name}}.\n{{#context_before}}Continue after: {{context_before}}\n{{/context_before}}Spell: {{vocabulary}}\nRules: {{writing_rules}}"
 
@@ -84,6 +84,7 @@ private func messages(_ request: URLRequest) throws -> (system: String, user: St
 @Test func vocabularyPlaceholderReplacesThePreferredSpellingsList() throws {
   var style = StudioStyle()
   style.vocabulary = "Zorp\nKestrel"
+  style.sharesVocabulary = true
   var options = Options()
   options.polish = true
 
@@ -98,6 +99,7 @@ private func messages(_ request: URLRequest) throws -> (system: String, user: St
 @Test func formerDefaultInstructionIsReplacedEvenWithVocabulary() throws {
   var style = StudioStyle()
   style.vocabulary = "Zorp"
+  style.sharesVocabulary = true
   var options = Options()
   options.polish = true
   options.instruction =

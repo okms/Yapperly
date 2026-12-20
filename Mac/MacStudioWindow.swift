@@ -310,7 +310,7 @@
             MainActor.assumeIsolated {
               do {
                 let style = try JSONDecoder().decode(StudioStyle.self, from: data)
-                try rec.saveStyle(style)
+                try rec.saveStyle(style.keepingSharingChoice(of: rec.style))
                 return nil
               } catch {
                 return error.localizedDescription

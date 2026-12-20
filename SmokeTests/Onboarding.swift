@@ -152,7 +152,7 @@ final class Onboarding: XCTestCase {
       app.buttons["Writing presets and dictionary"].tap()
       XCTAssertTrue(app.navigationBars["Writing"].waitForExistence(timeout: 5))
       XCTAssertTrue(app.staticTexts["Word replacements"].exists)
-      let dictionary = app.staticTexts["Vocabulary dictionary"]
+      let dictionary = app.staticTexts["Dictionary"]
       if !dictionary.exists {
         app.staticTexts["Word replacements"].swipeUp()
         XCTAssertTrue(dictionary.waitForExistence(timeout: 4))

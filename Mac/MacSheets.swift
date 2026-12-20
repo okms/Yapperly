@@ -785,6 +785,7 @@
     private let rulesScroll: NSScrollView
     private let vocabText: NSTextView
     private let vocabScroll: NSScrollView
+    private let shareVocabularyCheck = NSButton(checkboxWithTitle: "Send to speech and text providers", target: nil, action: nil)
     private let modelInstructionsStack = NSStackView()
     private let errorLabel = makeMacLabel("", font: .systemFont(ofSize: 12), color: .systemOrange, wrapping: true)
 
@@ -899,7 +900,7 @@
         makeMacLabel("Word replacements", font: .systemFont(ofSize: 14, weight: .semibold)))
       stack.addArrangedSubview(
         makeMacLabel(
-          "One phrase = replacement per line. Applied locally after cleanup, ignoring case. Concise targets also act as spelling hints.",
+          "One phrase = replacement per line. Applied on this Mac after cleanup, ignoring case. With the dictionary switch below on, short replacements are also sent as spelling hints.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
       rulesText.string = style.rules
       stack.addArrangedSubview(rulesScroll)
@@ -909,10 +910,10 @@
       ])
 
       stack.addArrangedSubview(
-        makeMacLabel("Vocabulary dictionary", font: .systemFont(ofSize: 14, weight: .semibold)))
+        makeMacLabel("Dictionary", font: .systemFont(ofSize: 14, weight: .semibold)))
       stack.addArrangedSubview(
         makeMacLabel(
-          "One name, product or term per line. Sent as spelling hints to supported speech providers and to cleanup when enabled. Apple Speech uses the first 100 on this device.",
+          "One name, product or term per line. Stays on this Mac, where Apple Speech uses the first 100 as hints, unless you turn on the switch below.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
       vocabText.string = style.vocabulary
       stack.addArrangedSubview(vocabScroll)
@@ -920,6 +921,12 @@
         vocabScroll.heightAnchor.constraint(equalToConstant: 90),
         vocabScroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
       ])
+      shareVocabularyCheck.state = style.sharesVocabulary ? .on : .off
+      stack.addArrangedSubview(shareVocabularyCheck)
+      stack.addArrangedSubview(
+        makeMacLabel(
+          "When this is on, dictionary terms and short replacements are sent as spelling hints to your speech provider where it supports them, and to the text model when cleanup is on.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
       let sep2 = NSBox()
       sep2.boxType = .separator
@@ -988,6 +995,7 @@
       }
       style.rules = rulesText.string
       style.vocabulary = vocabText.string
+      style.sharesVocabulary = shareVocabularyCheck.state == .on
     }
 
     private func rebuildActivePopup() {

@@ -106,7 +106,8 @@ struct Preferences: View {
       NavigationLink {
         SpeechModelPage(
           options: $options, keys: $keys, stored: $stored, problem: $keyProblem,
-          read: { try key($0) }, forget: { remove($0) })
+          read: { try key($0) }, forget: { remove($0) },
+          sharesVocabulary: recorder.style.sharesVocabulary)
       } label: {
         SettingSummary(title: "Speech model", detail: speechSummary, warning: speechWarning)
       }
@@ -893,6 +894,7 @@ private struct SpeechModelPage: View {
   @Binding var problem: String
   let read: (String) throws -> String
   let forget: (String) -> Void
+  let sharesVocabulary: Bool
 
   private var account: String? { options.route.isLocal ? nil : try? options.account }
 
@@ -907,9 +909,10 @@ private struct SpeechModelPage: View {
           options.route.isLocal
             ? "On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets. "
               + options.route.speechHintSupport
-            // The dictionary is edited under Writing presets and dictionary; its terms go
-            // to the speech provider, so the page that names the provider says so.
-            : options.speechDisclosure + " " + options.route.speechHintSupport)
+            // The dictionary goes to the speech provider only when its own switch, under
+            // Writing presets and dictionary, is on. Then the page that names the provider says so.
+            : options.speechDisclosure
+              + (sharesVocabulary ? " " + options.route.speechHintSupport : ""))
       }
       ProviderAccess(
         account: account, endpoint: options.route == .compatible,

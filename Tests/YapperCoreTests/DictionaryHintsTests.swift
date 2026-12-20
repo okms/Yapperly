@@ -72,6 +72,7 @@ import Testing
 @Test func studioStyleConfiguredWiresSpeechAndCleanupWithoutExpandingConsent() throws {
   var style = StudioStyle()
   style.vocabulary = "Yapperly\nT3 Code"
+  style.sharesVocabulary = true
   style.rules = "k8s = Kubernetes"
   style.setModelInstruction("Dictation about Apple platforms.", for: "gpt-transcribe", role: .speech)
   style.setModelInstruction("Use concise technical prose.", for: "gemini-flash-latest", role: .cleanup)
@@ -272,6 +273,7 @@ import Testing
 @Test func keyboardProfilesCarrySpeechHintsAndLocalRulesWithoutCleanup() throws {
   var style = StudioStyle()
   style.vocabulary = "Yapperly"
+  style.sharesVocabulary = true
   style.rules = "yaperly = Yapperly"
   style.setModelInstruction("Use Swift capitalization.", for: "gpt-live-transcribe", role: .speech)
   style.setModelInstruction("Cleanup-only note.", for: "gemini-flash-latest", role: .cleanup)

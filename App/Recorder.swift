@@ -268,8 +268,11 @@ final class Recorder {
       let vocabulary: String
       let rules: String
       let speechInstructions: [ModelInstruction]
+      // Nil while off, like the other additions, so only a real change republishes.
+      let sharesVocabulary: Bool?
 
       init(_ options: Options, style: StudioStyle) {
+        sharesVocabulary = style.sharesVocabulary ? true : nil
         plainMicrophone = options.voiceIsolation ? nil : true
         route = options.route
         model = options.model

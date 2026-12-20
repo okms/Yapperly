@@ -69,10 +69,13 @@ public struct StudioStyle: Codable, Sendable, Equatable {
   public var rules = ""
   public var vocabulary = ""
   public var modelInstructions: [ModelInstruction] = []
+  /// Send dictionary terms and short replacement spellings to cloud speech providers and to
+  /// cleanup. Off unless chosen: the dictionary was typed to stay on the device.
+  public var sharesVocabulary = false
   public init() {}
 
   private enum CodingKeys: String, CodingKey {
-    case presets, active, rules, vocabulary, modelInstructions
+    case presets, active, rules, vocabulary, modelInstructions, sharesVocabulary
   }
 
   public init(from decoder: Decoder) throws {
@@ -86,6 +89,7 @@ public struct StudioStyle: Codable, Sendable, Equatable {
     vocabulary = try container.decodeIfPresent(String.self, forKey: .vocabulary) ?? ""
     modelInstructions =
       try container.decodeIfPresent([ModelInstruction].self, forKey: .modelInstructions) ?? []
+    sharesVocabulary = try container.decodeIfPresent(Bool.self, forKey: .sharesVocabulary) ?? false
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -97,6 +101,15 @@ public struct StudioStyle: Codable, Sendable, Equatable {
     if !modelInstructions.isEmpty {
       try container.encode(modelInstructions, forKey: .modelInstructions)
     }
+    if sharesVocabulary { try container.encode(true, forKey: .sharesVocabulary) }
+  }
+
+  /// Writing settings received from another device replace the dictionary. Whether it may leave
+  /// this device stays this device's choice.
+  public func keepingSharingChoice(of current: StudioStyle) -> StudioStyle {
+    var result = self
+    result.sharesVocabulary = current.sharesVocabulary
+    return result
   }
 
   /// Trimmed, deduplicated dictionary terms from `vocabulary`, preserving first-seen order and casing.
@@ -225,7 +238,8 @@ public struct StudioStyle: Codable, Sendable, Equatable {
   /// Applies only speech-time dictionary hints and per-model speech instructions.
   public func configuredSpeech(_ options: Options) -> Options {
     var result = options
-    result.vocabularyHints = spellingTerms
+    // On-device speech always gets the dictionary. A cloud provider gets it only when shared.
+    result.vocabularyHints = options.route.isLocal || sharesVocabulary ? spellingTerms : []
     result.speechPrompt = modelInstruction(for: options.model, role: .speech) ?? ""
     return result
   }
@@ -237,13 +251,16 @@ public struct StudioStyle: Codable, Sendable, Equatable {
       result.polish = options.polish && !preset.instruction.isEmpty
       result.instruction = preset.instruction
     }
+    // Set either way, so settings configured twice never keep terms from an earlier pass.
+    result.cleanupVocabulary = sharesVocabulary && result.polish ? spellingTerms : []
     if result.polish {
       // Compare with the former default before anything is appended to it.
       result.instruction = result.currentInstruction
       // An instruction that places the vocabulary itself does not get the list a second time.
       let guidance = cleanupGuidance(
         for: result.textModel,
-        spellings: !PromptTemplate.uses([.vocabulary], in: result.instruction))
+        spellings: sharesVocabulary
+          && !PromptTemplate.uses([.vocabulary], in: result.instruction))
       if !guidance.isEmpty {
         let base = result.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         result.instruction = base.isEmpty ? guidance : base + "\n\n" + guidance

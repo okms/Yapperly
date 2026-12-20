@@ -34,7 +34,7 @@ public enum PromptToken: String, CaseIterable, Sendable, Identifiable {
     case .contextAfter: "Up to \(CursorContext.maxAfterCharacters) characters after the cursor."
     case .appName: "The name of the app you dictate into."
     case .appBundleID: "The bundle identifier of the app you dictate into."
-    case .vocabulary: "Your vocabulary dictionary terms and replacement spellings, separated by commas."
+    case .vocabulary: "Your dictionary terms and short replacements, separated by commas. Empty until you turn on sending the dictionary to providers."
     case .writingRules: "Your writing rules from Settings."
     }
   }

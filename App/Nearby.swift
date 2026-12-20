@@ -158,7 +158,7 @@ final class NearbyLink: NSObject, ObservableObject {
       return
     }
     do {
-      try recorder.saveStyle(style)
+      try recorder.saveStyle(style.keepingSharingChoice(of: recorder.style))
       incoming.discardStyle()
       status = "Writing settings received and saved."
     } catch {
@@ -434,7 +434,7 @@ struct NearbyView: View {
         if let style = link.pendingStyle {
           DisclosureGroup("Review incoming writing settings") {
             VStack(alignment: .leading, spacing: 8) {
-              Text("Saving replaces the presets, vocabulary, replacement rules and model instructions on this device.")
+              Text("Saving replaces the presets, dictionary, replacement rules and model instructions on this device. Whether the dictionary is sent to providers stays as it is set here.")
               ForEach(style.presets) { preset in
                 DisclosureGroup {
                   if !preset.bundleID.isEmpty { Text("App identifier: \(preset.bundleID)") }
