@@ -450,3 +450,64 @@ private final class LibraryStatusRecorder {
     #expect(store.state(of: model) == .installed)
   }
 }
+
+/// Cancel is a decision to stop, so it leaves nothing behind on disk.
+@MainActor @Test(.timeLimit(.minutes(1))) func localModelLibraryCancelDeletesWhatWasDownloaded() async throws {
+  try await withLibraryTempDirectory { base in
+    let downloads = base.appendingPathComponent("downloads", isDirectory: true)
+    try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+    let store = LocalModelStore(root: base.appendingPathComponent("models"))
+    let model = libraryFixtureModel()
+    let firstURL = model.url(for: model.files[0])
+    let secondStarted = LibraryStartSignal()
+    let fetch: LocalModelDownloader.Fetch = { url, _ in
+      if url == firstURL { return try writeLibraryTemp(libraryABCData, in: downloads) }
+      await secondStarted.signal()
+      try await Task.sleep(for: .seconds(60))
+      throw Problem("Unexpected fetch.")
+    }
+    let library = LocalModelLibrary(
+      store: store, downloader: libraryDownloader(store: store, fetch: fetch), models: [model])
+
+    library.download(model)
+    await secondStarted.wait()
+    #expect(store.state(of: model) == .partial(bytes: Int64(libraryABCData.count)))
+    library.cancel(model)
+    await library.settle()
+
+    #expect(library.status(of: model) == .missing)
+    #expect(store.state(of: model) == .missing)
+  }
+}
+
+/// Files left by a download that failed, or that the app did not live to finish, are reported, so
+/// the screens can offer to continue or to delete them.
+@MainActor @Test(.timeLimit(.minutes(1))) func localModelLibraryReportsAnUnfinishedDownload() async throws {
+  try await withLibraryTempDirectory { base in
+    let downloads = base.appendingPathComponent("downloads", isDirectory: true)
+    try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+    let store = LocalModelStore(root: base.appendingPathComponent("models"))
+    let model = libraryFixtureModel()
+    try store.place(
+      try writeLibraryTemp(libraryABCData, in: downloads), as: model.files[0], of: model)
+    let fetch: LocalModelDownloader.Fetch = { _, _ in
+      try writeLibraryTemp(libraryHelloData, in: downloads)
+    }
+    let library = LocalModelLibrary(
+      store: store, downloader: libraryDownloader(store: store, fetch: fetch), models: [model])
+
+    #expect(library.status(of: model) == .failed("The download did not finish."))
+    library.remove(model)
+    await library.settle()
+    #expect(library.status(of: model) == .missing)
+    #expect(store.state(of: model) == .missing)
+
+    try store.place(
+      try writeLibraryTemp(libraryABCData, in: downloads), as: model.files[0], of: model)
+    library.refresh()
+    #expect(library.status(of: model) == .failed("The download did not finish."))
+    library.download(model)
+    await library.settle()
+    #expect(library.status(of: model) == .installed)
+  }
+}

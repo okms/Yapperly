@@ -3,12 +3,13 @@ import Observation
 
 /// One catalog model as a settings screen shows it.
 public enum LocalModelStatus: Equatable, Sendable {
-  /// Not usable yet. Files from an interrupted download may be on disk; the next download keeps them.
+  /// Nothing usable on disk.
   case missing
   /// A download is running. `fraction` is 0...1 of the model's total bytes.
   case downloading(fraction: Double)
   case installed
-  /// The last download or removal failed with this user-facing message.
+  /// The last download or removal failed with this user-facing message. Files that finished may
+  /// be on disk: the next download continues after them, and removing the model deletes them.
   case failed(String)
 }
 
@@ -26,7 +27,6 @@ public final class LocalModelLibrary {
   @ObservationIgnored private let store: LocalModelStore
   @ObservationIgnored private let downloader: LocalModelDownloader
   @ObservationIgnored private var activeTokens: [String: Int] = [:]
-  @ObservationIgnored private var currentDownloads: [String: DownloadRecord] = [:]
   @ObservationIgnored private var downloadTasks: [Int: DownloadRecord] = [:]
   @ObservationIgnored private var removalTasks: [Int: RemovalRecord] = [:]
   @ObservationIgnored private var nextToken = 0
@@ -50,10 +50,16 @@ public final class LocalModelLibrary {
   public func refresh() {
     for model in models {
       if case .downloading = status(of: model) { continue }
-      if store.state(of: model) == .installed {
+      // Files that a pending removal is about to delete say nothing about the model.
+      if removalTasks.values.contains(where: { $0.modelID == model.id }) { continue }
+      let state = store.state(of: model)
+      if state == .installed {
         setStatus(.installed, for: model.id)
       } else if case .failed = status(of: model) {
         continue
+      } else if case .partial = state {
+        // Left by a download that failed in an earlier run, or that the app did not live to finish.
+        setStatus(.failed(Self.unfinished), for: model.id)
       } else {
         setStatus(.missing, for: model.id)
       }
@@ -94,17 +100,13 @@ public final class LocalModelLibrary {
       }
       self.finishDownload(modelID: model.id, token: token, outcome: outcome)
     }
-    let record = DownloadRecord(modelID: model.id, token: token, task: task)
-    currentDownloads[model.id] = record
-    downloadTasks[token] = record
+    downloadTasks[token] = DownloadRecord(modelID: model.id, task: task)
   }
 
-  /// Stops a running download. Completed files stay on disk so the next download resumes after them.
+  /// Stops a running download and deletes what it had fetched.
   public func cancel(_ model: LocalModel) {
     guard case .downloading = status(of: model) else { return }
-    activeTokens[model.id] = nil
-    currentDownloads[model.id]?.task.cancel()
-    setStatus(.missing, for: model.id)
+    remove(model)
   }
 
   /// Stops any download of this model and deletes its files.
@@ -153,9 +155,10 @@ public final class LocalModelLibrary {
     }
   }
 
+  static let unfinished = "The download did not finish."
+
   private struct DownloadRecord {
     let modelID: String
-    let token: Int
     let task: Task<Void, Never>
   }
 
@@ -192,9 +195,6 @@ public final class LocalModelLibrary {
 
   private func finishDownload(modelID: String, token: Int, outcome: DownloadOutcome) {
     downloadTasks[token] = nil
-    if currentDownloads[modelID]?.token == token {
-      currentDownloads[modelID] = nil
-    }
     guard activeTokens[modelID] == token else { return }
     activeTokens[modelID] = nil
     switch outcome {
