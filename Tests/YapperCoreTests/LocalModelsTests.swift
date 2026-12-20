@@ -66,9 +66,9 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
   #expect(models.allSatisfy { $0.id != LocalModels.appleSpeech })
 
   let norwegian = LocalModels.model("klang-pianissimo-no")
-  #expect(norwegian?.files.count == 17)
-  #expect(norwegian?.bytes == 639_851_007)
-  #expect(norwegian?.files.reduce(0) { $0 + $1.bytes } == 639_851_007)
+  #expect(norwegian?.files.count == 21)
+  #expect(norwegian?.bytes == 648_782_144)
+  #expect(norwegian?.files.reduce(0) { $0 + $1.bytes } == 648_782_144)
 
   let danish = LocalModels.model("klang-pianissimo-da")
   #expect(danish?.files.count == 18)
@@ -113,10 +113,10 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
 
 @Test func localModelLanguageSupport() throws {
   let norwegian = try #require(LocalModels.model("klang-pianissimo-no"))
-  for tag in ["nb-NO", "nb_NO", "NB", "no"] {
+  for tag in ["nb-NO", "nb_NO", "NB", "no", "nn-NO", "nn"] {
     #expect(norwegian.supports(language: tag))
   }
-  for tag in ["nn-NO", "sv-SE", ""] {
+  for tag in ["sv-SE", ""] {
     #expect(!norwegian.supports(language: tag))
   }
 }
@@ -131,7 +131,9 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
   #expect(
     LocalModels.matching(languages: []).map(\.id)
       == ["klang-pianissimo-no", "klang-pianissimo-da", "klang-pianissimo-sv", "parakeet-tdt-v3"])
-  #expect(LocalModels.matching(languages: ["nn-NO"]).isEmpty)
+  #expect(LocalModels.matching(languages: ["nn-NO"]).map(\.id) == ["klang-pianissimo-no"])
+  #expect(LocalModels.matching(languages: ["fi-FI"]).map(\.id) == ["parakeet-tdt-v3"])
+  #expect(LocalModels.matching(languages: ["ja-JP"]).isEmpty)
 }
 
 @Test func localModelStoreLifecycle() throws {
@@ -368,4 +370,27 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
   #expect(
     LocalModels.model("klang-pianissimo-sv")?.sourceURL.absoluteString
       == "https://huggingface.co/magnushjelm/pianissimo-sv-coreml")
+}
+
+/// Klang's Norwegian model writes Bokmål unless its language prompt asks for Nynorsk. The prompt
+/// follows the dictation language, and its files are part of the download.
+@Test func localModelChoosesNynorskFromTheDictationLanguage() throws {
+  let norwegian = try #require(LocalModels.model("klang-pianissimo-no"))
+  #expect(norwegian.promptIndex(for: "nn-NO") == 104)
+  #expect(norwegian.promptIndex(for: "nn") == 104)
+  #expect(norwegian.promptIndex(for: "nb-NO") == nil)
+  #expect(norwegian.promptIndex(for: "") == nil)
+  #expect(norwegian.files.contains { $0.path == "Prompt.mlmodelc/weights/weight.bin" })
+  #expect(norwegian.summary == "Norwegian speech recognition by Klang. Writes Bokmål, or Nynorsk when that is the dictation language.")
+
+  let danish = try #require(LocalModels.model("klang-pianissimo-da"))
+  #expect(danish.promptIndex(for: "nn-NO") == nil)
+
+  var options = Options()
+  options.route = .apple
+  options.model = norwegian.id
+  options.languageChoices = ["nn-NO"]
+  #expect(options.localModelLanguageNote == nil)
+  options.languageChoices = ["sv-SE"]
+  #expect(options.localModelLanguageNote != nil)
 }

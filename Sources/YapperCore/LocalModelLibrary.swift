@@ -59,7 +59,9 @@ public final class LocalModelLibrary {
         continue
       } else if case .partial = state {
         // Left by a download that failed in an earlier run, or that the app did not live to finish.
-        setStatus(.failed(Self.unfinished), for: model.id)
+        // A model that was complete before has gained files in a newer catalog, or lost some.
+        setStatus(
+          .failed(store.wasInstalled(model) ? Self.incomplete : Self.unfinished), for: model.id)
       } else {
         setStatus(.missing, for: model.id)
       }
@@ -156,6 +158,7 @@ public final class LocalModelLibrary {
   }
 
   static let unfinished = "The download did not finish."
+  static let incomplete = "Part of this model is missing. Try again to download the rest."
 
   private struct DownloadRecord {
     let modelID: String

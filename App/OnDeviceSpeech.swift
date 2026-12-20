@@ -88,11 +88,14 @@ enum OnDeviceSpeech {
     }
     try requireInstalled(model)
     let directory = store.directory(for: model)
+    let language = options.modelLanguage(device: Locale.preferredLanguages)
     #if os(macOS)
-      return try await MacExtrasLoader.transcribeModel(pcm, model: model, directory: directory)
+      return try await MacExtrasLoader.transcribeModel(
+        pcm, model: model, directory: directory, language: language)
     #else
       await watchMemory()
-      return try await ModelSpeech.shared.transcribe(pcm, model: model, directory: directory)
+      return try await ModelSpeech.shared.transcribe(
+        pcm, model: model, directory: directory, language: language)
     #endif
   }
 

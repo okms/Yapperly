@@ -162,3 +162,16 @@ import Testing
   #expect(options.accessPromptNote == "We’ll ask for microphone access when you start dictating.")
   #expect(options.localAudioNote == nil)
 }
+
+@Test func downloadedModelLanguageFollowsTheDeviceOnAuto() {
+  var options = Options()
+  options.route = .apple
+  options.model = "klang-pianissimo-no"
+  options.languageChoices = ["nn-NO"]
+  #expect(options.modelLanguage(device: ["nb-NO"]) == "nn-NO")
+
+  // Auto: the language screen says it uses the device language.
+  options.languageChoices = []
+  #expect(options.modelLanguage(device: ["nn-NO", "en-US"]) == "nn-NO")
+  #expect(options.modelLanguage(device: []) == "")
+}

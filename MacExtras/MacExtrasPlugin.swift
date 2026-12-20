@@ -124,12 +124,13 @@ final class MacExtrasPluginImpl: NSObject, YapperlyMacExtrasPlugin {
     pcmData: Data,
     model: String,
     directory: URL,
+    language: String,
     completion: @escaping @Sendable (String?, NSError?) -> Void
   ) {
     Task.detached(priority: .userInitiated) {
       do {
         let text = try await ModelSpeech.shared.transcribe(
-          pcmData, model: try Self.catalogModel(model), directory: directory)
+          pcmData, model: try Self.catalogModel(model), directory: directory, language: language)
         completion(text, nil)
       } catch {
         completion(nil, Self.encodeError(error))
