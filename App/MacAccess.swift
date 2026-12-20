@@ -96,6 +96,31 @@
       _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
 
+    static func preloadSounds() {
+      let names = ["Pop", "Tink"].filter { soundIDs[$0] == nil }
+      guard !names.isEmpty else { return }
+      DispatchQueue.global(qos: .utility).async {
+        var loaded: [(String, SystemSoundID)] = []
+        for resource in names {
+          let url = URL(fileURLWithPath: "/System/Library/Sounds/\(resource).aiff")
+          var soundID: SystemSoundID = 0
+          if AudioServicesCreateSystemSoundID(url as CFURL, &soundID) == kAudioServicesNoError {
+            loaded.append((resource, soundID))
+          }
+        }
+        guard !loaded.isEmpty else { return }
+        Task { @MainActor in
+          for (resource, soundID) in loaded {
+            if soundIDs[resource] == nil {
+              soundIDs[resource] = soundID
+            } else {
+              AudioServicesDisposeSystemSoundID(soundID)
+            }
+          }
+        }
+      }
+    }
+
     static func play(_ resource: String) {
       guard UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true else {
         return
@@ -381,6 +406,10 @@
     }
   }
 
+  private struct SendableAXElement: @unchecked Sendable {
+    let element: AXUIElement
+  }
+
   @MainActor
   final class MacTarget: CursorDestination {
     private static var electronCache: [String: Bool] = [:]
@@ -405,14 +434,14 @@
 
     let bundleID: String?
     let appName: String?
-    /// Bounded surrounding text, captured only when the user opted in. Never persisted.
-    let cursorContext: CursorContext?
     private let bundlesElectron: Bool
     private let isPasteableRole: Bool
     private let pid: pid_t?
     private let field: AXUIElement?
     private let board: NSPasteboard
     private let before: CursorState?
+    private let contextTask: Task<CursorContext?, Never>?
+    private let ancestorRolesTask: Task<[String], Never>?
     private var originalCount = 0
     private var writtenCount: Int?
     private var previous: [NSPasteboardItem]?
@@ -448,29 +477,47 @@
           field = focus
           before = snapshot.state
           isPasteableRole = snapshot.isPasteableRole
+          let boxed = SendableAXElement(element: focus)
           if captureContext, snapshot.isPasteableRole, let selection = snapshot.state.selection {
-            cursorContext = Self.readContext(
-              of: focus, selection: selection, documentLength: snapshot.state.count)
+            let documentLength = snapshot.state.count
+            contextTask = Task.detached(priority: .userInitiated) {
+              Self.readContext(
+                of: boxed.element, selection: selection, documentLength: documentLength)
+            }
           } else {
-            cursorContext = nil
+            contextTask = nil
+          }
+          if !bundlesElectron && snapshot.isPasteableRole {
+            ancestorRolesTask = Task.detached(priority: .utility) {
+              Self.walkAncestorRoles(of: boxed.element)
+            }
+          } else {
+            ancestorRolesTask = nil
           }
         } else {
           field = nil
           before = nil
           isPasteableRole = false
-          cursorContext = nil
+          contextTask = nil
+          ancestorRolesTask = nil
         }
       } else {
         field = nil
         before = nil
         isPasteableRole = false
-        cursorContext = nil
+        contextTask = nil
+        ancestorRolesTask = nil
       }
+    }
+
+    /// Bounded surrounding text, prefetched off `@MainActor` only when opted in. Never persisted.
+    func resolvedCursorContext() async -> CursorContext? {
+      await contextTask?.value
     }
 
     /// Reads only the bounded windows around the selection. Any range an editor refuses is
     /// skipped so partially supported apps still contribute what they expose.
-    private static func readContext(
+    private nonisolated static func readContext(
       of field: AXUIElement, selection: NSRange, documentLength: Int?
     ) -> CursorContext? {
       let ranges = CursorContextWindow.ranges(selection: selection, documentLength: documentLength)
@@ -481,7 +528,7 @@
       return context.isEmpty ? nil : context
     }
 
-    private static func string(in range: NSRange?, of field: AXUIElement) -> String? {
+    private nonisolated static func string(in range: NSRange?, of field: AXUIElement) -> String? {
       guard let range, range.length > 0 else { return nil }
       var cfRange = CFRange(location: range.location, length: range.length)
       guard let value = AXValueCreate(.cfRange, &cfRange) else { return nil }
@@ -493,7 +540,7 @@
       return result as? String
     }
 
-    private static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+    private nonisolated static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
       var value: CFTypeRef?
       guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
       else { return nil }
@@ -618,8 +665,8 @@
     }
 
     /// Roles above the field, nearest first, ending at the first web area or window.
-    private var ancestorRoles: [String] {
-      guard var element = field else { return [] }
+    private nonisolated static func walkAncestorRoles(of start: AXUIElement) -> [String] {
+      var element = start
       var roles: [String] = []
       // Web editors can sit dozens of groups below their web area.
       for _ in 0..<64 {
@@ -635,15 +682,24 @@
       return roles
     }
 
+    private func resolvedAncestorRoles() async -> [String] {
+      if bundlesElectron { return [] }
+      if let ancestorRolesTask { return await ancestorRolesTask.value }
+      guard let field else { return [] }
+      return Self.walkAncestorRoles(of: field)
+    }
+
     func deliver(_ text: String) async -> Delivery {
       originalCount = board.changeCount
       insertionAttempted = false
       let verdict = destination
       // Skip the ancestor walk unless a paste could follow.
+      let roles =
+        (verdict == .insert && isPasteableRole && MacAccess.pasteFallback && !bundlesElectron)
+        ? await resolvedAncestorRoles() : []
       let preferPaste =
         verdict == .insert && isPasteableRole && MacAccess.pasteFallback
-        && Delivery.prefersPaste(
-          electron: bundlesElectron, ancestorRoles: bundlesElectron ? [] : ancestorRoles)
+        && Delivery.prefersPaste(electron: bundlesElectron, ancestorRoles: roles)
       return await verdict.perform(
         text, to: self, allowPaste: MacAccess.pasteFallback, preferPaste: preferPaste)
     }
@@ -665,10 +721,12 @@
 
       let replacement = swap.pair.alternateText
       let selectionState = CursorState(selection: verifiedRange, count: state.count)
+      let roles =
+        (isPasteableRole && MacAccess.pasteFallback && !bundlesElectron)
+        ? await resolvedAncestorRoles() : []
       let preferPaste =
         isPasteableRole && MacAccess.pasteFallback
-        && Delivery.prefersPaste(
-          electron: bundlesElectron, ancestorRoles: bundlesElectron ? [] : ancestorRoles)
+        && Delivery.prefersPaste(electron: bundlesElectron, ancestorRoles: roles)
       let sentEdit = !preferPaste && requestInsertion(replacement)
       if sentEdit {
         // An acknowledged or timed-out AX write may still land later. Never paste a second copy.
@@ -680,7 +738,7 @@
       guard copy(replacement, forPaste: true) else { return false }
       let pasted = ownsCopy(replacement) && requestPaste(replacement)
       if pasted, await confirmReplacement(replacement, from: selectionState) {
-        if ownsCopy(replacement) { restoreClipboard() }
+        if ownsCopy(replacement) { _ = finishPasteRestore(replacement) }
         return true
       }
       if ownsCopy(replacement) { restoreClipboard() }
@@ -741,7 +799,19 @@
       if forPaste && isPasteableRole { previous = snapshot() }
       guard board.changeCount == originalCount else { return false }
       let cleared = board.clearContents()
-      guard board.changeCount == cleared, board.setString(text, forType: .string) else {
+      guard board.changeCount == cleared else { return false }
+      let wrote: Bool
+      if forPaste {
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setData(Data(), forType: NSPasteboard.PasteboardType(PasteboardMarker.transientType))
+        item.setData(
+          Data(), forType: NSPasteboard.PasteboardType(PasteboardMarker.autoGeneratedType))
+        wrote = board.writeObjects([item])
+      } else {
+        wrote = board.setString(text, forType: .string)
+      }
+      guard wrote else {
         if board.changeCount == cleared { restoreClipboard() }
         return false
       }
@@ -804,6 +874,26 @@
       guard let previous, writtenCount == nil || writtenCount == board.changeCount else { return }
       let cleared = board.clearContents()
       if !previous.isEmpty, board.changeCount == cleared { board.writeObjects(previous) }
+    }
+
+    func finishPasteRestore(_ text: String) -> Bool {
+      guard let savedPrevious = previous, let expectedCount = writtenCount else { return false }
+      self.previous = nil
+      let pasteboard = board
+      // Delay clipboard restore briefly so asynchronous editors finish reading the pasteboard
+      // without delaying panel dismissal.
+      Task { @MainActor in
+        try? await Task.sleep(for: PasteboardMarker.pasteRestoreDelay)
+        guard pasteboard.changeCount == expectedCount,
+          pasteboard.string(forType: .string) == text,
+          pasteboard.changeCount == expectedCount
+        else { return }
+        let cleared = pasteboard.clearContents()
+        if !savedPrevious.isEmpty, pasteboard.changeCount == cleared {
+          pasteboard.writeObjects(savedPrevious)
+        }
+      }
+      return true
     }
   }
 

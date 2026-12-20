@@ -175,21 +175,60 @@ enum Vault {
   final class Microphone {
     private static let bufferCount = 3
     fileprivate nonisolated static let bufferByteSize: UInt32 = 640  // 20 ms at 16 kHz mono Int16
+    private nonisolated static let audioQueue = DispatchQueue(
+      label: "yapperly.mac.audio", qos: .userInteractive)
+
+    private struct StartedQueue: @unchecked Sendable {
+      let queue: AudioQueueRef
+      let contextRef: Unmanaged<AudioQueueContext>
+      let frames: AsyncThrowingStream<Frame, Error>
+      let sink: AsyncThrowingStream<Frame, Error>.Continuation
+    }
 
     private var queue: AudioQueueRef?
     private var contextRef: Unmanaged<AudioQueueContext>?
     private var pipe: AsyncThrowingStream<Frame, Error>.Continuation?
 
+    /// Opens and starts Core Audio capture off `@MainActor` so Live handshakes and HUD updates
+    /// overlap cleanly with microphone startup.
     func startAsync(
       voiceIsolation: Bool, onLevel: @escaping @Sendable (Float) -> Void = { _ in }
     ) async throws -> AsyncThrowingStream<Frame, Error> {
-      try start(voiceIsolation: voiceIsolation, onLevel: onLevel)
+      stop()
+      let started: StartedQueue = try await withCheckedThrowingContinuation { continuation in
+        Self.audioQueue.async {
+          do {
+            continuation.resume(
+              returning: try Self.makeQueue(voiceIsolation: voiceIsolation, onLevel: onLevel))
+          } catch {
+            continuation.resume(throwing: error)
+          }
+        }
+      }
+      if Task.isCancelled {
+        Self.teardown(queue: started.queue, contextRef: started.contextRef, pipe: started.sink)
+        throw CancellationError()
+      }
+      queue = started.queue
+      contextRef = started.contextRef
+      pipe = started.sink
+      return started.frames
     }
 
     func start(voiceIsolation: Bool, onLevel: @escaping @Sendable (Float) -> Void = { _ in })
       throws -> AsyncThrowingStream<Frame, Error>
     {
       stop()
+      let started = try Self.makeQueue(voiceIsolation: voiceIsolation, onLevel: onLevel)
+      queue = started.queue
+      contextRef = started.contextRef
+      pipe = started.sink
+      return started.frames
+    }
+
+    private nonisolated static func makeQueue(
+      voiceIsolation: Bool, onLevel: @escaping @Sendable (Float) -> Void
+    ) throws -> StartedQueue {
       var format = AudioStreamBasicDescription(
         mSampleRate: 16_000,
         mFormatID: kAudioFormatLinearPCM,
@@ -203,7 +242,7 @@ enum Vault {
       )
       let (frames, sink) = AsyncThrowingStream<Frame, Error>.makeStream(
         bufferingPolicy: .bufferingOldest(400))
-      // The isolator loads beside the capture, so the microphone opens as fast as before.
+      // The isolator starts hot from VoiceIsolatorPool when warm, or loads beside capture.
       let context = AudioQueueContext(
         sink: sink, isolation: voiceIsolation ? VoiceIsolationPipe.loading() : nil,
         onLevel: onLevel)
@@ -256,13 +295,14 @@ enum Vault {
         throw Problem("Could not start the microphone.")
       }
 
-      queue = audioQueue
-      contextRef = box
-      pipe = sink
-      return frames
+      return StartedQueue(queue: audioQueue, contextRef: box, frames: frames, sink: sink)
     }
 
-    func stop() {
+    private nonisolated static func teardown(
+      queue: AudioQueueRef?,
+      contextRef: Unmanaged<AudioQueueContext>?,
+      pipe: AsyncThrowingStream<Frame, Error>.Continuation?
+    ) {
       if let box = contextRef {
         box.takeUnretainedValue().markDraining()
       }
@@ -270,7 +310,6 @@ enum Vault {
         // Synchronous stop flushes trailing captured buffers before returning.
         AudioQueueStop(audioQueue, true)
         AudioQueueDispose(audioQueue, true)
-        queue = nil
       }
       if let box = contextRef {
         // The stop above was synchronous, so the voice still inside the isolator follows
@@ -278,10 +317,19 @@ enum Vault {
         let context = box.takeUnretainedValue()
         if let isolation = context.isolation { context.deliver(isolation.finish()) }
         box.release()
-        contextRef = nil
       }
       pipe?.finish()
+    }
+
+    func stop() {
+      let activeQueue = queue
+      let activeContext = contextRef
+      let activePipe = pipe
+      queue = nil
+      contextRef = nil
       pipe = nil
+      guard activeQueue != nil || activeContext != nil || activePipe != nil else { return }
+      Self.teardown(queue: activeQueue, contextRef: activeContext, pipe: activePipe)
     }
   }
 #else

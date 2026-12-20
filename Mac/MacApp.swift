@@ -141,6 +141,10 @@
       // Return transient launch-time malloc pages once startup settles.
       DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
         MacMemory.relievePressure()
+        MacAccess.preloadSounds()
+        if let self, self.recorder.options.voiceIsolation {
+          VoiceIsolatorPool.shared.prewarm()
+        }
         let meeting = MacMeetingSession.shared
         meeting.onChange = { [weak self] in self?.updateStatusItem() }
         meeting.showSetup = { [weak self] in self?.showStudioWindow() }
@@ -605,7 +609,7 @@
         return
       }
       guard !recorder.busy && !recorder.modal else { return }
-      recorder.refreshAccess()
+      recorder.refreshAccess(fast: true)
       if recorder.showingSetup || recorder.showingExtras || recorder.consent.next != .record {
         if recorder.consent.next == .provider { recorder.showingSetup = true }
         showStudioWindow()
