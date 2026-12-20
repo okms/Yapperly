@@ -100,6 +100,51 @@ final class MacExtrasPluginImpl: NSObject, YapperlyMacExtrasPlugin {
     }
   }
 
+  nonisolated private static func catalogModel(_ id: String) throws -> LocalModel {
+    guard let model = LocalModels.model(id) else {
+      throw Problem("Choose an on-device speech model.")
+    }
+    return model
+  }
+
+  func prepareModel(
+    _ model: String, directory: URL, completion: @escaping @Sendable (NSError?) -> Void
+  ) {
+    Task.detached(priority: .userInitiated) {
+      do {
+        try await ModelSpeech.shared.prepare(try Self.catalogModel(model), directory: directory)
+        completion(nil)
+      } catch {
+        completion(Self.encodeError(error))
+      }
+    }
+  }
+
+  func transcribeModel(
+    pcmData: Data,
+    model: String,
+    directory: URL,
+    terms: [String],
+    completion: @escaping @Sendable (String?, NSError?) -> Void
+  ) {
+    Task.detached(priority: .userInitiated) {
+      do {
+        let text = try await ModelSpeech.shared.transcribe(
+          pcmData, model: try Self.catalogModel(model), directory: directory, terms: terms)
+        completion(text, nil)
+      } catch {
+        completion(nil, Self.encodeError(error))
+      }
+    }
+  }
+
+  func unloadModel(_ completion: @escaping @Sendable () -> Void) {
+    Task.detached {
+      await ModelSpeech.shared.unload()
+      completion()
+    }
+  }
+
   func decodeMedia(fileURL: URL, completion: @escaping @Sendable (Data?, NSError?) -> Void) {
     Task {
       do {

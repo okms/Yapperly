@@ -106,6 +106,46 @@
       }
     }
 
+    static func prepareModel(_ model: LocalModel, directory: URL) async throws {
+      let plugin = try load()
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        plugin.prepareModel(model.id, directory: directory) { error in
+          if let error {
+            continuation.resume(throwing: convertError(error))
+          } else {
+            continuation.resume()
+          }
+        }
+      }
+    }
+
+    static func transcribeModel(
+      _ pcm: Data, model: LocalModel, directory: URL, terms: [String]
+    ) async throws -> String {
+      let plugin = try load()
+      return try await withCheckedThrowingContinuation { continuation in
+        plugin.transcribeModel(
+          pcmData: pcm, model: model.id, directory: directory, terms: terms
+        ) { text, error in
+          if let error {
+            continuation.resume(throwing: convertError(error))
+          } else if let text {
+            continuation.resume(returning: text)
+          } else {
+            continuation.resume(throwing: Problem("On-device recognition returned no text."))
+          }
+        }
+      }
+    }
+
+    /// Frees the loaded model. Does nothing when the extras bundle was never loaded.
+    static func unloadModel() async {
+      guard let plugin = ifLoaded else { return }
+      await withCheckedContinuation { continuation in
+        plugin.unloadModel { continuation.resume() }
+      }
+    }
+
     static func decodeMedia(fileAt url: URL, toPCMFile destination: URL) async throws {
       let plugin = try load()
       try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

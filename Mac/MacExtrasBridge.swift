@@ -25,6 +25,19 @@
       completion: @escaping @Sendable (String?, NSError?) -> Void
     )
 
+    // Downloaded speech models (FluidAudio + Core ML). `model` is a YapperCore catalog id and
+    // `directory` holds that model's installed files.
+    func prepareModel(
+      _ model: String, directory: URL, completion: @escaping @Sendable (NSError?) -> Void)
+    func transcribeModel(
+      pcmData: Data,
+      model: String,
+      directory: URL,
+      terms: [String],
+      completion: @escaping @Sendable (String?, NSError?) -> Void
+    )
+    func unloadModel(_ completion: @escaping @Sendable () -> Void)
+
     // Media decoding (AVAssetReader / CoreMedia)
     func decodeMedia(fileURL: URL, completion: @escaping @Sendable (Data?, NSError?) -> Void)
 
