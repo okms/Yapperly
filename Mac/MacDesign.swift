@@ -646,7 +646,9 @@
     }
 
     private func startLinkIfNeeded() {
-      guard link == nil, window != nil else { return }
+      guard link == nil, window != nil,
+        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      else { return }
       let dl = displayLink(target: self, selector: #selector(stepDisplayLink))
       dl.add(to: .main, forMode: .common)
       link = dl
@@ -658,8 +660,11 @@
     }
 
     @objc private func stepDisplayLink() {
-      guard window != nil, !isHiddenOrHasHiddenAncestor else {
+      guard window != nil, !isHiddenOrHasHiddenAncestor,
+        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      else {
         stopLink()
+        needsDisplay = true
         return
       }
       _ = smoother.step(toward: history.bars)

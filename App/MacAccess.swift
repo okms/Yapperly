@@ -1336,10 +1336,10 @@
       let effectiveStyle: MacPanelStyle = idleMini ? .bottomCapsule : baseStyle
       let screenMetrics = metrics(for: screen)
       let sid = screenID(for: screen)
-      let saved = effectiveStyle == .notch ? nil : savedAnchor(for: screen)
-      let usesNotch =
-        !idleMini && saved == nil
-        && MacPanelGeometry.usesHardwareNotch(style: effectiveStyle, metrics: screenMetrics)
+      let hardwareNotch =
+        !idleMini && MacPanelGeometry.usesHardwareNotch(style: effectiveStyle, metrics: screenMetrics)
+      let saved = hardwareNotch ? nil : savedAnchor(for: screen)
+      let usesNotch = hardwareNotch && saved == nil
       let width = CGFloat(
         idleMini
           ? min(210, MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: screenMetrics))
@@ -1492,8 +1492,11 @@
         target = MacPanelSnap.anchoredFrame(
           for: anchor, width: Double(frame.width), height: Double(frame.height), metrics: metrics)
       } else {
-        target = MacPanelGeometry.initialFrame(
+        let base = MacPanelGeometry.initialFrame(
           style: currentStyle, metrics: metrics, height: Double(frame.height))
+        target = MacRect(
+          x: base.midX - Double(frame.width) / 2, y: base.y, width: Double(frame.width),
+          height: Double(frame.height))
       }
       springDriver?.cancel()
       springDriver = PanelSpringDriver(

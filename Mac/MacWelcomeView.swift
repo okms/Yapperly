@@ -5,7 +5,7 @@
   /// Pure AppKit multi-step onboarding flow:
   /// 1. Provider & API key (or On-device)
   /// 2. Permissions (Microphone + Accessibility with floating Drag Helper)
-  /// 3. Live Microphone Test, Visual Keycap Shortcut Rehearsal, and Practice Box
+  /// 3. Live Microphone Test and Visual Keycap Shortcut Rehearsal
   @MainActor
   final class MacWelcomeView: NSView, NSTextFieldDelegate {
     private enum Step: Int {
@@ -496,8 +496,8 @@
       rehearsalStepStack.addArrangedSubview(micCard)
       micCard.widthAnchor.constraint(equalTo: rehearsalStepStack.widthAnchor).isActive = true
 
-      // Shortcut rehearsal & practice box card
-      let (practiceCard, pStack) = makeCard()
+      // Shortcut rehearsal card
+      let (rehearsalCard, pStack) = makeCard()
       let keyRow = NSStackView()
       keyRow.orientation = .horizontal
       keyRow.alignment = .centerY
@@ -524,8 +524,8 @@
       pStack.addArrangedSubview(shortcutRehearsalStatusLabel)
       pStack.addArrangedSubview(nextStepHintLabel)
 
-      rehearsalStepStack.addArrangedSubview(practiceCard)
-      practiceCard.widthAnchor.constraint(equalTo: rehearsalStepStack.widthAnchor).isActive = true
+      rehearsalStepStack.addArrangedSubview(rehearsalCard)
+      rehearsalCard.widthAnchor.constraint(equalTo: rehearsalStepStack.widthAnchor).isActive = true
 
       let navRow = NSStackView()
       navRow.orientation = .horizontal
@@ -577,7 +577,7 @@
       if let idx = Route.allCases.firstIndex(of: draft.route) {
         providerPopup.selectItem(at: idx)
       }
-      let contextSupport = draft.route.cursorContextSupport
+      let contextSupport = draft.options.cursorContextSupport
       contextBadgeLabel.stringValue = contextSupport.badge
       contextBadgeLabel.toolTip = contextSupport.summary
       let langTitle = local ? "Language" : "Languages"
