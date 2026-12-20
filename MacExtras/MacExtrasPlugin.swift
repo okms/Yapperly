@@ -31,23 +31,6 @@ final class MacExtrasPluginImpl: NSObject, YapperlyMacExtrasPlugin {
     return error as NSError
   }
 
-  func microphoneAuthorizationStatus() -> Int {
-    switch AVCaptureDevice.authorizationStatus(for: .audio) {
-    case .notDetermined: 0
-    case .authorized: 1
-    case .denied: 2
-    case .restricted: 3
-    @unknown default: 3
-    }
-  }
-
-  func requestMicrophoneAccess(_ completion: @escaping @Sendable (Bool) -> Void) {
-    Task {
-      let granted = await AVCaptureDevice.requestAccess(for: .audio)
-      completion(granted)
-    }
-  }
-
   func playAudio(wavData: Data) throws {
     stopAudio()
     let audioPlayer = try AVAudioPlayer(data: wavData)
