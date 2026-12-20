@@ -28,6 +28,8 @@ import Testing
     #expect(ModeMatcher.normalizedHost(" .GitHub.COM. ") == "github.com")
     #expect(ModeMatcher.normalizedHost("git hub.com") == nil)
     #expect(ModeMatcher.normalizedHost("") == nil)
+    #expect(ModeMatcher.normalizedHost("github.com?next=https://evil.com") == "github.com")
+    #expect(ModeMatcher.normalizedHost("mailto:user@github.com") == nil)
     #expect(ModeMatcher.host("www.github.com", matchesDomain: "github.com"))
     #expect(!ModeMatcher.host("notgithub.com", matchesDomain: "github.com"))
     #expect(!ModeMatcher.host("github.com.evil.com", matchesDomain: "github.com"))
@@ -51,7 +53,7 @@ import Testing
   @Test func browserScopedDomain() {
     let browser = WritingPreset(name: "ChromeGit", instruction: "C", bundleIDs: ["com.google.Chrome"], urlDomains: ["github.com"])
     let plain = WritingPreset(name: "GitHub", instruction: "GH", urlDomains: ["github.com"])
-    let presets = [browser, plain]
+    let presets = [plain, browser]
     #expect(ModeMatcher.match(presets: presets, activeID: nil, context: ModeContext(bundleID: "com.google.Chrome", urlHost: "github.com"))?.name == "ChromeGit")
     #expect(ModeMatcher.match(presets: presets, activeID: nil, context: ModeContext(bundleID: "org.mozilla.firefox", urlHost: "github.com"))?.name == "GitHub")
     // Domain-scoped preset does not fire on unrelated tabs of same browser.
@@ -116,5 +118,20 @@ import Testing
     let result = style.configured(options, for: "com.tinyspeck.slackmacgap")
     #expect(result.instruction == "Short.")
     #expect(result.polish == true)
+  }
+
+  @Test func keyboardCleanerRespectsEnableCleanupOverride() throws {
+    let skipWithPrompt = WritingPreset(
+      name: "Skip", instruction: "Polish this.", enableCleanupOverride: false)
+    let forceDefault = WritingPreset(
+      name: "ForceDefault", instruction: "", enableCleanupOverride: true)
+    var style = StudioStyle()
+    style.presets = [skipWithPrompt, forceDefault]
+    var options = Options()
+    options.polish = true
+    let cleaner = try KeyboardCleaner(options, style: style, key: "test-key")
+    #expect(cleaner.skipsCleanup(for: skipWithPrompt.id))
+    #expect(!cleaner.skipsCleanup(for: forceDefault.id))
+    #expect(cleaner.options(for: forceDefault.id).instruction == options.instruction)
   }
 }

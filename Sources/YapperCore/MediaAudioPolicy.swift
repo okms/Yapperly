@@ -51,26 +51,23 @@ public enum WaveformEnvelope: Sendable {
     guard count > 0 else { return [] }
     let sampleCount = pcm.count / 2
     guard sampleCount > 0 else { return [Float](repeating: 0, count: count) }
-    var samples = [Int16](repeating: 0, count: sampleCount)
-    pcm.withUnsafeBytes { raw in
-      for index in 0..<sampleCount {
-        let low = UInt16(raw[index * 2])
-        let high = UInt16(raw[index * 2 + 1]) << 8
-        samples[index] = Int16(bitPattern: low | high)
-      }
-    }
     var peaks = [Float](repeating: 0, count: count)
     var maxPeak: Float = 0
-    for bucket in 0..<count {
-      let start = (sampleCount * bucket) / count
-      let end = (sampleCount * (bucket + 1)) / count
-      var peak: Float = 0
-      for index in start..<end {
-        let magnitude = Float(abs(Int32(samples[index]))) / 32768.0
-        if magnitude > peak { peak = magnitude }
+    pcm.withUnsafeBytes { raw in
+      for bucket in 0..<count {
+        let start = (sampleCount * bucket) / count
+        let end = (sampleCount * (bucket + 1)) / count
+        var peak: Float = 0
+        for index in start..<end {
+          let low = UInt16(raw[index * 2])
+          let high = UInt16(raw[index * 2 + 1]) << 8
+          let sample = Int16(bitPattern: low | high)
+          let magnitude = Float(abs(Int32(sample))) / 32768.0
+          if magnitude > peak { peak = magnitude }
+        }
+        peaks[bucket] = peak
+        if peak > maxPeak { maxPeak = peak }
       }
-      peaks[bucket] = peak
-      if peak > maxPeak { maxPeak = peak }
     }
     guard maxPeak > 0.05 else { return peaks }
     let reference = max(maxPeak, 0.15)

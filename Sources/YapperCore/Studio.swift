@@ -33,6 +33,12 @@ public struct WritingPreset: Identifiable, Codable, Sendable, Equatable {
     }
   }
 
+  /// True when this preset leaves the transcript untouched by cloud cleanup (either because
+  /// `enableCleanupOverride == false`, or because no override is set and `instruction` is empty).
+  public var skipsCleanup: Bool {
+    !(enableCleanupOverride ?? !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+  }
+
   public init(
     name: String, instruction: String, bundleID: String = "",
     bundleIDs: [String]? = nil, urlDomains: [String] = [], languagesOverride: [String] = [],
@@ -333,9 +339,9 @@ public struct StudioStyle: Codable, Sendable, Equatable {
     var result = configuredSpeech(options)
     if let preset = selected(for: context) {
       // A preset never enables a new network destination implicitly.
-      let wantsCleanup = preset.enableCleanupOverride ?? !preset.instruction.isEmpty
+      let wantsCleanup = !preset.skipsCleanup
       result.polish = options.polish && wantsCleanup
-      if !preset.instruction.isEmpty || !wantsCleanup {
+      if !preset.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !wantsCleanup {
         result.instruction = preset.instruction
       }
       if !preset.languagesOverride.isEmpty {

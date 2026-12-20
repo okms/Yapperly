@@ -77,12 +77,13 @@ import YapperCore
       player.currentTime = max(0, min(1, fraction)) * player.duration
     }
   #endif
-  func play(_ item: Take) throws {
+  func play(_ item: Take, pcm preloadedPCM: Data? = nil) throws {
     stop()
     #if os(iOS)
       try AVAudioSession.sharedInstance().setCategory(.playback)
       try AVAudioSession.sharedInstance().setActive(true)
-      let created = try AVAudioPlayer(data: Wire.wav(store.audio(item)))
+      let pcm = try preloadedPCM ?? store.audio(item)
+      let created = try AVAudioPlayer(data: Wire.wav(pcm))
       let delegate = PlayerDelegate { [weak self] in
         Task { @MainActor [weak self] in self?.stop() }
       }
@@ -122,10 +123,17 @@ import YapperCore
     @State private var reprocessingID: UUID?
     @State private var playbackPeaks: [Float] = []
     @State private var playbackFraction: Double = 0
+    @State private var cachedMarkdown = ""
+    @State private var cachedJSONL = ""
+    private func refreshExports(for takes: [Take]) {
+      cachedMarkdown = HistoryExport.markdown(takes)
+      cachedJSONL = (try? HistoryExport.jsonl(takes)) ?? ""
+    }
     private func update(_ operation: () throws -> Void = {}) {
       do {
         try operation()
         items = try recorder.library.store.entries()
+        refreshExports(for: items)
         message = ""
       } catch { message = error.localizedDescription }
     }
@@ -145,6 +153,7 @@ import YapperCore
         do {
           _ = try await recorder.reprocess(item, presetID: presetID, localOnly: localOnly)
           items = try recorder.library.store.entries()
+          refreshExports(for: items)
         } catch {
           message = error.localizedDescription
         }
@@ -170,12 +179,12 @@ import YapperCore
                 Menu("Export") {
                   ShareLink(
                     "Export Markdown",
-                    item: HistoryExport.markdown(items),
+                    item: cachedMarkdown,
                     subject: Text("Yapperly History"))
-                  if let jsonl = try? HistoryExport.jsonl(items) {
+                  if !cachedJSONL.isEmpty {
                     ShareLink(
                       "Export JSONL",
-                      item: jsonl,
+                      item: cachedJSONL,
                       subject: Text("Yapperly History (JSONL)"))
                   }
                 }
@@ -203,7 +212,7 @@ import YapperCore
                       let pcm = try library.store.audio(item)
                       playbackPeaks = WaveformEnvelope.peaks(from: pcm, count: 32)
                       playbackFraction = 0
-                      try library.play(item)
+                      try library.play(item, pcm: pcm)
                     }
                   }
                   Button("Stop") {

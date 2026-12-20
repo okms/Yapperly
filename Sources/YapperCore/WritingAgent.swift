@@ -1,9 +1,12 @@
 import Foundation
+#if canImport(CoreFoundation)
+import CoreFoundation
+#endif
 
 /// A local stdio MCP tool. Callers supply all text and cannot run commands. History access is
 /// strictly opt-in: read-only search and stats appear only when the caller passes a take store
 /// and explicitly allows history.
-public struct WritingAgent {
+public struct WritingAgent: Sendable {
   let style: StudioStyle
   let takeStore: TakeStore?
   let allowHistory: Bool
@@ -79,11 +82,18 @@ public struct WritingAgent {
           }
           let limit: Int
           if let rawLimit = args["limit"] {
-            guard let number = rawLimit as? NSNumber,
-              type(of: number) != type(of: NSNumber(value: true)),
-              number.doubleValue == Double(number.intValue)
-            else { return failure(-32602, "Expected an integer limit") }
-            limit = min(max(number.intValue, 1), 20)
+            #if canImport(CoreFoundation)
+              guard let number = rawLimit as? NSNumber,
+                CFGetTypeID(number) != CFBooleanGetTypeID(),
+                number.doubleValue == Double(number.intValue)
+              else { return failure(-32602, "Expected an integer limit") }
+              limit = min(max(number.intValue, 1), 20)
+            #else
+              guard !(rawLimit is Bool), let value = rawLimit as? Int else {
+                return failure(-32602, "Expected an integer limit")
+              }
+              limit = min(max(value, 1), 20)
+            #endif
           } else {
             limit = 10
           }

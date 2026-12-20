@@ -24,7 +24,12 @@ func settings() -> StudioStyle {
 }
 
 func historyStore() -> TakeStore {
-  let folder = URL.applicationSupportDirectory
+  #if canImport(Darwin)
+    let base = URL.applicationSupportDirectory
+  #else
+    let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share")
+  #endif
+  let folder = base
     .appendingPathComponent("org.yapperly.Yapperly")
     .appendingPathComponent("Recordings")
   return TakeStore(folder: folder)
@@ -64,10 +69,30 @@ func serveMCP(allowHistory: Bool) throws {
   }
 }
 
-func parseLimit(_ args: [String], default defaultLimit: Int = 10) -> Int {
-  guard let idx = args.firstIndex(of: "--limit"), idx + 1 < args.count,
-        let parsed = Int(args[idx + 1]) else { return defaultLimit }
-  return min(max(parsed, 1), 100)
+func parseHistoryFlags(_ args: [String], allowQuery: Bool) -> (query: String, limit: Int, asJSON: Bool)? {
+  var limit = 10
+  var asJSON = false
+  var queryParts: [String] = []
+  var idx = 0
+  while idx < args.count {
+    let arg = args[idx]
+    if arg == "--json" {
+      asJSON = true
+      idx += 1
+    } else if arg == "--limit" {
+      guard idx + 1 < args.count, let parsed = Int(args[idx + 1]), parsed > 0 else { return nil }
+      limit = min(parsed, 100)
+      idx += 2
+    } else if arg.hasPrefix("-") {
+      return nil
+    } else if allowQuery {
+      queryParts.append(arg)
+      idx += 1
+    } else {
+      return nil
+    }
+  }
+  return (queryParts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines), limit, asJSON)
 }
 
 func printTakes(_ takes: [Take], asJSON: Bool) throws {
@@ -135,9 +160,7 @@ case "apply":
   let style = settings()
   var output = text
   if flags.contains("--offline") {
-    let config = OfflineTransform.Config(
-      spokenFormatting: style.spokenFormatting || true,
-      selfCorrections: style.selfCorrections || true)
+    let config = OfflineTransform.Config(spokenFormatting: true, selfCorrections: true)
     output = OfflineTransform.apply(output, config: config)
     if !style.spellingTerms.isEmpty {
       output = FuzzyVocabMatcher(terms: style.spellingTerms).apply(output)
@@ -154,42 +177,36 @@ case "apply":
   FileHandle.standardOutput.write(Data(output.utf8))
 
 case "history":
-  let rest = Array(arguments.dropFirst())
-  let limit = parseLimit(rest, default: 10)
-  let asJSON = rest.contains("--json")
-  let takes = Array(try historyStore().entries().prefix(limit))
-  try printTakes(takes, asJSON: asJSON)
+  guard let parsed = parseHistoryFlags(Array(arguments.dropFirst()), allowQuery: false) else {
+    FileHandle.standardError.write(Data("Usage: yapperly history [--limit N] [--json]\n".utf8))
+    exit(2)
+  }
+  let takes = Array(try historyStore().entries().prefix(parsed.limit))
+  try printTakes(takes, asJSON: parsed.asJSON)
 
 case "search":
-  let rest = Array(arguments.dropFirst())
-  let asJSON = rest.contains("--json")
-  let limit = parseLimit(rest, default: 10)
-  var queryParts: [String] = []
-  var idx = 0
-  while idx < rest.count {
-    if rest[idx] == "--json" { idx += 1; continue }
-    if rest[idx] == "--limit" { idx += 2; continue }
-    queryParts.append(rest[idx])
-    idx += 1
-  }
-  let query = queryParts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-  guard !query.isEmpty else {
+  guard let parsed = parseHistoryFlags(Array(arguments.dropFirst()), allowQuery: true),
+        !parsed.query.isEmpty else {
     FileHandle.standardError.write(Data("Usage: yapperly search <query> [--limit N] [--json]\n".utf8))
     exit(2)
   }
-  let needle = query.lowercased()
+  let needle = parsed.query.lowercased()
   let matches = try historyStore().entries().filter { take in
     take.text.lowercased().contains(needle)
       || (take.routeName?.lowercased().contains(needle) ?? false)
       || (take.modelName?.lowercased().contains(needle) ?? false)
       || (take.presetName?.lowercased().contains(needle) ?? false)
   }
-  try printTakes(Array(matches.prefix(limit)), asJSON: asJSON)
+  try printTakes(Array(matches.prefix(parsed.limit)), asJSON: parsed.asJSON)
 
 case "stats":
-  let rest = Array(arguments.dropFirst())
+  let flags = Set(arguments.dropFirst())
+  guard flags.isSubset(of: ["--json"]) else {
+    FileHandle.standardError.write(Data("Usage: yapperly stats [--json]\n".utf8))
+    exit(2)
+  }
   let stats = DictationStats.compute(from: try historyStore().entries())
-  if rest.contains("--json") {
+  if flags.contains("--json") {
     let payload: [String: Any] = [
       "totalTakes": stats.totalTakes,
       "totalWords": stats.totalWords,
@@ -208,7 +225,12 @@ case "stats":
 
 case "record":
   #if os(macOS)
-    let action = arguments.dropFirst().first?.lowercased() ?? "toggle"
+    let rest = Array(arguments.dropFirst())
+    guard rest.count <= 1 else {
+      FileHandle.standardError.write(Data("Usage: yapperly record [start|stop|toggle|cancel]\n".utf8))
+      exit(2)
+    }
+    let action = rest.first?.lowercased() ?? "toggle"
     let allowed: Set<String> = ["start", "stop", "toggle", "cancel"]
     guard allowed.contains(action), let url = URL(string: "yapperly://record/\(action)"),
           MacDeepLink(url: url) != nil else {

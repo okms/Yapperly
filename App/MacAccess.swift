@@ -557,7 +557,7 @@
       if writeVolume(target, on: device) {
         savedDevice = device
         originalVolume = current
-        duckedVolume = target
+        duckedVolume = readVolume(on: device) ?? target
       }
     }
 
@@ -732,9 +732,22 @@
       AXUIElementSetMessagingTimeout(window, 0.15)
       for attr in [kAXDocumentAttribute, "AXURL"] {
         if let raw = attribute(attr, of: window) {
-          if let str = raw as? String, let host = ModeMatcher.normalizedHost(str) { return host }
-          if let url = raw as? URL, let host = url.host,
-            let normalized = ModeMatcher.normalizedHost(host) { return normalized }
+          let parsedURL: URL?
+          if let url = raw as? URL {
+            parsedURL = url
+          } else if let str = raw as? String {
+            parsedURL = URL(string: str)
+          } else {
+            parsedURL = nil
+          }
+          if let url = parsedURL,
+            let scheme = url.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            let host = url.host,
+            let normalized = ModeMatcher.normalizedHost(host)
+          {
+            return normalized
+          }
         }
       }
       return nil

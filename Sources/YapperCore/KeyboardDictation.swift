@@ -288,10 +288,9 @@ public struct KeyboardCleaner: Codable, Sendable, Equatable {
     var prompts: [UUID: String] = [:]
     var skips: [UUID] = []
     for preset in style.presets {
-      let instruction = preset.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-      if instruction.isEmpty {
+      if preset.skipsCleanup {
         skips.append(preset.id)
-      } else {
+      } else if !preset.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         prompts[preset.id] = preset.instruction
       }
     }

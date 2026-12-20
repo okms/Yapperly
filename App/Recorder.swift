@@ -382,14 +382,13 @@ final class Recorder {
         polish = options.polish ? true : nil
         instruction = options.polish ? options.instruction : nil
         let presetChoices = style.presets.map {
-          KeyboardPresetChoice(
-            id: $0.id, name: $0.name,
-            skipsCleanup: $0.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          KeyboardPresetChoice(id: $0.id, name: $0.name, skipsCleanup: $0.skipsCleanup)
         }
         presets = presetChoices.isEmpty ? nil : presetChoices
         if options.polish {
           let map = Dictionary(
             uniqueKeysWithValues: style.presets.compactMap { preset -> (UUID, String)? in
+              guard !preset.skipsCleanup else { return nil }
               let trimmed = preset.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
               return trimmed.isEmpty ? nil : (preset.id, preset.instruction)
             })
@@ -443,9 +442,7 @@ final class Recorder {
           let translator = snapshot.keyboardTranslator(key: Vault.read)
           let cleaner = snapshot.keyboardCleaner(style: styleSnapshot, key: Vault.read)
           let presets = styleSnapshot.presets.map {
-            KeyboardPresetChoice(
-              id: $0.id, name: $0.name,
-              skipsCleanup: $0.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            KeyboardPresetChoice(id: $0.id, name: $0.name, skipsCleanup: $0.skipsCleanup)
           }
           try Task.checkCancellation()
           try Bridge.publish(
@@ -673,12 +670,17 @@ final class Recorder {
         shortcutResult = "Cancelled"
         CapturePanel.show(self, on: destination.screen)
       }
+      let inMeeting = MacMeetingSession.shared.isRecording
       if let lidWarning = ClamshellPolicy.warning(
-        lidClosed: MacAccess.isLidClosed, isBuiltInMic: AudioInput.activeInputIsBuiltIn())
+        lidClosed: MacAccess.isLidClosed,
+        isBuiltInMic: AudioInput.activeInputIsBuiltIn(),
+        isMeeting: inMeeting)
       {
         notice = lidWarning
       }
-      MacMediaDucker.shared.duckIfEnabled()
+      if !inMeeting {
+        MacMediaDucker.shared.duckIfEnabled()
+      }
       let modeContext = ModeContext(bundleID: appID, urlHost: destination?.urlHost)
     #else
       let playedStartCue = false

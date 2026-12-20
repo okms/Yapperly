@@ -793,7 +793,7 @@
       saveExport(
         content: HistoryExport.markdown(items),
         suggestedName: "Yapperly-History.md",
-        allowedType: .plainText)
+        allowedType: UTType(filenameExtension: "md") ?? .plainText)
     }
 
     @objc private func exportJSONL() {
@@ -801,7 +801,7 @@
         saveExport(
           content: try HistoryExport.jsonl(items),
           suggestedName: "Yapperly-History.jsonl",
-          allowedType: .json)
+          allowedType: UTType(filenameExtension: "jsonl") ?? .plainText)
       } catch {
         message = error.localizedDescription
         renderList()
@@ -812,6 +812,7 @@
       let panel = NSSavePanel()
       panel.nameFieldStringValue = suggestedName
       panel.allowedContentTypes = [allowedType]
+      panel.allowsOtherFileTypes = true
       guard panel.runModal() == .OK, let url = panel.url else { return }
       do {
         try Data(content.utf8).write(to: url, options: [.atomic])

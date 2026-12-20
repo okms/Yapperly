@@ -13,8 +13,24 @@ public enum ModeMatcher: Sendable {
   public static func normalizedHost(_ raw: String) -> String? {
     var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !s.isEmpty else { return nil }
-    if let schemeRange = s.range(of: "://") {
+    let firstDelimiter = s.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" })
+    if let schemeRange = s.range(of: "://"),
+      firstDelimiter == nil || schemeRange.lowerBound < firstDelimiter!
+    {
+      let scheme = s[..<schemeRange.lowerBound]
+      guard !scheme.isEmpty,
+        scheme.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "+" || $0 == "-" || $0 == "." })
+      else { return nil }
       s = String(s[schemeRange.upperBound...])
+    } else if let colon = s.firstIndex(of: ":"),
+      firstDelimiter == nil || colon < firstDelimiter!
+    {
+      // Allow host:port (numeric port), reject schemed non-hierarchical URIs such as mailto:user@host.
+      let afterColon = s[s.index(after: colon)...]
+      let portPart = afterColon.prefix(while: { $0 != "/" && $0 != "?" && $0 != "#" })
+      if portPart.isEmpty || !portPart.allSatisfy(\.isNumber) {
+        return nil
+      }
     }
     // Cut at first path/query/fragment delimiter.
     if let idx = s.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) {
@@ -56,9 +72,10 @@ public enum ModeMatcher: Sendable {
   public static func match(presets: [WritingPreset], activeID: UUID?, context: ModeContext) -> WritingPreset? {
     // 1. Domain match.
     if let rawHost = context.urlHost, let host = normalizedHost(rawHost) {
-      var best: (preset: WritingPreset, domainLength: Int, index: Int)? = nil
-      for (idx, preset) in presets.enumerated() where !preset.urlDomains.isEmpty {
-        if !preset.bundleIDs.isEmpty, !bundleMatches(context.bundleID, preset: preset) {
+      var best: (preset: WritingPreset, domainLength: Int, scoped: Bool)? = nil
+      for preset in presets where !preset.urlDomains.isEmpty {
+        let scoped = !preset.bundleIDs.isEmpty
+        if scoped, !bundleMatches(context.bundleID, preset: preset) {
           continue
         }
         var longest: Int? = nil
@@ -69,10 +86,15 @@ public enum ModeMatcher: Sendable {
           longest = max(longest ?? 0, normalized.count)
         }
         if let longest {
-          if best == nil || longest > best!.domainLength {
-            best = (preset, longest, idx)
+          if let current = best {
+            if longest > current.domainLength
+              || (longest == current.domainLength && scoped && !current.scoped)
+            {
+              best = (preset, longest, scoped)
+            }
+          } else {
+            best = (preset, longest, scoped)
           }
-          // ties keep first encountered (do not replace on equal)
         }
       }
       if let best { return best.preset }

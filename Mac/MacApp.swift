@@ -212,6 +212,10 @@
       false
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+      MacMediaDucker.shared.restoreIfDucked()
+    }
+
     // MARK: - Main Menu
 
     private func installMainMenuIfNeeded() {

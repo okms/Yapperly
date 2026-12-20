@@ -437,7 +437,18 @@ struct NearbyView: View {
               Text("Saving replaces the presets, dictionary, replacement rules and model instructions on this device. Whether the dictionary is sent to providers stays as it is set here.")
               ForEach(style.presets) { preset in
                 DisclosureGroup {
-                  if !preset.bundleID.isEmpty { Text("App identifier: \(preset.bundleID)") }
+                  if !preset.bundleIDs.isEmpty {
+                    Text("App identifiers: \(preset.bundleIDs.joined(separator: ", "))")
+                  }
+                  if !preset.urlDomains.isEmpty {
+                    Text("Browser domains: \(preset.urlDomains.joined(separator: ", "))")
+                  }
+                  if !preset.languagesOverride.isEmpty {
+                    Text("Languages override: \(preset.languagesOverride.joined(separator: ", "))")
+                  }
+                  if let cleanupOverride = preset.enableCleanupOverride {
+                    Text(cleanupOverride ? "Cleanup: Use if enabled in Settings" : "Cleanup: Skip cleanup")
+                  }
                   Text(verbatim: preset.instruction.isEmpty ? "No cleanup instruction." : preset.instruction)
                 } label: {
                   Text(verbatim: preset.id == style.active ? "\(preset.name) (active)" : preset.name)
