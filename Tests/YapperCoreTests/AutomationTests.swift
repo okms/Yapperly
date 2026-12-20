@@ -77,6 +77,9 @@ private final class CLITestBundle: NSObject {}
 
 #if os(macOS) || os(Linux)
 @Test func macReleaseVersionSelection() throws {
+  let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+  let script = root.appendingPathComponent("Scripts/release-version.sh")
   for (published, current, mode, expected) in [
     ("0.6.0", "0.6.0", "minor", "0.7.0"),
     ("0.9.3", "0.9.3", "minor", "0.10.0"),
@@ -89,13 +92,14 @@ private final class CLITestBundle: NSObject {}
   ] {
     let process = Process(), output = Pipe()
     process.executableURL = URL(fileURLWithPath: "/bin/bash")
-    process.arguments = ["Scripts/release-version.sh", published, current, mode]
+    process.arguments = [script.path, published, current, mode]
     process.standardOutput = output
     try process.run()
     process.waitUntilExit()
     let result = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     #expect(result.trimmingCharacters(in: .whitespacesAndNewlines) == expected)
-    #expect((process.terminationStatus == 0) == !expected.isEmpty)
+    let status: Int32 = expected.isEmpty ? (mode == "major" ? 2 : 1) : 0
+    #expect(process.terminationStatus == status)
   }
 }
 #endif

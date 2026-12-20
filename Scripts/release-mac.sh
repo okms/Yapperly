@@ -5,7 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 repo=okms/Yapperly
-[[ $# -le 1 ]] || exit 2
+usage() { echo "Usage: Scripts/release-mac.sh [minor|patch|prepared-version]" >&2; exit 2; }
+[[ $# -le 1 ]] || usage
 mode=${1:-minor}
 commit=$(git rev-parse HEAD)
 git fetch origin main --tags
@@ -17,9 +18,15 @@ latest=$(gh release view --repo "$repo" --json tagName --jq .tagName)
 [[ $latest == v* ]] || exit 1
 # An explicit version is only valid for an already prepared release.
 if [[ $mode == "$current" && $current != "${latest#v}" ]]; then mode=minor; fi
+[[ $mode == minor || $mode == patch ]] || usage
 version=$(bash Scripts/release-version.sh "${latest#v}" "$current" "$mode")
 tag="v$version"
 if git rev-parse --verify --quiet "refs/tags/$tag"; then echo "Tag already exists."; exit 1; fi
+releases=$(gh api --paginate "repos/$repo/releases" --jq '.[].tag_name')
+if grep -Fxq "$tag" <<< "$releases"; then
+  echo "Release $tag already staged. Inspect the existing release before continuing."
+  exit 1
+fi
 if [[ $version != "$current" ]]; then
   branch="release/$tag"
   existing=$(gh pr list --repo "$repo" --base main --head "$branch" --json url --jq '.[].url')
@@ -49,7 +56,7 @@ if [[ $version != "$current" ]]; then
       git push origin "HEAD:refs/heads/$branch"
     fi
   )
-  gh pr create --repo "$repo" --draft --base main --head "$branch" --title "Prepare Mac release $tag"     --body "## Problem and fix
+  gh pr create --repo "$repo" --draft --base main --head "$branch" --title "Prepare Mac release $tag" --body "## Problem and fix
 The requested Mac release needs a new version after $latest. Set the shared marketing version to $version and increment the build base.
 
 ## Verification
