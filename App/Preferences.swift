@@ -1318,15 +1318,10 @@ struct TextModelPicker: View {
   private static let other = "\u{1}other"
 
   /// The provider and address a loaded list belongs to.
-  private var source: String {
-    "\(options.editor.rawValue)|\(options.editor == .compatible ? options.base : "")"
-  }
+  private var source: String { options.textCatalogSource }
   private var loadID: String { "\(source)|\(refresh)" }
   private var choices: [String] {
-    guard let catalog else { return [] }
-    var list = showAll ? catalog.all : catalog.preferred
-    if !model.isEmpty, !list.contains(model) { list.insert(model, at: 0) }
-    return list
+    catalog?.choices(current: model, showAll: showAll) ?? []
   }
 
   var body: some View {
@@ -1346,9 +1341,7 @@ struct TextModelPicker: View {
         .accessibilityIdentifier("textModelPicker")
         // A saved ID stays selectable even when the provider's list does not have it. The
         // note is a line of its own because a suffix in the picker is cut off at large sizes.
-        if let catalog, !manual, !model.isBlank,
-          !catalog.all.contains(model.trimmingCharacters(in: .whitespacesAndNewlines))
-        {
+        if let catalog, !manual, !model.isBlank, !catalog.containsModel(model) {
           Text("This model ID isn’t in the provider’s catalog.")
             .font(.footnote).foregroundStyle(.secondary)
         }
@@ -1360,7 +1353,7 @@ struct TextModelPicker: View {
           TextField("Text model", text: $model).accessibilityIdentifier("textModelField")
         }
       }
-      if let catalog, catalog.preferred.count != catalog.all.count {
+      if let catalog, catalog.hasExtraModels {
         Toggle("Show all models", isOn: $showAll)
       }
       if hasKey {

@@ -81,3 +81,46 @@ private actor Counter {
   private var value = 0
   func next() -> Int { defer { value += 1 }; return value }
 }
+
+@Test func textCatalogPickerChoicesKeepCurrentAndDistinguishExtraModels() {
+  let catalog = TextCatalog(
+    all: ["gemini-2.5-pro", "gemini-flash-latest", "text-embedding-004"],
+    suggested: ["gemini-2.5-pro", "gemini-flash-latest"])
+  #expect(catalog.hasExtraModels)
+  #expect(catalog.containsModel("gemini-flash-latest"))
+  #expect(catalog.containsModel("  text-embedding-004 \n"))
+  #expect(!catalog.containsModel("custom-model"))
+  #expect(catalog.choices(current: "gemini-flash-latest", showAll: false) == [
+    "gemini-2.5-pro", "gemini-flash-latest",
+  ])
+  #expect(catalog.choices(current: "custom-model", showAll: false) == [
+    "custom-model", "gemini-2.5-pro", "gemini-flash-latest",
+  ])
+  #expect(catalog.choices(current: "custom-model", showAll: true) == [
+    "custom-model", "gemini-2.5-pro", "gemini-flash-latest", "text-embedding-004",
+  ])
+  #expect(catalog.choices(current: "", showAll: false) == [
+    "gemini-2.5-pro", "gemini-flash-latest",
+  ])
+
+  let flat = TextCatalog(all: ["whisper-1"], suggested: [])
+  #expect(!flat.hasExtraModels)
+  #expect(flat.choices(current: "whisper-1", showAll: false) == ["whisper-1"])
+}
+
+@Test func textCatalogSourceTracksEditorAndCompatibleEndpoint() {
+  var google = Options()
+  google.editor = .google
+  google.base = "https://one.example/v1"
+  var googleOtherBase = google
+  googleOtherBase.base = "https://two.example/v1"
+  #expect(google.textCatalogSource == googleOtherBase.textCatalogSource)
+
+  var compatOne = Options()
+  compatOne.editor = .compatible
+  compatOne.base = "https://one.example/v1"
+  var compatTwo = compatOne
+  compatTwo.base = "https://two.example/v1"
+  #expect(compatOne.textCatalogSource != google.textCatalogSource)
+  #expect(compatOne.textCatalogSource != compatTwo.textCatalogSource)
+}

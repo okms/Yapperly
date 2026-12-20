@@ -291,6 +291,28 @@ public struct TextCatalog: Sendable, Equatable {
 
   /// What a picker shows first. Never empty when the provider returned anything.
   public var preferred: [String] { suggested.isEmpty ? all : suggested }
+
+  /// Whether toggling "Show all models" reveals additional provider IDs.
+  public var hasExtraModels: Bool { preferred.count != all.count }
+
+  /// Whether the trimmed model ID appears anywhere in the provider's catalog.
+  public func containsModel(_ model: String) -> Bool {
+    all.contains(model.trimmingCharacters(in: .whitespacesAndNewlines))
+  }
+
+  /// Picker choices for the active view, keeping a saved non-empty model ID selectable.
+  public func choices(current: String, showAll: Bool) -> [String] {
+    var list = showAll ? all : preferred
+    if !current.isEmpty, !list.contains(current) { list.insert(current, at: 0) }
+    return list
+  }
+}
+
+extension Options {
+  /// Identifies the text provider and endpoint a fetched `TextCatalog` belongs to.
+  public var textCatalogSource: String {
+    "\(editor.rawValue)|\(editor == .compatible ? base : "")"
+  }
 }
 
 extension ModelDiscovery {
