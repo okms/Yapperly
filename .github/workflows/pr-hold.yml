@@ -3,7 +3,8 @@ name: PR hold
 on:
   pull_request:
     types: [opened, reopened, synchronize, labeled, unlabeled]
-permissions: {}
+permissions:
+  pull-requests: read
 concurrency:
   group: pr-hold-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -15,9 +16,11 @@ jobs:
     steps:
       - shell: bash
         env:
-          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if jq -e 'index("needs-user")' <<< "$LABELS" >/dev/null; then
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels" --paginate --jq '.[].name')
+          if grep -qx needs-user <<< "$labels"; then
             echo "::error::This pull request is labeled needs-user. Only the repository owner removes that label."
             exit 1
           fi
