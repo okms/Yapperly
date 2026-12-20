@@ -335,3 +335,185 @@ private actor KeyboardSocket: LiveTransport {
     #expect(MicrophoneHistory.rms(Data([0, 16, 0, 240])) > 0.1)
   }
 }
+
+@Test func keyboardMenuDecodesLegacyJSONWithoutPresetKeys() throws {
+  let profiles = try Options().keyboardProfiles { _ in "fixture" }
+  let menu = try KeyboardMenu(profiles: profiles)
+  #expect(menu.presets.isEmpty)
+  #expect(menu.selectedPresetID == nil)
+  #expect(menu.selectedPreset == nil)
+
+  // A menu stored before presets existed has neither key.
+  var legacyObject = try #require(
+    JSONSerialization.jsonObject(with: JSONEncoder().encode(menu)) as? [String: Any])
+  legacyObject.removeValue(forKey: "presets")
+  legacyObject.removeValue(forKey: "selectedPresetID")
+  let legacyData = try JSONSerialization.data(withJSONObject: legacyObject)
+  let legacy = try JSONDecoder().decode(KeyboardMenu.self, from: legacyData)
+  #expect(legacy.publication == menu.publication)
+  #expect(legacy.choices == menu.choices)
+  #expect(legacy.revision == menu.revision)
+  #expect(legacy.route == menu.route)
+  #expect(legacy.translation == nil)
+  #expect(legacy.presets.isEmpty)
+  #expect(legacy.selectedPresetID == nil)
+
+  // Presets and the selection survive a round trip, and an unknown selection is dropped.
+  let verbatim = KeyboardPresetChoice(id: UUID(), name: "Verbatim", skipsCleanup: true)
+  let formal = KeyboardPresetChoice(id: UUID(), name: "Formal", skipsCleanup: false)
+  let withPresets = try KeyboardMenu(
+    profiles: profiles, presets: [verbatim, formal], selectedPresetID: formal.id)
+  #expect(withPresets.presets == [verbatim, formal])
+  #expect(withPresets.selectedPresetID == formal.id)
+  #expect(withPresets.selectedPreset == formal)
+  let stored = try JSONDecoder().decode(
+    KeyboardMenu.self, from: JSONEncoder().encode(withPresets))
+  #expect(stored.presets == [verbatim, formal])
+  #expect(stored.selectedPresetID == formal.id)
+  let unknown = try KeyboardMenu(profiles: profiles, presets: [verbatim], selectedPresetID: UUID())
+  #expect(unknown.selectedPresetID == nil)
+  #expect(unknown.selectedPreset == nil)
+}
+
+@Test func keyboardMenuSelectsPresetsAndRejectsStaleRevisions() throws {
+  let profiles = try Options().keyboardProfiles { _ in "fixture" }
+  let preset = KeyboardPresetChoice(id: UUID(), name: "Formal", skipsCleanup: false)
+  var menu = try KeyboardMenu(profiles: profiles, presets: [preset])
+  #expect(menu.selectedPresetID == nil)
+  let revision = menu.revision
+  try menu.selectPreset(preset.id, revision: revision)
+  #expect(menu.selectedPresetID == preset.id)
+  #expect(menu.selectedPreset == preset)
+  #expect(menu.revision != revision)
+  let rotated = menu.revision
+
+  // Selecting the same preset again changes nothing.
+  try menu.selectPreset(preset.id, revision: rotated)
+  #expect(menu.revision == rotated)
+
+  // Clearing the selection rotates the revision; clearing again is a no-op.
+  try menu.selectPreset(nil, revision: rotated)
+  #expect(menu.selectedPresetID == nil)
+  #expect(menu.revision != rotated)
+  let cleared = menu.revision
+  try menu.selectPreset(nil, revision: cleared)
+  #expect(menu.revision == cleared)
+
+  // Stale revisions and unknown preset identifiers are rejected.
+  #expect(throws: KeyboardNotice.self) { try menu.selectPreset(preset.id, revision: rotated) }
+  #expect(throws: KeyboardNotice.self) { try menu.selectPreset(UUID(), revision: menu.revision) }
+}
+
+@Test func keyboardCleanerSanitizesSettingsAndValidatesKey() throws {
+  var settings = Options()
+  settings.route = .openAIBatch
+  settings.polish = true
+  settings.instruction = "private cleanup instruction"
+  settings.writingRules = "Never use em dashes."
+  settings.translate = true
+  settings.translationTarget = .german
+  settings.cursorContext = true
+  settings.vocabularyHints = ["term"]
+  settings.speechPrompt = "speak slowly"
+
+  #expect(throws: KeyboardNotice.self) { try KeyboardCleaner(settings, key: "") }
+  #expect(throws: KeyboardNotice.self) { try KeyboardCleaner(settings, key: " \n ") }
+
+  let cleaner = try KeyboardCleaner(settings, key: " text-key\n")
+  #expect(cleaner.key == "text-key")
+  #expect(cleaner.options.polish)
+  #expect(cleaner.options.instruction == "private cleanup instruction")
+  #expect(cleaner.options.writingRules == "Never use em dashes.")
+  // Only the text-editor settings travel: never the voice route, translation or capture flags.
+  #expect(cleaner.options.route == Options().route)
+  #expect(cleaner.options.textModel == Options().textModel)
+  #expect(!cleaner.options.translate)
+  #expect(cleaner.options.translationTarget == Options().translationTarget)
+  #expect(!cleaner.options.cursorContext)
+  #expect(cleaner.options.vocabularyHints.isEmpty)
+  #expect(cleaner.options.speechPrompt.isEmpty)
+  let stored = try JSONEncoder().encode(cleaner)
+  #expect(try JSONDecoder().decode(KeyboardCleaner.self, from: stored) == cleaner)
+
+  var compatible = Options()
+  compatible.editor = .compatible
+  compatible.base = "https://text.example/v1"
+  compatible.textModel = "text-model"
+  let editor = try KeyboardCleaner(compatible, key: "text-key")
+  #expect(editor.options.editor == .compatible)
+  #expect(editor.options.base == "https://text.example/v1")
+  #expect(editor.options.textModel == "text-model")
+}
+
+@Test func keyboardCleanerSharesOnlyWhenPolishIsEnabled() throws {
+  var settings = Options()
+  #expect(
+    settings.keyboardCleaner(style: StudioStyle()) { _ in
+      Issue.record("Cleanup is off, so no key may be requested")
+      return "text-key"
+    } == nil)
+
+  settings.polish = true
+  settings.editor = .compatible
+  settings.base = "https://text.example/v1"
+  let cleaner = try #require(
+    settings.keyboardCleaner(style: StudioStyle()) { account in
+      #expect(account == "https://text.example/v1")
+      return " text-key "
+    })
+  #expect(cleaner.key == "text-key")
+  #expect(cleaner.options.polish)
+  #expect(settings.keyboardCleaner(style: StudioStyle()) { _ in throw Problem("locked") } == nil)
+  #expect(settings.keyboardCleaner(style: StudioStyle()) { _ in "" } == nil)
+}
+
+@Test func keyboardCleanerHonorsPresetPromptsAndSkips() async throws {
+  let verbatim = WritingPreset(name: "Verbatim", instruction: "")
+  let formal = WritingPreset(name: "Formal", instruction: "Use formal wording.")
+  var style = StudioStyle()
+  style.presets = [verbatim, formal]
+  var settings = Options()
+  settings.instruction = "private cleanup instruction"
+  let cleaner = try KeyboardCleaner(settings, style: style, key: "text-key")
+  #expect(cleaner.presetSkipsCleanup == [verbatim.id])
+  #expect(cleaner.presetPrompts == [formal.id: "Use formal wording."])
+  #expect(cleaner.skipsCleanup(for: verbatim.id))
+  #expect(!cleaner.skipsCleanup(for: formal.id))
+  #expect(!cleaner.skipsCleanup(for: nil))
+  #expect(!cleaner.skipsCleanup(for: UUID()))
+
+  // A skipping preset returns the text untouched, without any network call.
+  #expect(try await cleaner.polish("Hei der", presetID: verbatim.id) == "Hei der")
+
+  // Only presets with a custom prompt override the base instruction.
+  #expect(cleaner.options(for: formal.id).instruction == "Use formal wording.")
+  #expect(cleaner.options(for: verbatim.id).instruction == "private cleanup instruction")
+  #expect(cleaner.options(for: nil).instruction == "private cleanup instruction")
+  #expect(cleaner.options(for: UUID()).instruction == "private cleanup instruction")
+
+  // The override reaches the cleanup request body.
+  let request = try cleaner.options(for: formal.id).cleanupRequest("Hei")
+  let text = String(decoding: try #require(request.httpBody), as: UTF8.self)
+  #expect(text.contains("Use formal wording."))
+  #expect(!text.contains("private cleanup instruction"))
+}
+
+@Test func keyboardUndoRemovesInsertedTextOnly() {
+  let document = UUID()
+  let undo = KeyboardRevert.undo(document: document, inserted: " Hi there.")
+  #expect(undo.isUndo)
+  #expect(undo.original.isEmpty)
+  #expect(undo.inserted == " Hi there.")
+  #expect(undo.deletions(document: document, before: "Note: Hi there.") == 10)
+  #expect(undo.deletions(document: UUID(), before: "Note: Hi there.") == nil)
+  #expect(undo.deletions(document: document, before: "Note: Hi there. More") == nil)
+  #expect(undo.deletions(document: document, before: nil) == nil)
+  // An empty insertion can never match, so undoing nothing is safe.
+  let empty = KeyboardRevert.undo(document: document, inserted: "")
+  #expect(empty.isUndo)
+  #expect(empty.deletions(document: document, before: "anything") == nil)
+  #expect(empty.deletions(document: document, before: "") == nil)
+  // A normal revert that restores something is not an undo.
+  let revert = KeyboardRevert(document: document, inserted: " Hi there.", original: " Hei der.")
+  #expect(!revert.isUndo)
+}
