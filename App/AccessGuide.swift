@@ -118,6 +118,8 @@ enum AccessGuide {
     @Environment(\.scenePhase) private var scenePhase
     @State private var microphone = AccessGuide.microphone
     @State private var speech = false
+    /// Once refused, the system does not ask again, so Allow would do nothing.
+    @State private var speechStatus = SFSpeechRecognizer.authorizationStatus()
     @State private var notice: KeyboardNotice?
 
     var body: some View {
@@ -148,23 +150,44 @@ enum AccessGuide {
           .foregroundStyle(speech ? .green : .secondary)
         VStack(alignment: .leading, spacing: 3) {
           Text("Speech Recognition").font(.subheadline.weight(.medium))
-          Text(
-            speech
-              ? "Access allowed. Audio recognition is configured for on-device use."
-              : "Allow speech recognition to use Apple On-device Speech."
-          )
-          .font(.caption).foregroundStyle(.secondary)
+          Text(speechDescription)
+            .font(.caption).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
         Spacer(minLength: 4)
         if !speech {
-          Button("Allow") {
-            Task {
-              await AccessGuide.requestSpeech()
-              speech = AccessGuide.speechAuthorized
+          switch speechStatus {
+          case .denied:
+            Button("Settings") { AccessGuide.openAppSettings() }
+              .buttonStyle(.bordered).controlSize(.small)
+              .accessibilityLabel("Open the Settings app for Speech Recognition")
+          case .restricted:
+            EmptyView()
+          default:
+            Button("Allow") {
+              Task {
+                await AccessGuide.requestSpeech()
+                speech = AccessGuide.speechAuthorized
+                speechStatus = SFSpeechRecognizer.authorizationStatus()
+              }
             }
+            .buttonStyle(.bordered).controlSize(.small)
+            .accessibilityLabel("Allow speech recognition")
           }
-          .buttonStyle(.bordered).controlSize(.small)
         }
+      }
+    }
+
+    private var speechDescription: String {
+      if speech { return "Access allowed. Audio recognition is configured for on-device use." }
+      switch speechStatus {
+      case .denied:
+        return
+          "Speech Recognition is off. Turn it on in the Settings app under Privacy & Security → Speech Recognition → Yapperly."
+      case .restricted:
+        return "Speech Recognition is restricted on this device, for example by Screen Time."
+      default:
+        return "Allow speech recognition to use Apple On-device Speech."
       }
     }
 
@@ -251,7 +274,10 @@ enum AccessGuide {
 
     private func refreshAccess() {
       microphone = AccessGuide.microphone
-      if showSpeech { speech = AccessGuide.speechAuthorized }
+      if showSpeech {
+        speech = AccessGuide.speechAuthorized
+        speechStatus = SFSpeechRecognizer.authorizationStatus()
+      }
       notice = Bridge.keyboardNotice
     }
   }

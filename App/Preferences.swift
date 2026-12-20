@@ -25,6 +25,8 @@ struct Preferences: View {
   @State private var keyboardNotice: KeyboardNotice?
   /// Whether the keyboard currently holds a translation setup, read when Settings opens.
   @State private var translationPublished = false
+  /// Whether the keyboard currently holds any speech setup, read when Settings opens.
+  @State private var keyboardPublished = false
 
   private var usesOther: Bool {
     options.route == .compatible || (options.usesTextProvider && options.editor == .compatible)
@@ -171,22 +173,35 @@ struct Preferences: View {
     return summary(
       options.route.label, custom: options.route == .compatible, model: options.model)
   }
-  private var speechMissing: Missing? {
-    guard !options.route.isLocal else { return nil }
-    guard let account = try? options.account else { return .endpoint }
-    if needsKey(account) { return .key }
-    return options.model.isBlank ? .model : nil
+  /// Everything the speech model still lacks, in the order the page asks for it.
+  private var speechGaps: [Missing] {
+    guard !options.route.isLocal else { return [] }
+    var gaps = [Missing]()
+    if let account = try? options.account {
+      if needsKey(account) { gaps.append(.key) }
+    } else {
+      gaps.append(.endpoint)
+    }
+    if options.model.isBlank { gaps.append(.model) }
+    return gaps
   }
+  private var speechMissing: Missing? { speechGaps.first }
   private var speechWarning: String? { speechMissing?.warning }
   private var textSummary: String {
     summary(
       options.editor.label, custom: options.editor == .compatible, model: options.textModel)
   }
-  private var textMissing: Missing? {
-    guard let account = try? options.editorAccount else { return .endpoint }
-    if needsKey(account) { return .key }
-    return options.textModel.isBlank ? .model : nil
+  private var textGaps: [Missing] {
+    var gaps = [Missing]()
+    if let account = try? options.editorAccount {
+      if needsKey(account) { gaps.append(.key) }
+    } else {
+      gaps.append(.endpoint)
+    }
+    if options.textModel.isBlank { gaps.append(.model) }
+    return gaps
   }
+  private var textMissing: Missing? { textGaps.first }
   private var textWarning: String? { textMissing?.warning }
   private var textIdle: String {
     if #available(iOS 26.0, *) {
@@ -346,26 +361,61 @@ struct Preferences: View {
     }
   }
 
+  /// Accounts whose keys the saved settings give the keyboard for speech.
+  private var keyboardSpeechAccounts: Set<String> {
+    let saved = recorder.options
+    guard !saved.route.isLocal else { return [] }
+    var routes = saved.optionalKeyboardRoutes.filter { saved.hasKeyboardShortcut($0) }
+    routes.append(saved.route)
+    return Set(
+      routes.compactMap { route in
+        var candidate = saved
+        candidate.route = route
+        return try? candidate.account
+      })
+  }
   /// The keyboard gets no translator until the text provider has a usable key, and nothing
   /// at all without a usable speech model, so the note must not claim a key is shared
   /// before one is.
   private var translationKeyNote: String {
     guard options.translate else {
+      // The keyboard may hold the same key already, for speech.
+      if keyboardPublished, let account = try? options.editorAccount,
+        keyboardSpeechAccounts.contains(account)
+      {
+        return
+          "Your text model uses a key that the keyboard already holds for speech, through Keychain. Turning this on also lets the keyboard translate with it."
+      }
       return "Turning this on shares your text provider’s key with the keyboard through Keychain."
     }
     // Without a usable speech model the keyboard is given nothing at all, so both models
-    // are prerequisites. One key can serve both.
+    // are prerequisites. The note lists every gap, since Save would stop at the next one.
+    let text = textGaps
+    let speech = speechGaps
     var needs = [String]()
-    if textMissing == .key, speechMissing == .key,
+    // Custom speech and custom text use one endpoint address, and one account can serve both.
+    if text.contains(.endpoint), speech.contains(.endpoint) {
+      needs.append("the endpoint address that both models use")
+    } else if text.contains(.endpoint) {
+      needs.append("your text provider’s endpoint address")
+    } else if speech.contains(.endpoint) {
+      needs.append("your speech provider’s endpoint address")
+    }
+    if text.contains(.key), speech.contains(.key),
       (try? options.account) == (try? options.editorAccount)
     {
       needs.append("the API key that your speech and text models share")
     } else {
-      if let textMissing { needs.append("your text provider’s " + textMissing.noun) }
-      if let speechMissing { needs.append("your speech provider’s " + speechMissing.noun) }
+      if text.contains(.key) { needs.append("your text provider’s API key") }
+      if speech.contains(.key) { needs.append("your speech provider’s API key") }
     }
+    if text.contains(.model) { needs.append("a text model ID") }
+    if speech.contains(.model) { needs.append("a speech model ID") }
     if !needs.isEmpty {
-      return "Add " + needs.joined(separator: " and ")
+      let list =
+        needs.count > 1
+        ? needs.dropLast().joined(separator: ", ") + " and " + needs[needs.count - 1] : needs[0]
+      return "Add " + list
         + " and save to enable keyboard translation. Saving then shares your text provider’s key with the keyboard through Keychain."
     }
     // Present tense only for what the keyboard already holds: translation is published and
@@ -374,6 +424,12 @@ struct Preferences: View {
       (try? recorder.options.editorAccount) == account, (keys[account] ?? "").isEmpty
     {
       return "The text provider’s key is shared with the keyboard through Keychain."
+    }
+    if keyboardPublished, let account = try? options.editorAccount,
+      keyboardSpeechAccounts.contains(account), (keys[account] ?? "").isEmpty
+    {
+      return
+        "The keyboard already holds your text model’s key for speech, through Keychain. Saving also lets the keyboard translate with it."
     }
     return "Saving shares your text provider’s key with the keyboard through Keychain."
   }
@@ -492,6 +548,7 @@ struct Preferences: View {
     checkedKeys = true
     keyboardNotice = Bridge.keyboardNotice
     translationPublished = Bridge.keyboardMenu?.translation != nil
+    keyboardPublished = Bridge.hasPublishedKeyboard
   }
   private func clearReports() {
     message = ""
@@ -1163,13 +1220,16 @@ struct TextModelPicker: View {
               if choice == Self.other { manual = true } else { manual = false; model = choice }
             })
         ) {
-          // A saved ID stays selectable even when the provider's list does not have it.
-          ForEach(choices, id: \.self) { id in
-            Text(catalog?.all.contains(id) == false ? id + " (not in catalog)" : id).tag(id)
-          }
+          ForEach(choices, id: \.self) { Text($0).tag($0) }
           Text("Other…").tag(Self.other)
         }
         .accessibilityIdentifier("textModelPicker")
+        // A saved ID stays selectable even when the provider's list does not have it. The
+        // note is a line of its own because a suffix in the picker is cut off at large sizes.
+        if let catalog, !manual, !model.isBlank, !catalog.all.contains(model) {
+          Text("This model ID isn’t in the provider’s catalog.")
+            .font(.footnote).foregroundStyle(.secondary)
+        }
       }
       if catalog == nil {
         TextField("Text model", text: $model).accessibilityIdentifier("textModelField")
@@ -1409,9 +1469,14 @@ struct CursorContextInfoSheet: View {
                   .padding(.vertical, 2)
                   .background(Color.secondary.opacity(0.14), in: Capsule())
               }
-              Text(row.detail)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+              // Only one of the two on-device recognizers takes hints.
+              Text(
+                row.id == "apple"
+                  ? "Supported on-device recognizers may use terms as local hints (stays on device)."
+                  : row.detail
+              )
+              .font(.footnote)
+              .foregroundStyle(.secondary)
             }
             .padding(.vertical, 2)
           }
