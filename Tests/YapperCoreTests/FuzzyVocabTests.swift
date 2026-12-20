@@ -62,6 +62,12 @@ import Testing
   #expect(joinGuard.apply("In Postgres I found it.") == "In Postgres I found it.")
   #expect(joinGuard.apply("Give Kubernetes a shot.") == "Give Kubernetes a shot.")
 
+  // Never eat a 2-letter word when the first (or second) token is already within 1 edit of a plural/stem term.
+  let pluralGuard = FuzzyVocabMatcher(terms: ["Webhook", "Webhooks", "Shortcuts", "MacBook", "MacBooks"])
+  #expect(pluralGuard.apply("The webhook is failing.") == "The Webhook is failing.")
+  #expect(pluralGuard.apply("My MacBook is charging.") == "My MacBook is charging.")
+  #expect(pluralGuard.apply("My shortcut is broken.") == "My Shortcuts is broken.")
+
   // maxEditRatio == 0 allows exact case normalization only, never fuzzy rewrites.
   let exactOnly = FuzzyVocabMatcher(terms: ["Yapperly"], maxEditRatio: 0)
   #expect(exactOnly.apply("yapperly") == "Yapperly")

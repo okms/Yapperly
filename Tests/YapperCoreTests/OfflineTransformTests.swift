@@ -61,6 +61,7 @@ import Testing
         #expect(OfflineTransform.apply("That's what I mean\nNext line.", config: config) == "That's what I mean\nNext line.")
         #expect(OfflineTransform.apply("Meet at three, I mean four\r\nNext line.", config: config) == "Meet at four\nNext line.")
         #expect(OfflineTransform.apply("hello\r new line world", config: config) == "Hello\nWorld")
+        #expect(OfflineTransform.apply("hello\r new line", config: config) == "Hello\n")
         #expect(OfflineTransform.apply("iPhone is ready", config: config) == "iPhone is ready")
         #expect(OfflineTransform.apply("  - indented item", config: config) == "  - Indented item")
     }

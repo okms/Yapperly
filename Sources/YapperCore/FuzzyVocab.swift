@@ -168,8 +168,8 @@ public struct FuzzyVocabMatcher: Sendable {
 
   /// Matches the next token pair against single-word canonical terms of at least six characters:
   /// an exact case-insensitive hit, or a one-edit hit for terms of at least eight characters
-  /// (with a joined length of at least seven, a first token of at least three characters, and a
-  /// second token of at least two characters) that start or sound alike, never ambiguous.
+  /// (with a joined length of at least seven, first token >= 3, second token >= 2, and strictly
+  /// closer than either token alone) that start or sound alike, never ambiguous.
   private func join(at index: Int, tokens: [Token], input: String) -> Join? {
     guard index + 1 < tokens.count else { return nil }
     let first = tokens[index]
@@ -188,7 +188,9 @@ public struct FuzzyVocabMatcher: Sendable {
       guard distance <= 1 else { continue }
       if distance == 1 {
         guard maxEditRatio > 0, term.count >= 8, joined.count >= 7,
-          first.text.count >= 3, second.text.count >= 2
+          first.text.count >= 3, second.text.count >= 2,
+          Self.damerauLevenshtein(first.text, term) > 1,
+          Self.damerauLevenshtein(second.text, term) > 1
         else { continue }
         let startsAlike = joinedKey.first == termKey.first
         let soundsAlike = !joinedPhonetic.isEmpty && joinedPhonetic == Self.phoneticKey(term)
