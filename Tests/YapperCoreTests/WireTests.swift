@@ -202,3 +202,150 @@ import Testing
     #expect(throws: Problem.self) { try options.validate() }
   }
 }
+
+@Test func batchM4ACompressionAndWAVFallback() throws {
+  #expect(Wire.supportsM4ABatch(.openAIBatch))
+  #expect(Wire.supportsM4ABatch(.batch))
+  #expect(Wire.supportsM4ABatch(.deepgramBatch))
+  #expect(!Wire.supportsM4ABatch(.xaiBatch))
+  #expect(!Wire.supportsM4ABatch(.compatible))
+  #expect(!Wire.supportsM4ABatch(.apple))
+
+  let pcm = Data(repeating: 0x20, count: 32_000)
+  let m4aHeader: [UInt8] = [0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]
+  let m4a = Data(m4aHeader + Array(repeating: UInt8(0x41), count: 120))
+  let preEncoded = EncodedAudio(data: m4a, filename: "voice.m4a", mimeType: "audio/mp4")
+
+  // Gemini batch uses audio/mp4 + base64 M4A when it is smaller than WAV.
+  let gemini = try Wire.recording(
+    .batch, model: "gemini-transcribe-1", base: "", languages: [], pcm: pcm,
+    preEncoded: preEncoded)
+  let geminiBody = try #require(gemini.httpBody)
+  let geminiJSON = try #require(JSONSerialization.jsonObject(with: geminiBody) as? [String: Any])
+  let inputs = try #require(geminiJSON["input"] as? [[String: Any]])
+  #expect(inputs[0]["mime_type"] as? String == "audio/mp4")
+  #expect(inputs[0]["data"] as? String == m4a.base64EncodedString())
+
+  // Deepgram batch sends raw M4A bytes with audio/mp4.
+  let deepgram = try Wire.recording(
+    .deepgramBatch, model: "nova-3", base: "", languages: [], pcm: pcm, preEncoded: preEncoded)
+  #expect(deepgram.value(forHTTPHeaderField: "Content-Type") == "audio/mp4")
+  #expect(deepgram.httpBody == m4a)
+
+  // OpenAI batch multipart uses the pre-encoded M4A without re-encoding.
+  let openAI = try Wire.recording(
+    .openAIBatch, model: "gpt-transcribe", base: "", languages: [], pcm: pcm,
+    preEncoded: preEncoded)
+  let openAIBody = try #require(openAI.httpBody)
+  #expect(openAIBody.range(of: Data("filename=\"voice.m4a\"".utf8)) != nil)
+  #expect(openAIBody.range(of: Data("Content-Type: audio/mp4".utf8)) != nil)
+  #expect(openAIBody.range(of: m4a) != nil)
+
+  // Tiny clips stay WAV even when a pre-encoded candidate is supplied.
+  let tiny = Data([1, 2, 3, 4])
+  let tinyCandidate = EncodedAudio(
+    data: Data([0, 0, 0, 0x18]), filename: "voice.m4a", mimeType: "audio/mp4")
+  let tinyGeminiReq = try Wire.recording(
+    .batch, model: "gemini-transcribe-1", base: "", languages: [], pcm: tiny,
+    preEncoded: tinyCandidate)
+  let tinyGeminiBody = try #require(tinyGeminiReq.httpBody)
+  let tinyGemini = try #require(
+    JSONSerialization.jsonObject(with: tinyGeminiBody) as? [String: Any])
+  let tinyInputs = try #require(tinyGemini["input"] as? [[String: Any]])
+  #expect(tinyInputs[0]["mime_type"] as? String == "audio/wav")
+  #expect(tinyInputs[0]["data"] as? String == Wire.wav(tiny).base64EncodedString())
+
+  let tinyDeepgram = try Wire.recording(
+    .deepgramBatch, model: "nova-3", base: "", languages: [], pcm: tiny,
+    preEncoded: tinyCandidate)
+  #expect(tinyDeepgram.value(forHTTPHeaderField: "Content-Type") == "audio/wav")
+  #expect(tinyDeepgram.httpBody == Wire.wav(tiny))
+
+  let tinyOpenAI = try Wire.recording(
+    .openAIBatch, model: "gpt-transcribe", base: "", languages: [], pcm: tiny,
+    preEncoded: tinyCandidate)
+  let tinyOpenAIBody = try #require(tinyOpenAI.httpBody)
+  let tinyOpenAIText = String(decoding: tinyOpenAIBody, as: UTF8.self)
+  #expect(tinyOpenAIText.contains("filename=\"voice.wav\""))
+  #expect(tinyOpenAIText.contains("Content-Type: audio/wav"))
+
+  // Oversized candidates never replace WAV.
+  let oversized = EncodedAudio(
+    data: Data(repeating: 0x42, count: 44 + pcm.count), filename: "voice.m4a",
+    mimeType: "audio/mp4")
+  let oversizedReq = try Wire.recording(
+    .openAIBatch, model: "gpt-transcribe", base: "", languages: [], pcm: pcm,
+    encode: { _ in oversized }, preEncoded: oversized)
+  let oversizedBody = try #require(oversizedReq.httpBody)
+  let oversizedText = String(decoding: oversizedBody, as: UTF8.self)
+  #expect(oversizedText.contains("filename=\"voice.wav\""))
+  #expect(oversizedText.contains("Content-Type: audio/wav"))
+
+  let oversizedGemini = try Wire.recording(
+    .batch, model: "gemini-transcribe-1", base: "", languages: [], pcm: pcm,
+    encode: { _ in oversized }, preEncoded: oversized)
+  let oversizedGeminiBody = try #require(oversizedGemini.httpBody)
+  let oversizedGeminiJSON = try #require(
+    JSONSerialization.jsonObject(with: oversizedGeminiBody) as? [String: Any])
+  let oversizedInputs = try #require(oversizedGeminiJSON["input"] as? [[String: Any]])
+  #expect(oversizedInputs[0]["mime_type"] as? String == "audio/wav")
+  #expect(oversizedInputs[0]["data"] as? String == Wire.wav(pcm).base64EncodedString())
+
+  // xAI and compatible endpoints stay on WAV even when M4A is supplied.
+  let xai = try Wire.recording(
+    .xaiBatch, model: "grok-voice-transcribe-2.0", base: "", languages: [], pcm: pcm,
+    preEncoded: preEncoded)
+  let xaiBody = try #require(xai.httpBody)
+  let xaiText = String(decoding: xaiBody, as: UTF8.self)
+  #expect(xaiText.contains("filename=\"voice.wav\""))
+  #expect(xaiText.contains("Content-Type: audio/wav"))
+
+  let compatible = try Wire.recording(
+    .compatible, model: "whisper-1", base: "https://example.org/v1", languages: [], pcm: pcm,
+    preEncoded: preEncoded)
+  let compatibleBody = try #require(compatible.httpBody)
+  let compatibleText = String(decoding: compatibleBody, as: UTF8.self)
+  #expect(compatibleText.contains("filename=\"voice.wav\""))
+  #expect(compatibleText.contains("Content-Type: audio/wav"))
+}
+
+#if canImport(AudioToolbox)
+  @Test func streamingEncoderMatchesCompressedM4A() throws {
+    let sampleCount = 5 * 16_000
+    var tone = Data(count: sampleCount * 2)
+    tone.withUnsafeMutableBytes { raw in
+      for i in 0..<sampleCount {
+        let s = Int16(clamping: Int(sin(Double(i) * 0.15) * 12_000)).littleEndian
+        raw.storeBytes(of: s, toByteOffset: i * 2, as: Int16.self)
+      }
+    }
+    #expect(AudioEncoder.compressedM4A(Data([1, 2])) == nil)
+    #expect(AudioEncoder.compressedM4A(Data(repeating: 0, count: 16_001)) == nil)
+    let batchEncoded = try #require(AudioEncoder.compressedM4A(tone))
+    #expect(batchEncoded.data.count < tone.count / 5)
+
+    let encoder = try #require(StreamingM4AEncoder())
+    var offset = 0
+    while offset < tone.count {
+      let end = min(offset + 640, tone.count)
+      encoder.append(tone.subdata(in: offset..<end))
+      offset = end
+    }
+    let streamed = try #require(encoder.finish())
+    #expect(streamed.filename == "voice.m4a")
+    #expect(streamed.mimeType == "audio/mp4")
+    #expect(streamed.data.count < tone.count / 5)
+    #expect(streamed.data.range(of: Data("ftyp".utf8)) != nil)
+    #expect(encoder.finish() == streamed)
+
+    let short = try #require(StreamingM4AEncoder())
+    short.append(Data(repeating: 0, count: 15_998))
+    short.append(Data([1]))
+    #expect(short.finish() == nil)
+
+    let cancelled = try #require(StreamingM4AEncoder())
+    cancelled.append(tone)
+    cancelled.cancel()
+    #expect(cancelled.finish() == nil)
+  }
+#endif

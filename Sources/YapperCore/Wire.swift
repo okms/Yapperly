@@ -152,6 +152,10 @@ public enum Wire {
     return file
   }
 
+  public static func supportsM4ABatch(_ route: Route) -> Bool {
+    route == .openAIBatch || route == .batch || route == .deepgramBatch
+  }
+
   public static func endpoint(_ base: String) throws -> URL {
     guard let parts = URLComponents(string: base), parts.scheme == "https",
       parts.host?.isEmpty == false,
@@ -162,9 +166,24 @@ public enum Wire {
   }
 
   public static func recording(
-    _ route: Route, model: String, base: String, language: String, pcm: Data
+    _ route: Route, model: String, base: String, language: String, pcm: Data,
+    preEncoded: EncodedAudio? = nil
   ) throws -> URLRequest {
-    try recording(route, model: model, base: base, languages: language.isEmpty ? [] : [language], pcm: pcm)
+    try recording(
+      route, model: model, base: base, languages: language.isEmpty ? [] : [language], pcm: pcm,
+      preEncoded: preEncoded)
+  }
+
+  private static func m4aForUpload(
+    _ pcm: Data, preEncoded: EncodedAudio?, encode: ((Data) -> EncodedAudio?)?
+  ) -> EncodedAudio? {
+    guard pcm.count >= 16_000 else { return nil }
+    if let preEncoded, preEncoded.data.count < 44 + pcm.count {
+      return preEncoded
+    }
+    let encoder = encode ?? AudioEncoder.compressedM4A
+    guard let candidate = encoder(pcm), candidate.data.count < 44 + pcm.count else { return nil }
+    return candidate
   }
 
   static func languageHints(_ languages: [String]) -> [String] {
@@ -309,7 +328,8 @@ public enum Wire {
     context: CursorContext? = nil,
     smart: Bool = true,
     vocabulary: [String] = [], prompt: String = "",
-    encode: ((Data) -> EncodedAudio?)? = nil
+    encode: ((Data) -> EncodedAudio?)? = nil,
+    preEncoded: EncodedAudio? = nil
   ) throws -> URLRequest {
     let id = try route.resolve(model)
     guard !route.isLocal else { throw Problem("Apple speech runs on this device.") }
@@ -318,7 +338,13 @@ public enum Wire {
     case .apple: throw Problem("Apple speech runs on this device.")
     case .live, .openAILive, .deepgramLive, .xaiLive: throw Problem("Live requires a WebSocket.")
     case .batch:
-      let prefix = Data(#"{"input":[{"type":"audio","mime_type":"audio/wav","data":""#.utf8)
+      let compressed = m4aForUpload(pcm, preEncoded: preEncoded, encode: encode)
+      let prefix: Data
+      if compressed == nil {
+        prefix = Data(#"{"input":[{"type":"audio","mime_type":"audio/wav","data":""#.utf8)
+      } else {
+        prefix = Data(#"{"input":[{"type":"audio","mime_type":"audio/mp4","data":""#.utf8)
+      }
       let modelJSON = try jsonStringLiteral(id)
       var suffix = Data(capacity: 128 + modelJSON.count)
       suffix.append(contentsOf: #""}],"model":"#.utf8)
@@ -337,39 +363,48 @@ public enum Wire {
         suffix.append(contentsOf: "}".utf8)
       }
       suffix.append(0x7d)  // '}'
-      let wavCount = 44 + pcm.count
-      let b64Count = ((wavCount + 2) / 3) * 4
-      var body = Data(count: prefix.count + b64Count + suffix.count)
-      body.withUnsafeMutableBytes { dstRaw in
-        guard let dst = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-        prefix.withUnsafeBytes { src in
-          if let base = src.baseAddress { memcpy(dst, base, prefix.count) }
-        }
-        let b64Dst = dst + prefix.count
-        base64Table.withUnsafeBufferPointer { tableBuf in
-          guard let table = tableBuf.baseAddress else { return }
-          withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 45) { headerBuf in
-            guard let header = headerBuf.baseAddress else { return }
-            writeWavHeader(header, pcmByteCount: pcm.count)
-            if pcm.isEmpty {
-              _ = encodeBase64(header, count: 44, into: b64Dst, table: table)
-            } else {
-              pcm.withUnsafeBytes { pcmRaw in
-                guard let pcmPtr = pcmRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                  return
-                }
-                header[44] = pcmPtr[0]
-                let written = encodeBase64(header, count: 45, into: b64Dst, table: table)
-                if pcm.count > 1 {
-                  _ = encodeBase64(
-                    pcmPtr + 1, count: pcm.count - 1, into: b64Dst + written, table: table)
+      var body: Data
+      if let compressed {
+        let encoded = Data(compressed.data.base64EncodedString().utf8)
+        body = Data(capacity: prefix.count + encoded.count + suffix.count)
+        body.append(prefix)
+        body.append(encoded)
+        body.append(suffix)
+      } else {
+        let wavCount = 44 + pcm.count
+        let b64Count = ((wavCount + 2) / 3) * 4
+        body = Data(count: prefix.count + b64Count + suffix.count)
+        body.withUnsafeMutableBytes { dstRaw in
+          guard let dst = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+          prefix.withUnsafeBytes { src in
+            if let base = src.baseAddress { memcpy(dst, base, prefix.count) }
+          }
+          let b64Dst = dst + prefix.count
+          base64Table.withUnsafeBufferPointer { tableBuf in
+            guard let table = tableBuf.baseAddress else { return }
+            withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 45) { headerBuf in
+              guard let header = headerBuf.baseAddress else { return }
+              writeWavHeader(header, pcmByteCount: pcm.count)
+              if pcm.isEmpty {
+                _ = encodeBase64(header, count: 44, into: b64Dst, table: table)
+              } else {
+                pcm.withUnsafeBytes { pcmRaw in
+                  guard let pcmPtr = pcmRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                    return
+                  }
+                  header[44] = pcmPtr[0]
+                  let written = encodeBase64(header, count: 45, into: b64Dst, table: table)
+                  if pcm.count > 1 {
+                    _ = encodeBase64(
+                      pcmPtr + 1, count: pcm.count - 1, into: b64Dst + written, table: table)
+                  }
                 }
               }
             }
           }
-        }
-        suffix.withUnsafeBytes { src in
-          if let base = src.baseAddress { memcpy(b64Dst + b64Count, base, suffix.count) }
+          suffix.withUnsafeBytes { src in
+            if let base = src.baseAddress { memcpy(b64Dst + b64Count, base, suffix.count) }
+          }
         }
       }
       var request = URLRequest(
@@ -392,8 +427,13 @@ public enum Wire {
       var request = URLRequest(
         url: URL(string: "https://api.deepgram.com/v1/listen")!.appending(queryItems: items))
       request.httpMethod = "POST"
-      request.httpBody = wav(pcm)
-      request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+      if let compressed = m4aForUpload(pcm, preEncoded: preEncoded, encode: encode) {
+        request.httpBody = compressed.data
+        request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
+      } else {
+        request.httpBody = wav(pcm)
+        request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+      }
       return request
     case .openAIBatch, .xaiBatch, .compatible:
       let url: URL
@@ -405,12 +445,7 @@ public enum Wire {
       }
       let compressed: EncodedAudio?
       if route == .openAIBatch {
-        let encoder = encode ?? AudioEncoder.compressedForOpenAI
-        if let candidate = encoder(pcm), candidate.data.count < 44 + pcm.count {
-          compressed = candidate
-        } else {
-          compressed = nil
-        }
+        compressed = m4aForUpload(pcm, preEncoded: preEncoded, encode: encode)
       } else {
         compressed = nil
       }
