@@ -532,12 +532,27 @@ import YapperCore
   #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: metrics) == 429)
 }
 
-@Test func stationaryBarsHaveFixedPeaksAndFollowCurrentEnergy() {
-  let quiet = RecorderEnvelope.bars(level: 0.2, count: 96)
-  let loud = RecorderEnvelope.bars(level: 0.8, count: 96)
-  #expect(quiet.count == 96)
-  #expect(zip(quiet, loud).allSatisfy { abs($0 * 4 - $1) < 0.0001 })
-  #expect(loud.max()! > 0.65)
-  #expect(loud.first! < 0.1)
-  #expect(RecorderEnvelope.bars(level: 0, count: 96).allSatisfy { $0 == 0 })
+@Test func speechShapeRespondsToPitchAtConstantLevel() {
+  func tone(_ frequency: Double) -> Data {
+    var pcm = Data()
+    for index in 0..<512 {
+      let phase = Double(index) * 2 * Double.pi * frequency / 16_000
+      var sample = Int16(sin(phase) * 8000).littleEndian
+      withUnsafeBytes(of: &sample) { pcm.append(contentsOf: $0) }
+    }
+    return pcm
+  }
+  let low = RecorderEnvelope(pcm: tone(375))
+  let high = RecorderEnvelope(pcm: tone(2000))
+  for count in [28, 48, 96] {
+    let a = low.bars(level: 0.8, count: count)
+    let b = high.bars(level: 0.8, count: count)
+    #expect(a.count == count)
+    #expect(a.firstIndex(of: a.max()!)! < b.firstIndex(of: b.max()!)!)
+    #expect(zip(a, b).contains { $0 > $1 + 0.25 })
+    #expect(zip(a, b).contains { $1 > $0 + 0.25 })
+    #expect(a.allSatisfy { $0.isFinite && (0...0.8).contains($0) })
+    #expect(low.bars(level: 0, count: count).allSatisfy { $0 == 0 })
+    #expect(RecorderEnvelope(pcm: Data(count: 1024)).bars(level: 1, count: count).allSatisfy { $0 == 0 })
+  }
 }

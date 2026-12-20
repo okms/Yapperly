@@ -1948,9 +1948,8 @@
       if usesHardwareNotch { appearance = NSAppearance(named: .darkAqua) }
       applyColors()
       stateToken = recorder.addStateObserver { [weak self] in self?.refresh() }
-      waveformToken = recorder.addWaveformObserver { [weak self] in self?.refreshWaveform() }
+      waveformToken = recorder.addSpeechObserver { [weak self] in self?.refreshWaveform($0) }
       refresh(resizeWindow: false)
-      refreshWaveform()
     }
 
     private func setupViews() {
@@ -1973,7 +1972,7 @@
       equalizerCursor.isAnimating = false
       waveform.resetSmoothing()
       if let stateToken { recorder.removeStateObserver(stateToken) }
-      if let waveformToken { recorder.removeWaveformObserver(waveformToken) }
+      if let waveformToken { recorder.removeSpeechObserver(waveformToken) }
       stateToken = nil
       waveformToken = nil
     }
@@ -1985,7 +1984,7 @@
       if st != nil || wt != nil {
         Task { @MainActor in
           if let st { rec.removeStateObserver(st) }
-          if let wt { rec.removeWaveformObserver(wt) }
+          if let wt { rec.removeSpeechObserver(wt) }
         }
       }
     }
@@ -2757,7 +2756,7 @@
     private func setupPanelLayout() {
       stack.spacing = 8
 
-      waveform.stationaryBarCount = 96
+      waveform.spectrumBarCount = 96
       classicStage.translatesAutoresizingMaskIntoConstraints = false
       classicStage.addSubview(resizeButton)
       resizeButton.topAnchor.constraint(equalTo: classicStage.topAnchor).isActive = true
@@ -2822,7 +2821,7 @@
       stack.alignment = .width
       stack.spacing = 7
 
-      waveform.stationaryBarCount = 28
+      waveform.spectrumBarCount = 28
       waveform.heightScale = style.waveformLevel
       waveform.heightAnchor.constraint(equalToConstant: MacPanelStyle.capsuleWaveformHeight)
         .isActive = true
@@ -2885,6 +2884,7 @@
     // MARK: C. Hardware notch
 
     private func setupNotchLayout() {
+      waveform.spectrumBarCount = 48
       stack.spacing = 6
       let wingWidth = CGFloat(
         MacPanelGeometry.wingWidth(
@@ -3030,10 +3030,10 @@
       return max(minimum, fitted)
     }
 
-    private func refreshWaveform() {
-      if phase == .recording {
-        waveform.history = recorder.microphoneHistory
-      }
+    private func refreshWaveform(_ frame: Frame) {
+      guard phase == .recording, !waveform.isHiddenOrHasHiddenAncestor else { return }
+      waveform.speechEnvelope = RecorderEnvelope(pcm: frame.pcm)
+      waveform.history.append(rms: frame.level)
     }
 
     private static func clock(_ seconds: Int) -> String {

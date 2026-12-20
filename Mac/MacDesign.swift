@@ -596,13 +596,14 @@
     private var smoother = WaveformSmoother()
     nonisolated(unsafe) private var link: CADisplayLink?
 
-    var stationaryBarCount: Int?
+    var spectrumBarCount: Int?
+    var speechEnvelope = RecorderEnvelope(pcm: Data())
     private var targets = MicrophoneHistory().bars
 
     var history = MicrophoneHistory() {
       didSet {
-        if let stationaryBarCount {
-          targets = RecorderEnvelope.bars(level: history.bars.last ?? 0, count: stationaryBarCount)
+        if let spectrumBarCount {
+          targets = speechEnvelope.bars(level: history.bars.last ?? 0, count: spectrumBarCount)
         } else {
           targets = history.bars
         }
@@ -696,7 +697,7 @@
         : smoother.displayed
       WaveformRenderer.draw(
         bars: bars, in: ctx, size: bounds.size, color: color,
-        fadesHistory: stationaryBarCount == nil, heightScale: heightScale)
+        fadesHistory: spectrumBarCount == nil, heightScale: heightScale)
     }
   }
 
