@@ -78,10 +78,14 @@ public struct WritingAgent {
           default: return failure(-32602, "Expected at most 256 characters for query")
           }
           let limit: Int
-          switch args["limit"] {
-          case nil: limit = 10
-          case let value as Int where !(args["limit"] is Bool): limit = min(max(value, 1), 20)
-          default: return failure(-32602, "Expected an integer limit")
+          if let rawLimit = args["limit"] {
+            guard let number = rawLimit as? NSNumber,
+              type(of: number) != type(of: NSNumber(value: true)),
+              number.doubleValue == Double(number.intValue)
+            else { return failure(-32602, "Expected an integer limit") }
+            limit = min(max(number.intValue, 1), 20)
+          } else {
+            limit = 10
           }
           do {
             let needle = query.lowercased()

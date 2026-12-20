@@ -282,6 +282,10 @@ func optInSearchFiltersByQueryAndClampsLimit() throws {
   #expect(try call(#"{"limit":0}"#).count == 1)
   #expect(try call(#"{"limit":99}"#).count == 20)
   #expect(try call(#"{"limit":3}"#).count == 3)
+  let boolLimit = try jsonRPC(agent.reply(
+    #"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"search_history","arguments":{"limit":true}}}"#
+  ))
+  #expect(errorCode(boolLimit) == -32602)
   // Queries longer than 256 characters are rejected.
   let long = try jsonRPC(agent.reply(
     #"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"search_history","arguments":{"query":"\#(String(repeating: "x", count: 257))}"}}"#
