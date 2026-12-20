@@ -33,6 +33,7 @@ import Testing
         let config = OfflineTransform.Config(spokenFormatting: true)
         #expect(OfflineTransform.apply("periodically the commander dashboard colonial", config: config) == "Periodically the commander dashboard colonial")
         #expect(OfflineTransform.apply("the time period", config: config) == "The time period")
+        #expect(OfflineTransform.apply("the time period is over period", config: config) == "The time period is over.")
     }
 
     @Test func scratchThat() {
