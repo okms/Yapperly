@@ -586,3 +586,86 @@ private final class LibraryStatusRecorder {
     #expect(store.wasInstalled(current))
   }
 }
+
+/// A download started right after such a Cancel waits for the stopped one and then fetches only
+/// what is missing.
+@MainActor @Test(.timeLimit(.minutes(1))) func localModelLibraryDownloadAfterCancellingTheRestInstalls() async throws {
+  try await withLibraryTempDirectory { base in
+    let downloads = base.appendingPathComponent("downloads", isDirectory: true)
+    try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+    let store = LocalModelStore(root: base.appendingPathComponent("models"))
+    let current = libraryFixtureModel()
+    let earlier = libraryFixtureModel(files: [current.files[0]])
+    try store.place(
+      try writeLibraryTemp(libraryABCData, in: downloads), as: earlier.files[0], of: earlier)
+    try store.markInstalled(earlier)
+
+    let calls = LibraryLocked(0)
+    let started = LibraryStartSignal()
+    let fetch: LocalModelDownloader.Fetch = { url, _ in
+      let call = calls.withLock { count -> Int in
+        count += 1
+        return count
+      }
+      if call == 1 {
+        await started.signal()
+        try await Task.sleep(for: .seconds(60))
+        throw Problem("Unexpected fetch.")
+      }
+      #expect(url.lastPathComponent == "two.bin")
+      return try writeLibraryTemp(libraryHelloData, in: downloads)
+    }
+    let library = LocalModelLibrary(
+      store: store, downloader: libraryDownloader(store: store, fetch: fetch), models: [current])
+
+    library.download(current)
+    await started.wait()
+    library.cancel(current)
+    library.download(current)
+    // A second Cancel while the first stopped download unwinds still keeps the model.
+    library.cancel(current)
+    #expect(
+      library.status(of: current)
+        == .failed("Part of this model is missing. Try again to download the rest."))
+    library.download(current)
+    await library.settle()
+
+    #expect(library.status(of: current) == .installed)
+    #expect(store.state(of: current) == .installed)
+    #expect(calls.withLock { $0 } == 2)
+  }
+}
+
+/// Cancel after Remove and a new download deletes the model, as Remove asked, instead of asking for
+/// the rest of a model that is about to be gone.
+@MainActor @Test(.timeLimit(.minutes(1))) func localModelLibraryCancelAfterRemoveDoesNotKeepTheModel() async throws {
+  try await withLibraryTempDirectory { base in
+    let downloads = base.appendingPathComponent("downloads", isDirectory: true)
+    try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+    let store = LocalModelStore(root: base.appendingPathComponent("models"))
+    let current = libraryFixtureModel()
+    let earlier = libraryFixtureModel(files: [current.files[0]])
+    try store.place(
+      try writeLibraryTemp(libraryABCData, in: downloads), as: earlier.files[0], of: earlier)
+    try store.markInstalled(earlier)
+
+    let started = LibraryStartSignal()
+    let fetch: LocalModelDownloader.Fetch = { _, _ in
+      await started.signal()
+      try await Task.sleep(for: .seconds(60))
+      throw Problem("Unexpected fetch.")
+    }
+    let library = LocalModelLibrary(
+      store: store, downloader: libraryDownloader(store: store, fetch: fetch), models: [current])
+
+    library.download(current)
+    await started.wait()
+    library.remove(current)
+    library.download(current)
+    library.cancel(current)
+    await library.settle()
+
+    #expect(library.status(of: current) == .missing)
+    #expect(store.state(of: current) == .missing)
+  }
+}
