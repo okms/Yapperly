@@ -6,10 +6,6 @@
   @MainActor
   @objc(YapperlyMacExtrasPlugin)
   protocol YapperlyMacExtrasPlugin: NSObjectProtocol {
-    // Microphone authorization (AVCaptureDevice — keeps AVFoundation out of YapperlyMac launch linkage)
-    func microphoneAuthorizationStatus() -> Int
-    func requestMicrophoneAccess(_ completion: @escaping @Sendable (Bool) -> Void)
-
     // History audio playback (AVAudioPlayer)
     func playAudio(wavData: Data) throws
     func stopAudio()

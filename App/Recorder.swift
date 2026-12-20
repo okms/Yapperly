@@ -929,7 +929,12 @@ final class Recorder {
         let access = priorAccess == .allowed ? .allowed : await AccessGuide.requestMicrophone()
         try Task.checkCancellation()
         if priorAccess != access { refreshAccess() }
-        guard access == .allowed else { throw Problem("Allow microphone access in Settings.") }
+        switch access {
+        case .allowed: break
+        case .denied: throw Problem("Allow microphone access in Settings.")
+        case .restricted: throw Problem("Microphone access is restricted on this device.")
+        case .unknown: throw Problem("Microphone permission is still undecided. Try recording again.")
+        }
         waterfall.mark(.accessChecked)
 
         if config.route.isLive {

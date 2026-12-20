@@ -1,5 +1,9 @@
 # Research notes · 2026-12-12
 
+## Mac microphone consent
+
+On an ad hoc hardened build, macOS rejected the embedded extras bundle during library validation. The loader returned unknown and silently skipped the request, so there was no privacy entry to enable. The main app now links AVFoundation for consent. The launch hint still avoids a permission query at startup. Other extras features still require a loadable bundle.
+
 ## Behavioral boundary
 
 [Dictation modes](https://spokenly.app/docs/modes) demonstrate a useful distinction between speech recognition and a subsequent text operation. [Local cleanup](https://spokenly.app/docs/local-model-cleanup) is a separate on-device feature, outside the BYOK scope. Yapperly implements its own user experience and instructions. The authoring assistant previously investigated another client, so this is an independent implementation from documented interfaces, without formal personnel isolation.

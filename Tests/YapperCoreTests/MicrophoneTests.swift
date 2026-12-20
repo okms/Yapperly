@@ -207,3 +207,15 @@ import AVFoundation
   }
   #expect(silent == 0)
 }
+
+@Test func microphoneConsentWorksWithoutMacExtras() throws {
+  let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+  let guide = try String(contentsOf: root.appendingPathComponent("App/AccessGuide.swift"), encoding: .utf8)
+  #expect(guide.contains("AVCaptureDevice.authorizationStatus(for: .audio)"))
+  #expect(guide.contains("AVCaptureDevice.requestAccess(for: .audio)"))
+  #expect(!guide.contains("MacExtrasLoader.microphoneAuthorizationStatus"))
+  #expect(!guide.contains("MacExtrasLoader.requestMicrophoneAccess"))
+  let recorder = try String(contentsOf: root.appendingPathComponent("App/Recorder.swift"), encoding: .utf8)
+  #expect(!recorder.contains("guard access == .allowed else { throw Problem(\"Allow microphone access in Settings.\") }"))
+}
