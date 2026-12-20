@@ -72,10 +72,21 @@ public struct StudioStyle: Codable, Sendable, Equatable {
   /// Send dictionary terms and short replacement spellings to cloud speech providers and to
   /// cleanup. Off unless chosen: the dictionary was typed to stay on the device.
   public var sharesVocabulary = false
+  /// Apply deterministic offline spoken formatting commands ("new line", "period", "bullet point", etc.).
+  public var spokenFormatting = false
+  /// Apply deterministic offline spoken self-corrections ("scratch that", "no wait", "actually make that").
+  public var selfCorrections = false
+  /// Match near-miss words offline against the local dictionary using edit distance and phonetics.
+  public var fuzzyVocabulary = false
   public init() {}
 
+  public var offlineTransformConfig: OfflineTransform.Config {
+    OfflineTransform.Config(spokenFormatting: spokenFormatting, selfCorrections: selfCorrections)
+  }
+
   private enum CodingKeys: String, CodingKey {
-    case presets, active, rules, vocabulary, modelInstructions, sharesVocabulary
+    case presets, active, rules, vocabulary, modelInstructions, sharesVocabulary,
+      spokenFormatting, selfCorrections, fuzzyVocabulary
   }
 
   public init(from decoder: Decoder) throws {
@@ -90,6 +101,9 @@ public struct StudioStyle: Codable, Sendable, Equatable {
     modelInstructions =
       try container.decodeIfPresent([ModelInstruction].self, forKey: .modelInstructions) ?? []
     sharesVocabulary = try container.decodeIfPresent(Bool.self, forKey: .sharesVocabulary) ?? false
+    spokenFormatting = try container.decodeIfPresent(Bool.self, forKey: .spokenFormatting) ?? false
+    selfCorrections = try container.decodeIfPresent(Bool.self, forKey: .selfCorrections) ?? false
+    fuzzyVocabulary = try container.decodeIfPresent(Bool.self, forKey: .fuzzyVocabulary) ?? false
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -102,6 +116,9 @@ public struct StudioStyle: Codable, Sendable, Equatable {
       try container.encode(modelInstructions, forKey: .modelInstructions)
     }
     if sharesVocabulary { try container.encode(true, forKey: .sharesVocabulary) }
+    if spokenFormatting { try container.encode(true, forKey: .spokenFormatting) }
+    if selfCorrections { try container.encode(true, forKey: .selfCorrections) }
+    if fuzzyVocabulary { try container.encode(true, forKey: .fuzzyVocabulary) }
   }
 
   /// Writing settings received from another device replace the dictionary. Whether it may leave

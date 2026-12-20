@@ -1,6 +1,7 @@
 #if os(iOS)
   import AVFoundation
   import SwiftUI
+  import UniformTypeIdentifiers
 #else
   import Foundation
   import Observation
@@ -25,17 +26,28 @@ import YapperCore
     var player: AVAudioPlayer?
     @ObservationIgnored private var playerDelegate: PlayerDelegate?
   #endif
-  func archive(text: String, pcm: Data) throws {
+  func archive(
+    text: String, pcm: Data, durationSeconds: Int? = nil, routeName: String? = nil,
+    modelName: String? = nil, presetName: String? = nil
+  ) throws {
     guard mode != .off else { return }
-    try store.save(text, audio: pcm, mode: mode)
+    try store.save(
+      text, audio: pcm, mode: mode, durationSeconds: durationSeconds,
+      routeName: routeName, modelName: modelName, presetName: presetName)
   }
-  func archiveInBackground(text: String, pcm: Data, onError: @escaping @MainActor () -> Void) {
+  func archiveInBackground(
+    text: String, pcm: Data, durationSeconds: Int? = nil, routeName: String? = nil,
+    modelName: String? = nil, presetName: String? = nil,
+    onError: @escaping @MainActor () -> Void
+  ) {
     let currentMode = mode
     guard currentMode != .off else { return }
     let targetStore = store
     Task.detached(priority: .utility) {
       do {
-        try targetStore.save(text, audio: pcm, mode: currentMode)
+        try targetStore.save(
+          text, audio: pcm, mode: currentMode, durationSeconds: durationSeconds,
+          routeName: routeName, modelName: modelName, presetName: presetName)
       } catch {
         await onError()
       }
@@ -98,12 +110,34 @@ import YapperCore
     @State private var message = ""
     @State private var erase = false
     @State private var search = ""
+    @State private var reprocessingID: UUID?
     private func update(_ operation: () throws -> Void = {}) {
       do {
         try operation()
         items = try recorder.library.store.entries()
         message = ""
       } catch { message = error.localizedDescription }
+    }
+    private func metadataLine(for item: Take) -> String {
+      var parts = [item.date.formatted(), "\(item.wordCount) words"]
+      if let secs = item.durationSeconds, secs > 0 { parts.append("\(secs)s") }
+      if let route = item.routeName, !route.isEmpty { parts.append(route) }
+      if let preset = item.presetName, !preset.isEmpty { parts.append(preset) }
+      return parts.joined(separator: " · ")
+    }
+    private func runReprocess(_ item: Take, presetID: UUID?, localOnly: Bool) {
+      guard reprocessingID == nil else { return }
+      reprocessingID = item.id
+      message = ""
+      Task {
+        defer { reprocessingID = nil }
+        do {
+          _ = try await recorder.reprocess(item, presetID: presetID, localOnly: localOnly)
+          items = try recorder.library.store.entries()
+        } catch {
+          message = error.localizedDescription
+        }
+      }
     }
     var body: some View {
       @Bindable var library = recorder.library
@@ -118,6 +152,9 @@ import YapperCore
             )
             .font(.footnote).foregroundStyle(.secondary)
             if !items.isEmpty {
+              Text(DictationStats.compute(from: items).summaryLine)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
               Button("Delete all history", role: .destructive) { erase = true }
             }
             if !message.isEmpty { Text(message).foregroundStyle(.orange) }
@@ -126,7 +163,7 @@ import YapperCore
             items.filter { search.isEmpty || $0.text.localizedCaseInsensitiveContains(search) }
           ) { item in
             VStack(alignment: .leading, spacing: 8) {
-              Text(item.date.formatted()).font(.caption).foregroundStyle(.secondary)
+              Text(metadataLine(for: item)).font(.caption).foregroundStyle(.secondary)
               Text(item.text).lineLimit(4).textSelection(.enabled)
               HStack {
                 Button("Open") {
@@ -138,6 +175,30 @@ import YapperCore
                   Button("Play") { update { try library.play(item) } }
                   Button("Stop") { library.stop() }
                 }
+                Menu(reprocessingID == item.id ? "Working…" : "Reprocess") {
+                  Button("Apply local formatting & rules") {
+                    runReprocess(item, presetID: nil, localOnly: true)
+                  }
+                  if recorder.options.polish {
+                    Divider()
+                    ForEach(recorder.style.presets) { preset in
+                      Button("Preset: \(preset.name)") {
+                        runReprocess(item, presetID: preset.id, localOnly: false)
+                      }
+                    }
+                  }
+                  if item.hasAudio {
+                    Divider()
+                    Button("Re-transcribe audio") {
+                      do {
+                        let pcm = try library.store.audio(item)
+                        dismiss()
+                        recorder.importPCM(pcm)
+                      } catch { message = error.localizedDescription }
+                    }
+                  }
+                }
+                .disabled(reprocessingID != nil || recorder.busy)
                 ShareLink(item: item.text)
                 Spacer()
                 Button("Delete", systemImage: "trash", role: .destructive) {
@@ -171,6 +232,7 @@ import YapperCore
     let recorder: Recorder
     @State var style: StudioStyle
     @State private var message = ""
+    @State private var importingCSV = false
     @Environment(\.dismiss) private var dismiss
     var body: some View {
       NavigationStack {
@@ -220,6 +282,18 @@ import YapperCore
             TextEditor(text: $style.vocabulary).frame(minHeight: 80)
             Toggle("Send to speech and text providers", isOn: $style.sharesVocabulary)
               .accessibilityIdentifier("sharesVocabulary")
+            Button("Import CSV or TSV…", systemImage: "square.and.arrow.down") {
+              importingCSV = true
+            }
+          }
+          Section("Offline formatting") {
+            Toggle("Spoken punctuation & formatting", isOn: $style.spokenFormatting)
+            Toggle("Spoken self-corrections", isOn: $style.selfCorrections)
+            Toggle("Fuzzy dictionary matching", isOn: $style.fuzzyVocabulary)
+            Text(
+              "Runs locally on this device without sending text to a cloud provider. Spoken formatting handles commands like “new line”, “period”, and “bullet point”; self-corrections handle “scratch that” and “no wait”; fuzzy matching corrects near-miss dictionary spellings."
+            )
+            .font(.footnote).foregroundStyle(.secondary)
           }
           Section("Model instructions") {
             Text(
@@ -260,6 +334,33 @@ import YapperCore
           if !message.isEmpty { Text(message).foregroundStyle(.orange) }
         }
         .formStyle(.grouped).navigationTitle("Writing")
+        .fileImporter(
+          isPresented: $importingCSV,
+          allowedContentTypes: [.commaSeparatedText, .tabSeparatedText, .plainText]
+        ) { result in
+          switch result {
+          case .success(let url):
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+              let data = try Data(contentsOf: url)
+              guard let text = String(data: data, encoding: .utf8) else {
+                throw Problem("Choose a UTF-8 CSV or TSV file.")
+              }
+              let parsed = try VocabCSV.parse(text)
+              let merged = try VocabCSV.merge(
+                existingVocabulary: style.vocabulary, existingRules: style.rules, imported: parsed)
+              style.vocabulary = merged.vocabulary
+              style.rules = merged.rules
+              message =
+                "Imported \(parsed.vocabulary.count) terms and \(parsed.rules.count) replacements."
+            } catch {
+              message = error.localizedDescription
+            }
+          case .failure(let error):
+            message = error.localizedDescription
+          }
+        }
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {

@@ -702,6 +702,54 @@ final class Recorder {
 
   func importPCM(_ pcm: Data) { process(.audio(pcm), using: style.configured(options)) }
   func importFile(_ url: URL) { process(.file(url), using: style.configured(options)) }
+
+  func applyLocalTransforms(_ input: String, using currentStyle: StudioStyle) throws -> String {
+    var output = input
+    let offlineConfig = currentStyle.offlineTransformConfig
+    if offlineConfig.isActive {
+      output = OfflineTransform.apply(output, config: offlineConfig)
+    }
+    if currentStyle.fuzzyVocabulary {
+      let terms = currentStyle.spellingTerms
+      if !terms.isEmpty {
+        output = FuzzyVocabMatcher(terms: terms).apply(output)
+      }
+    }
+    output = try compiledRules(for: currentStyle.rules).apply(output)
+    return output
+  }
+
+  /// Reprocesses a saved history entry with local transforms and optional cloud cleanup
+  /// (only when cleanup is already enabled in Settings and the selected preset does not skip it).
+  func reprocess(_ take: Take, presetID: UUID?, localOnly: Bool = false) async throws -> Take {
+    guard !busy else { throw Problem("Finish the active recording before reprocessing history.") }
+    var targetStyle = style
+    targetStyle.active = presetID
+    let chosenPreset = presetID.flatMap { id in targetStyle.presets.first { $0.id == id } }
+    var result = take.text
+    if !localOnly {
+      let config = targetStyle.configured(options)
+      if config.polish {
+        let editorKey = try Vault.read(config.editorAccount)
+        let edited = try await Client.polish(
+          result, options: config, key: editorKey,
+          stream: true, softTimeout: Self.cleanupSoftTimeout(for: result))
+        if !edited.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          result = edited
+        }
+      }
+    }
+    let transformed = try applyLocalTransforms(result, using: targetStyle)
+    if !transformed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      result = transformed
+    }
+    let updated = try library.store.updateText(
+      id: take.id, text: result, presetName: chosenPreset?.name)
+    return updated ?? Take(
+      id: take.id, date: take.date, text: result, hasAudio: take.hasAudio,
+      durationSeconds: take.durationSeconds, routeName: take.routeName,
+      modelName: take.modelName, presetName: chosenPreset?.name ?? take.presetName)
+  }
   func retry() {
     guard let failed, options == retrySettings, failed.permits(failed.options) else {
       self.failed = nil
@@ -1144,8 +1192,8 @@ final class Recorder {
           notice = "Turn on translation in Settings to translate dictation."
         }
       }
-      let corrected = try compiledRules(for: style.rules).apply(text)
-      if !corrected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = corrected }
+      let transformed = try applyLocalTransforms(text, using: style)
+      if !transformed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = transformed }
       if let translatedTarget {
         translation = MacTranslationPair(original: raw, translated: text, target: translatedTarget)
       }
@@ -1172,7 +1220,14 @@ final class Recorder {
       stream = nil
       livePump = nil
       let archiveAudio = library.mode == .audio ? (retainOriginalPCM ? pcm : filtered) : Data()
-      library.archiveInBackground(text: text, pcm: archiveAudio) { [weak self] in
+      let presetLabel = style.selected(for: app?.bundleID)?.name
+      library.archiveInBackground(
+        text: text, pcm: archiveAudio,
+        durationSeconds: seconds > 0 ? seconds : nil,
+        routeName: config.route.dictationTitle,
+        modelName: config.modelTitle,
+        presetName: presetLabel
+      ) { [weak self] in
         self?.notice = "Couldn’t save history. Your transcript is still here."
       }
       pcm.removeAll(keepingCapacity: false)
