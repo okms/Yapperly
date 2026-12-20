@@ -52,11 +52,20 @@ import Testing
   #expect(nonLatinAndNumeric.apply("1026") == "1026")
   #expect(nonLatinAndNumeric.apply("сода") == "сода")
 
-  // 1-edit 2-word joins require matching initial letter or non-empty phonetic key and length >= 7.
-  let joinGuard = FuzzyVocabMatcher(terms: ["Webhook", "Linear", "Yapperly"])
+  // 1-edit 2-word joins require term >= 8, joined >= 7, first >= 3, second >= 2, and initial/phonetic match.
+  let joinGuard = FuzzyVocabMatcher(terms: ["Webhook", "Linear", "Yapperly", "Postgres", "Kubernetes"])
   #expect(joinGuard.apply("we book") == "we book")
   #expect(joinGuard.apply("in ear") == "in ear")
   #expect(joinGuard.apply("yaper ly") == "Yapperly")
+  // Never eat a trailing single-character word after an exact dictionary match.
+  #expect(joinGuard.apply("Give Yapperly a try.") == "Give Yapperly a try.")
+  #expect(joinGuard.apply("In Postgres I found it.") == "In Postgres I found it.")
+  #expect(joinGuard.apply("Give Kubernetes a shot.") == "Give Kubernetes a shot.")
+
+  // maxEditRatio == 0 allows exact case normalization only, never fuzzy rewrites.
+  let exactOnly = FuzzyVocabMatcher(terms: ["Yapperly"], maxEditRatio: 0)
+  #expect(exactOnly.apply("yapperly") == "Yapperly")
+  #expect(exactOnly.apply("yaperly") == "yaperly")
 }
 
 @Test func vocabCSVParsesSingleAndTwoColumnRowsWithQuotingAndTSV() throws {

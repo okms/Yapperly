@@ -168,8 +168,8 @@ public struct FuzzyVocabMatcher: Sendable {
 
   /// Matches the next token pair against single-word canonical terms of at least six characters:
   /// an exact case-insensitive hit, or a one-edit hit for terms of at least eight characters
-  /// (with a joined length of at least seven and a first token of at least three characters) that
-  /// start or sound alike, never ambiguous.
+  /// (with a joined length of at least seven, a first token of at least three characters, and a
+  /// second token of at least two characters) that start or sound alike, never ambiguous.
   private func join(at index: Int, tokens: [Token], input: String) -> Join? {
     guard index + 1 < tokens.count else { return nil }
     let first = tokens[index]
@@ -187,7 +187,9 @@ public struct FuzzyVocabMatcher: Sendable {
       let distance = termKey == joinedKey ? 0 : Self.damerauLevenshtein(joined, term)
       guard distance <= 1 else { continue }
       if distance == 1 {
-        guard term.count >= 8, joined.count >= 7, first.text.count >= 3 else { continue }
+        guard maxEditRatio > 0, term.count >= 8, joined.count >= 7,
+          first.text.count >= 3, second.text.count >= 2
+        else { continue }
         let startsAlike = joinedKey.first == termKey.first
         let soundsAlike = !joinedPhonetic.isEmpty && joinedPhonetic == Self.phoneticKey(term)
         guard startsAlike || soundsAlike else { continue }
@@ -208,7 +210,7 @@ public struct FuzzyVocabMatcher: Sendable {
   private func replacement(for token: String) -> String? {
     let tokenKey = token.lowercased()
     if let exact = terms.first(where: { $0.lowercased() == tokenKey }) { return exact }
-    guard token.count >= 4 else { return nil }
+    guard maxEditRatio > 0, token.count >= 4 else { return nil }
     let tokenPhonetic = Self.phoneticKey(token)
     var bestDistance = Int.max
     var matches: [String] = []

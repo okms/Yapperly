@@ -82,7 +82,7 @@ public enum OfflineTransform: Sendable {
         while i > text.startIndex {
             i = text.index(before: i)
             let c = text[i]
-            if c == "." || c == "?" || c == "!" || c == "\n" || c == ";" || c == "," || c == "—" {
+            if c == "." || c == "?" || c == "!" || c.isNewline || c == ";" || c == "," || c == "—" {
                 return (i, c)
             }
         }
@@ -94,7 +94,7 @@ public enum OfflineTransform: Sendable {
         while i > text.startIndex {
             i = text.index(before: i)
             let c = text[i]
-            if c == "." || c == "?" || c == "!" || c == "\n" || c == ";" {
+            if c == "." || c == "?" || c == "!" || c.isNewline || c == ";" {
                 return (i, c)
             }
         }
@@ -133,7 +133,7 @@ public enum OfflineTransform: Sendable {
         if end < text.endIndex, (text[end] == "," || text[end] == ".") { end = text.index(after: end) }
         let searchLimit = clauseEndBeforeMarker(text, range.lowerBound)
         if let boundary = lastBoundaryBefore(text, searchLimit) {
-            let keepBoundary = boundary.char == "." || boundary.char == "?" || boundary.char == "!" || boundary.char == "\n"
+            let keepBoundary = boundary.char == "." || boundary.char == "?" || boundary.char == "!" || boundary.char.isNewline
             var prefixEnd = boundary.index
             if keepBoundary { prefixEnd = text.index(after: boundary.index) }
             let prefix = String(text[..<prefixEnd])
@@ -142,7 +142,7 @@ public enum OfflineTransform: Sendable {
             let trimmedSuffix = suffix.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmedPrefix.isEmpty { return trimmedSuffix }
             if trimmedSuffix.isEmpty { return trimmedPrefix }
-            if trimmedPrefix.hasSuffix("\n") { return trimmedPrefix + trimmedSuffix }
+            if trimmedPrefix.last?.isNewline == true { return trimmedPrefix + trimmedSuffix }
             return trimmedPrefix + " " + trimmedSuffix
         } else {
             return String(text[end...]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -156,7 +156,7 @@ public enum OfflineTransform: Sendable {
                 searchStart = range.upperBound
                 if range.lowerBound > text.startIndex {
                     let prev = text[text.index(before: range.lowerBound)]
-                    guard prev.isWhitespace || prev == "," || prev == "." || prev == "?" || prev == "!" || prev == ";" || prev == "\n" else { continue }
+                    guard prev.isWhitespace || prev == "," || prev == "." || prev == "?" || prev == "!" || prev == ";" || prev.isNewline else { continue }
                 }
                 var replStart = range.upperBound
                 if replStart < text.endIndex, text[replStart] == "," {
@@ -167,7 +167,7 @@ public enum OfflineTransform: Sendable {
                 var replEnd = replStart
                 while replEnd < text.endIndex {
                     let c = text[replEnd]
-                    if c == "." || c == "?" || c == "!" || c == "\n" { break }
+                    if c == "." || c == "?" || c == "!" || c.isNewline { break }
                     replEnd = text.index(after: replEnd)
                 }
                 let replacementRaw = String(text[replStart..<replEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -178,7 +178,7 @@ public enum OfflineTransform: Sendable {
                 let clauseStart: String.Index
                 let prefix: String
                 if let boundary {
-                    let keepBoundary = boundary.char == "." || boundary.char == "?" || boundary.char == "!" || boundary.char == "\n"
+                    let keepBoundary = boundary.char == "." || boundary.char == "?" || boundary.char == "!" || boundary.char.isNewline
                     clauseStart = text.index(after: boundary.index)
                     let prefixEnd = keepBoundary ? text.index(after: boundary.index) : boundary.index
                     prefix = String(text[..<prefixEnd])
@@ -202,7 +202,7 @@ public enum OfflineTransform: Sendable {
 
                 let trimmedPrefix = prefix.trimmingCharacters(in: .whitespaces)
                 if trimmedPrefix.isEmpty { return newClause + suffix }
-                if trimmedPrefix.hasSuffix("\n") { return trimmedPrefix + newClause + suffix }
+                if trimmedPrefix.last?.isNewline == true { return trimmedPrefix + newClause + suffix }
                 return trimmedPrefix + " " + newClause + suffix
             }
         }
@@ -313,7 +313,11 @@ public enum OfflineTransform: Sendable {
                 }
                 let startOffset = text.distance(from: text.startIndex, to: start)
                 text.replaceSubrange(start..<end, with: replacement)
-                searchStart = text.index(text.startIndex, offsetBy: startOffset + replacement.count)
+                searchStart = text.index(
+                    text.startIndex,
+                    offsetBy: startOffset + replacement.count,
+                    limitedBy: text.endIndex
+                ) ?? text.endIndex
             }
         }
         return text
@@ -350,8 +354,10 @@ public enum OfflineTransform: Sendable {
         }
         text = noSpaceBefore
         if trimLeadingLineWhitespace {
-            // Remove spaces immediately after newline and trim each line
-            let lines = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            // Normalize CRLF/CR line breaks and trim spaces on each line
+            let normalizedBreaks = text.replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            let lines = normalizedBreaks.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
             text = lines.joined(separator: "\n")
         }
         // Capitalize sentence starts and line starts (preserving camelCase brands like "iPhone")
@@ -365,7 +371,7 @@ public enum OfflineTransform: Sendable {
                 needCap = false
             } else {
                 result.append(ch)
-                if ch == "\n" { needCap = true }
+                if ch.isNewline { needCap = true }
                 else if (ch == "." || ch == "?" || ch == "!") && idx + 1 < resultChars.count && resultChars[idx + 1] == " " {
                     needCap = true
                 }
