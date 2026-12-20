@@ -1,0 +1,23 @@
+# The required `hold` status: fails while a pull request is labeled needs-user.
+name: PR hold
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+permissions: {}
+concurrency:
+  group: pr-hold-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  hold:
+    name: hold
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          if jq -e 'index("needs-user")' <<< "$LABELS" >/dev/null; then
+            echo "::error::This pull request is labeled needs-user. Only the repository owner removes that label."
+            exit 1
+          fi
