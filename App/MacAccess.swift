@@ -2913,6 +2913,7 @@
     // MARK: B. Mini (bottom capsule)
 
     private func setupCapsuleLayout() {
+      stack.alignment = .width
       stack.spacing = 7
 
       waveform.stationaryBarCount = 28
@@ -2955,7 +2956,6 @@
       capsuleRow.setCustomSpacing(8, after: recordingDot)
       NSLayoutConstraint.activate([
         capsuleRow.heightAnchor.constraint(equalToConstant: 30),
-        capsuleRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
       ])
       capsuleRow.wantsLayer = true
       capsuleRow.layer?.masksToBounds = false
