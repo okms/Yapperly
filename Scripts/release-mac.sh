@@ -65,11 +65,12 @@ codesign --verify --strict --deep "$app"
 xcrun stapler validate "$app"
 spctl -a -t exec "$app"
 archs=$(lipo -archs "$app/Contents/MacOS/Yapperly")
-[[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]]
+[[ "$archs" == arm64 ]]
+[[ "$(lipo -archs "$app/Contents/PlugIns/YapperlyMacExtras.bundle/Contents/MacOS/YapperlyMacExtras")" == arm64 ]]
 ditto -c -k --keepParent "$app" Yapperly-macOS.zip
 shasum -a 256 Yapperly-macOS.zip > SHA256SUMS
 gh release create "$tag" --repo "$repo" --draft --target "$commit" --title "Yapperly $version for Mac" \
-  --notes 'Download Yapperly-macOS.zip and move Yapperly to Applications. Signed and notarized for Apple silicon and Intel. Requires macOS 15 or later.' \
+  --notes 'Download Yapperly-macOS.zip and move Yapperly to Applications. Signed and notarized for Apple silicon. Requires macOS 15 or later.' \
   Yapperly-macOS.zip SHA256SUMS
 git tag -a "$tag" "$commit" -m "$(cat SHA256SUMS)"
 git push origin "refs/tags/$tag"

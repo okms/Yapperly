@@ -1,6 +1,6 @@
 # Product scope
 
-Yapperly is an independent MIT-licensed dictation client for macOS 15+ and iOS 18+. There is no Yapperly account, backend, telemetry, bundled speech model or paid tier. Source features may be newer than the binaries available from Releases; the README identifies that distinction.
+Yapperly is an independent MIT-licensed dictation client for macOS 15+ on Apple silicon and iOS 18+. There is no Yapperly account, backend, telemetry, bundled speech model or paid tier. Source features may be newer than the binaries available from Releases; the README identifies that distinction.
 
 On Mac, the app checks and requests microphone access directly when setting up or starting dictation. Only a denial sends the user to Settings. An undecided request can be retried and restrictions are reported separately.
 
