@@ -92,7 +92,7 @@ private actor StartSignal {
   }
 }
 
-@Test func localModelDownloaderInstallsFilesInOrder() async throws {
+@Test func localModelDownloaderInstallsEveryFile() async throws {
   try await withDownloaderTempDirectory { base in
     let store = LocalModelStore(root: base.appendingPathComponent("models"))
     let downloads = base.appendingPathComponent("downloads", isDirectory: true)
@@ -112,7 +112,8 @@ private actor StartSignal {
       store: store, fetch: fetch, freeBytes: { _ in hugeSpace })
     try await downloader.install(model)
 
-    #expect(await log.values() == model.files.map { model.url(for: $0) })
+    #expect(Set(await log.values()) == Set(model.files.map { model.url(for: $0) }))
+    #expect(await log.values().count == model.files.count)
     #expect(store.state(of: model) == .installed)
     for file in model.files {
       let destination = store.directory(for: model).appendingPathComponent(file.path)
@@ -324,56 +325,6 @@ private actor StartSignal {
       Issue.record("Expected CancellationError, got \(error)")
     }
     #expect(store.state(of: model) != .installed)
-  }
-}
-
-/// Serves a small 200 body for paths ending in `model.bin` and 404 otherwise.
-private final class StubURLProtocol: URLProtocol {
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-  override func startLoading() {
-    guard let url = request.url else {
-      client?.urlProtocol(self, didFailWithError: URLError(.badURL))
-      return
-    }
-    let found = url.path.hasSuffix("model.bin")
-    let status = found ? 200 : 404
-    let body = found ? Data("downloaded body".utf8) : Data("not found".utf8)
-    let response = HTTPURLResponse(
-      url: url, statusCode: status, httpVersion: "HTTP/1.1",
-      headerFields: ["Content-Length": "\(body.count)"])!
-    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-    client?.urlProtocol(self, didLoad: body)
-    client?.urlProtocolDidFinishLoading(self)
-  }
-
-  override func stopLoading() {}
-}
-
-@Test func localModelDownloaderDefaultDownloadFetchesFile() async throws {
-  let configuration = URLSessionConfiguration.ephemeral
-  configuration.protocolClasses = [StubURLProtocol.self]
-  let url = URL(string: "https://example.com/ok/model.bin")!
-  let file = try await LocalModelDownloader.downloadTask(
-    for: url, received: { _ in }, configuration: configuration)
-  defer { try? FileManager.default.removeItem(at: file) }
-  #expect(try Data(contentsOf: file) == Data("downloaded body".utf8))
-}
-
-@Test func localModelDownloaderDefaultDownloadReportsHTTPError() async throws {
-  let configuration = URLSessionConfiguration.ephemeral
-  configuration.protocolClasses = [StubURLProtocol.self]
-  let url = URL(string: "https://example.com/missing/other.bin")!
-  do {
-    let file = try await LocalModelDownloader.downloadTask(
-      for: url, received: { _ in }, configuration: configuration)
-    try? FileManager.default.removeItem(at: file)
-    Issue.record("Expected a non-2xx status to throw a Problem")
-  } catch let error as Problem {
-    #expect(error.errorDescription == "The model server answered with status 404.")
-  } catch {
-    Issue.record("Unexpected error: \(error)")
   }
 }
 

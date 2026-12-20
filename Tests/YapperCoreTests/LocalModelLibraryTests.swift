@@ -169,13 +169,18 @@ private final class LibraryStatusRecorder {
     let model = libraryFixtureModel(files: [first, second])
     let firstURL = model.url(for: first)
     let secondURL = model.url(for: second)
+    // Both files are requested at once. The second waits for the first's reports, so the
+    // fractions below are exact.
+    let firstReported = LibraryStartSignal()
     let fetch: LocalModelDownloader.Fetch = { url, received in
       if url == firstURL {
         received(1)
         received(3)
+        await firstReported.signal()
         return try writeLibraryTemp(Data("abcd".utf8), in: downloads)
       }
       #expect(url == secondURL)
+      await firstReported.wait()
       received(3)
       received(6)
       return try writeLibraryTemp(Data("efghij".utf8), in: downloads)
@@ -471,7 +476,12 @@ private final class LibraryStatusRecorder {
 
     library.download(model)
     await secondStarted.wait()
-    #expect(store.state(of: model) == .partial(bytes: Int64(libraryABCData.count)))
+    // Both files are requested at once, so the first may still be on its way into place.
+    let firstPlaced = LocalModelStore.State.partial(bytes: Int64(libraryABCData.count))
+    for _ in 0..<2000 where store.state(of: model) != firstPlaced {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(store.state(of: model) == firstPlaced)
     library.cancel(model)
     await library.settle()
 

@@ -220,6 +220,30 @@ public struct LocalModelStore: Sendable {
     return model.files.filter { !matches($0, in: dir) }
   }
 
+  /// Creates the model's folder. From then until `remove`, the download counts as wanted.
+  public func begin(_ model: LocalModel) throws {
+    try prepareFolder(of: model)
+    try FileManager.default.createDirectory(
+      at: directory(for: model), withIntermediateDirectories: true)
+  }
+
+  /// Creates root/<id> and keeps it out of backups: a model can be downloaded again.
+  private func prepareFolder(of model: LocalModel) throws {
+    var folder = root.appendingPathComponent(model.id)
+    guard !FileManager.default.fileExists(atPath: folder.path) else { return }
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    #if canImport(Darwin)
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try? folder.setResourceValues(values)
+    #endif
+  }
+
+  /// True from the start of a download until the model is removed, whatever has arrived so far.
+  public func wasStarted(_ model: LocalModel) -> Bool {
+    FileManager.default.fileExists(atPath: directory(for: model).path)
+  }
+
   /// Checks a downloaded temporary file against the catalog entry, then moves it into place.
   public func place(_ temporary: URL, as file: LocalModel.File, of model: LocalModel) throws {
     // Whatever goes wrong below, the download does not stay behind in the temporary folder.
@@ -239,17 +263,9 @@ public struct LocalModelStore: Sendable {
     guard let actual, actual.lowercased() == file.sha256.lowercased() else {
       throw Problem("The downloaded file \(file.path) did not match the published model. Try the download again.")
     }
-    var modelDir = root.appendingPathComponent(model.id)
-    let isNew = !FileManager.default.fileExists(atPath: modelDir.path)
+    try prepareFolder(of: model)
     try FileManager.default.createDirectory(
       at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-    if isNew {
-      #if canImport(Darwin)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? modelDir.setResourceValues(values)
-      #endif
-    }
     if FileManager.default.fileExists(atPath: destination.path) {
       try FileManager.default.removeItem(at: destination)
     }
