@@ -22,6 +22,17 @@ import Testing
   }
 }
 
+@Test func shortcutStartsThroughRecorderUntilProviderIsMissing() {
+  let first = Consent(hasKey: true, microphone: .unknown)
+  #expect(first.next == .request)
+  #expect(first.shortcutRoute == .start)
+  #expect(Consent(hasKey: true, microphone: .allowed).shortcutRoute == .start)
+  #expect(Consent(hasKey: true, microphone: .denied).shortcutRoute == .start)
+  #expect(Consent(hasKey: true, microphone: .restricted).shortcutRoute == .start)
+  #expect(Consent(hasKey: false, microphone: .unknown).shortcutRoute == .setup)
+  #expect(Consent(hasKey: false, microphone: .allowed).shortcutRoute == .setup)
+}
+
 @Test func destinationChangesProtectSecretsAndRequireDisclosure() throws {
   var o = Options()
   #expect(o.disclosure.contains("Google") && o.disclosure.contains("as you speak"))
