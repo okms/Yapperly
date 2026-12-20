@@ -106,14 +106,16 @@ public final class LocalModelLibrary {
   }
 
   /// Stops a running download and deletes what it had fetched. A model that was complete before
-  /// keeps its files: cancelling then stops only the download of the files it is missing.
+  /// keeps its files: cancelling then stops only the download of the files it is missing. After a
+  /// Remove that has not finished yet, the files go as Remove asked.
   public func cancel(_ model: LocalModel) {
     guard case .downloading = status(of: model) else { return }
-    guard store.wasInstalled(model) else {
+    let id = model.id
+    let removing = removalTasks.values.contains { $0.modelID == id && $0.deletesFiles }
+    guard store.wasInstalled(model), !removing else {
       remove(model)
       return
     }
-    let id = model.id
     activeTokens[id] = nil
     let tasks = downloadTasks.values.filter { $0.modelID == id }.map(\.task)
     for task in tasks { task.cancel() }
@@ -126,7 +128,7 @@ public final class LocalModelLibrary {
       for task in tasks { await task.value }
       self?.finishRemoval(removalID, modelID: id, failure: nil)
     }
-    removalTasks[removalID] = RemovalRecord(modelID: id, task: stopTask)
+    removalTasks[removalID] = RemovalRecord(modelID: id, deletesFiles: false, task: stopTask)
   }
 
   /// Stops any download of this model and deletes its files.
@@ -161,7 +163,7 @@ public final class LocalModelLibrary {
           removalID, modelID: id, failure: error.localizedDescription)
       }
     }
-    removalTasks[removalID] = RemovalRecord(modelID: id, task: removalTask)
+    removalTasks[removalID] = RemovalRecord(modelID: id, deletesFiles: true, task: removalTask)
   }
 
   /// Returns once no download is running. Tests use this to wait for a download to end.
@@ -183,8 +185,10 @@ public final class LocalModelLibrary {
     let task: Task<Void, Never>
   }
 
+  /// A pending removal, or a stopped download that a new one waits for without deleting anything.
   private struct RemovalRecord {
     let modelID: String
+    let deletesFiles: Bool
     let task: Task<Void, Never>
   }
 
