@@ -48,6 +48,7 @@ Out of scope are conversational voice responses, a Yapperly sync server, automat
 - Dictionary terms are not given to a downloaded model as hints, and the settings note says so. Local replacement rules still run on the result.
 - **Test connection** loads the selected model, which proves it can run on this device, and its note says so. Menus and the Mac dictation panel show a downloaded model by its title.
 - The chooser always shows a **Credits** block: each model's title, creator, the model it was fine-tuned from and licence with links to the licence and the source, that the models are used unchanged, and that they run with FluidAudio. The bundled notices file carries the same credits and is shipped in the iPhone and iPad app and in the Mac extras bundle.
+- The iPhone and iPad app, its keyboard and its Live Activity extension each ship a privacy manifest that declares no tracking and lists the required reason API categories they use.
 
 ## Delivery policy
 
