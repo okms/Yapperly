@@ -406,3 +406,43 @@ private final class LibraryStatusRecorder {
     #expect(library.status(of: model) == .installed)
   }
 }
+
+/// Remove, then download again before the removed download has stopped. The pending removal must
+/// not delete what the new download installs.
+@MainActor @Test(.timeLimit(.minutes(1))) func localModelLibraryDownloadAfterRemoveKeepsNewFiles() async throws {
+  try await withLibraryTempDirectory { base in
+    let downloads = base.appendingPathComponent("downloads", isDirectory: true)
+    try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+    let store = LocalModelStore(root: base.appendingPathComponent("models"))
+    let model = libraryFixtureModel()
+    let contents: [URL: Data] = [
+      model.url(for: model.files[0]): libraryABCData,
+      model.url(for: model.files[1]): libraryHelloData,
+    ]
+    let calls = LibraryLocked(0)
+    let firstStarted = LibraryStartSignal()
+    let release = LibraryStartSignal()
+    let fetch: LocalModelDownloader.Fetch = { url, _ in
+      // Only the very first request, from the download that is removed, hangs until released.
+      if calls.withLock({ $0 += 1; return $0 }) == 1 {
+        await firstStarted.signal()
+        await release.wait()
+      }
+      return try writeLibraryTemp(contents[url]!, in: downloads)
+    }
+    let library = LocalModelLibrary(
+      store: store, downloader: libraryDownloader(store: store, fetch: fetch), models: [model])
+
+    library.download(model)
+    await firstStarted.wait()
+    library.remove(model)
+    library.download(model)
+    // Give a download that does not wait for the removal time to install its files.
+    try await Task.sleep(for: .milliseconds(300))
+    await release.signal()
+    await library.settle()
+
+    #expect(library.status(of: model) == .installed)
+    #expect(store.state(of: model) == .installed)
+  }
+}

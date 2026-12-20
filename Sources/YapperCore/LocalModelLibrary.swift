@@ -28,7 +28,7 @@ public final class LocalModelLibrary {
   @ObservationIgnored private var activeTokens: [String: Int] = [:]
   @ObservationIgnored private var currentDownloads: [String: DownloadRecord] = [:]
   @ObservationIgnored private var downloadTasks: [Int: DownloadRecord] = [:]
-  @ObservationIgnored private var removalTasks: [Int: Task<Void, Never>] = [:]
+  @ObservationIgnored private var removalTasks: [Int: RemovalRecord] = [:]
   @ObservationIgnored private var nextToken = 0
   @ObservationIgnored private var nextRemovalToken = 0
 
@@ -73,10 +73,14 @@ public final class LocalModelLibrary {
     activeTokens[model.id] = token
     setStatus(.downloading(fraction: 0), for: model.id)
     let downloader = self.downloader
+    // A removal that is still waiting for an earlier download would delete what this one installs.
+    let removals = removalTasks.values.filter { $0.modelID == model.id }.map(\.task)
     let task = Task { @MainActor [weak self] in
+      for removal in removals { await removal.value }
       guard let self else { return }
       let outcome: DownloadOutcome
       do {
+        try Task.checkCancellation()
         try await downloader.install(model) { fraction in
           Task { @MainActor in
             self.publishProgress(fraction, modelID: model.id, token: token)
@@ -135,13 +139,13 @@ public final class LocalModelLibrary {
           removalID, modelID: id, failure: error.localizedDescription)
       }
     }
-    removalTasks[removalID] = removalTask
+    removalTasks[removalID] = RemovalRecord(modelID: id, task: removalTask)
   }
 
   /// Returns once no download is running. Tests use this to wait for a download to end.
   public func settle() async {
     while true {
-      let tasks = downloadTasks.values.map(\.task) + Array(removalTasks.values)
+      let tasks = downloadTasks.values.map(\.task) + removalTasks.values.map(\.task)
       if tasks.isEmpty { return }
       for task in tasks {
         await task.value
@@ -152,6 +156,11 @@ public final class LocalModelLibrary {
   private struct DownloadRecord {
     let modelID: String
     let token: Int
+    let task: Task<Void, Never>
+  }
+
+  private struct RemovalRecord {
+    let modelID: String
     let task: Task<Void, Never>
   }
 
