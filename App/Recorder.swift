@@ -143,6 +143,15 @@ final class Recorder {
   private var pendingDelivery: UUID?
   private var copyOnFinish = false
   private var sendAfterFinish = false
+  private var translateOnFinish = false
+  private var translationTargetOverride: TranslationTarget?
+  var translation: MacTranslationPair? {
+    didSet { if oldValue != translation { notifyState() } }
+  }
+  private(set) var translatingTranscript = false {
+    didSet { if oldValue != translatingTranscript { notifyState() } }
+  }
+  private var transcriptTranslationID = UUID()
   #if os(iOS)
     var activity: String?
     private var publishedSignature: KeyboardSignature?
@@ -374,6 +383,9 @@ final class Recorder {
     didSet {
       if oldValue != text {
         wordCount = text.split(whereSeparator: \.isWhitespace).count
+        if let pair = translation, !pair.matches(text) {
+          translation = nil
+        }
         #if os(iOS)
           if let pendingDelivery {
             Bridge.invalidateDelivery(pendingDelivery)
@@ -470,9 +482,10 @@ final class Recorder {
   }
 
   func start(
-    keyboard: Bool = false, copy: Bool = false, atCursor: Bool = false, refresh: Bool = true
+    keyboard: Bool = false, copy: Bool = false, atCursor: Bool = false,
+    translate: Bool = false, target: TranslationTarget? = nil, refresh: Bool = true
   ) {
-    guard !busy, !modal, !showingSetup, !showingExtras else { return }
+    guard !busy, !translatingTranscript, !modal, !showingSetup, !showingExtras else { return }
     if refresh { refreshAccess() }
     switch consent.next {
     case .provider:
@@ -489,6 +502,9 @@ final class Recorder {
     guard let id = try? flow.begin() else { return }
     self.keyboard = keyboard
     copyOnFinish = copy
+    translateOnFinish = translate
+    translationTargetOverride = target
+    translation = nil
     failed = nil
     notice = ""
     var appID: String?
@@ -534,9 +550,12 @@ final class Recorder {
     process(.audio(failed.pcm), using: failed.options)
   }
   private func process(_ input: Source, using config: Options) {
-    guard !busy, let id = try? flow.begin() else { return }
+    guard !busy, !translatingTranscript, let id = try? flow.begin() else { return }
     keyboard = false
     copyOnFinish = false
+    translateOnFinish = false
+    translationTargetOverride = nil
+    translation = nil
     notice = ""
     failed = nil
     seconds = 0
@@ -579,9 +598,9 @@ final class Recorder {
       guard config.route.isLocal || !key.isEmpty else {
         throw Problem("Add your API key in Settings to start.")
       }
-      // Prefetch cleanup credential before recording finishes so release never stalls on Keychain.
+      // Prefetch text provider credential before recording finishes so release never stalls on Keychain.
       let prefetchedEditorKey: Result<String, Error>?
-      if config.polish {
+      if config.polish || config.translate {
         let editorAccount = try? config.editorAccount
         if let editorAccount, editorAccount == speechAccount {
           prefetchedEditorKey = .success(key)
@@ -827,7 +846,29 @@ final class Recorder {
       original = raw
       text = raw
       draft = ""
-      if config.polish {
+      let postProcess = DictationPostProcess.resolve(
+        options: config,
+        translateRequested: translateOnFinish,
+        target: translationTargetOverride)
+      let requestedTranslation = translateOnFinish
+      translateOnFinish = false
+      translationTargetOverride = nil
+      var translatedTarget: TranslationTarget?
+      switch postProcess {
+      case .translate(let target):
+        guard flow.beginTranslation(id) else { return }
+        do {
+          let editorKey = try prefetchedEditorKey?.get() ?? Vault.read(config.editorAccount)
+          let translated = try await Client.translate(
+            raw, to: target, options: config, key: editorKey)
+          try Task.checkCancellation()
+          text = translated
+          translatedTarget = target
+        } catch {
+          try Task.checkCancellation()
+          notice = "Translation failed. Kept your transcript. " + error.localizedDescription
+        }
+      case .polish:
         do {
           let editorKey = try prefetchedEditorKey?.get() ?? Vault.read(config.editorAccount)
           let edited = try await Client.polish(
@@ -838,9 +879,16 @@ final class Recorder {
           try Task.checkCancellation()
           notice = "Cleanup failed. Kept your transcript. " + error.localizedDescription
         }
+      case .none:
+        if requestedTranslation {
+          notice = "Turn on translation in Settings to translate dictation."
+        }
       }
       let corrected = try compiledRules(for: style.rules).apply(text)
       if !corrected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = corrected }
+      if let translatedTarget {
+        translation = MacTranslationPair(original: raw, translated: text, target: translatedTarget)
+      }
       #if os(macOS)
         // Keep the take busy while the destination processes the edit.
         if destination != nil, !flow.beginDelivery(id) { return }
@@ -995,9 +1043,13 @@ final class Recorder {
     }
   }
 
-  func stop(sendAfter: Bool = false) {
+  func stop(sendAfter: Bool = false, translate: Bool = false, target: TranslationTarget? = nil) {
     guard flow.stop() else { return }
     sendAfterFinish = sendAfter
+    if translate {
+      translateOnFinish = true
+      if let target { translationTargetOverride = target }
+    }
     #if os(macOS)
       if destination != nil, meter.history.shouldDiscardShortcut(
         elapsed: ContinuousClock.now - shortcutStarted, hasPreview: hasPreview)
@@ -1026,8 +1078,12 @@ final class Recorder {
   }
 
   func cancel() {
+    transcriptTranslationID = UUID()
+    translatingTranscript = false
     guard flow.canCancel else { return }
     sendAfterFinish = false
+    translateOnFinish = false
+    translationTargetOverride = nil
     let cancelledID = flow.id
     flow.cancel()
     signalStartWaiters(for: cancelledID)
@@ -1048,6 +1104,52 @@ final class Recorder {
       destination = nil
       MacMemory.relievePressure()
     #endif
+  }
+
+  /// Swaps between the translated wording and the spoken original without another request.
+  func toggleTranslation() {
+    guard var pair = translation, !busy, !translatingTranscript else { return }
+    let next = pair.toggle()
+    translation = pair
+    text = next
+  }
+
+  /// Translates the current transcript on demand using the saved text provider.
+  func translateTranscript(to target: TranslationTarget? = nil) async {
+    guard !busy, !translatingTranscript else { return }
+    guard options.translate else {
+      notice = "Turn on translation in Settings to translate transcripts."
+      return
+    }
+    let source = original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : original
+    guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    let chosenTarget = target ?? options.translationTarget
+    let jobID = UUID()
+    transcriptTranslationID = jobID
+    translatingTranscript = true
+    notice = ""
+    defer {
+      if transcriptTranslationID == jobID { translatingTranscript = false }
+    }
+    do {
+      let editorKey = try Vault.read(options.editorAccount)
+      let translated = try await Client.translate(
+        source, to: chosenTarget, options: options, key: editorKey)
+      try Task.checkCancellation()
+      guard transcriptTranslationID == jobID, !busy else { return }
+      let corrected = try compiledRules(for: style.rules).apply(translated)
+      let finalText =
+        corrected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? translated : corrected
+      if original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { original = source }
+      let pair = MacTranslationPair(original: source, translated: finalText, target: chosenTarget)
+      translation = pair
+      text = finalText
+    } catch is CancellationError {
+      return
+    } catch {
+      guard transcriptTranslationID == jobID, !busy else { return }
+      notice = "Translation failed. Kept your transcript. " + error.localizedDescription
+    }
   }
 
   /// Preserve queued audio when iOS ends the background execution window.

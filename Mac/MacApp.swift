@@ -312,6 +312,10 @@
         let item = NSMenuItem(title: "Finishing…", action: nil, keyEquivalent: "")
         item.isEnabled = false
         menu.addItem(item)
+      case .translating:
+        let item = NSMenuItem(title: "Translating…", action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        menu.addItem(item)
       case .delivering:
         let item = NSMenuItem(title: "Inserting…", action: nil, keyEquivalent: "")
         item.isEnabled = false
@@ -478,6 +482,16 @@
           recorder.notice = "Shortcut unavailable. Choose another in Settings."
         }
       }
+      MacAccess.translationChordEnabled = UserDefaults.standard.bool(
+        forKey: "translationChordEnabled")
+      let savedTranslationKey = UserDefaults.standard.string(forKey: "translationKey")
+        .flatMap(DictationKey.init(rawValue:))
+      if !MacAccess.registerTranslation(
+        savedTranslationKey, mode: savedMode,
+        action: { [weak self] in self?.translateShortcut($0) })
+      {
+        recorder.notice = "Translation shortcut unavailable. Choose another in Settings."
+      }
     }
 
     private func shortcut(_ action: DictationGesture.Action) {
@@ -493,6 +507,14 @@
           recorder.cancel()
         } else {
           recorder.stop(sendAfter: true)
+        }
+      case .translate:
+        guard recorder.flow.phase == .recording || recorder.flow.phase == .preparing
+        else { return }
+        if recorder.flow.phase == .preparing {
+          recorder.cancel()
+        } else {
+          recorder.stop(translate: true)
         }
       case .toggle:
         if recorder.flow.phase == .preparing { recorder.cancel() } else { toggleFromShortcut() }
@@ -512,9 +534,37 @@
       }
     }
 
-    private func toggleFromShortcut() {
+    private func translateShortcut(_ action: DictationGesture.Action) {
+      if recorder.shortcutTesting {
+        if action == .toggle || action == .begin { recorder.shortcutDetected = true }
+        return
+      }
+      switch action {
+      case .toggle:
+        if recorder.flow.phase == .preparing {
+          recorder.cancel()
+        } else {
+          toggleFromShortcut(translate: true)
+        }
+      case .begin:
+        guard !recorder.busy else { return }
+        toggleFromShortcut(translate: true)
+        heldSession = recorder.flow.id
+      case .end, .cancel:
+        defer { heldSession = nil }
+        guard let heldSession, heldSession == recorder.flow.id else { return }
+        if action == .cancel || recorder.flow.phase == .preparing {
+          recorder.cancel()
+        } else {
+          recorder.stop(translate: true)
+        }
+      default: break
+      }
+    }
+
+    private func toggleFromShortcut(translate: Bool = false) {
       if recorder.flow.phase == .recording {
-        recorder.stop()
+        recorder.stop(translate: translate)
         return
       }
       guard !recorder.busy && !recorder.modal else { return }
@@ -525,7 +575,7 @@
         return
       }
       // Access was just refreshed above; skip duplicate refresh inside start().
-      recorder.start(atCursor: true, refresh: false)
+      recorder.start(atCursor: true, translate: translate, refresh: false)
     }
 
     // MARK: - Menu Actions

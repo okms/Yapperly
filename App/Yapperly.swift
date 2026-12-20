@@ -138,6 +138,7 @@ struct YapperlyApp: App {
       case .preparing: Label("Connecting…", systemImage: "waveform")
       case .recording: Button("Finish dictation", systemImage: "stop.fill", action: toggle)
       case .finishing: Label("Finishing…", systemImage: "waveform")
+      case .translating: Label("Translating…", systemImage: "globe")
       case .delivering: Label("Inserting…", systemImage: "text.cursor")
       }
       if recorder.flow.canCancel {
@@ -231,6 +232,7 @@ struct Studio: View {
     case .preparing: "Connecting…"
     case .recording: "Listening"
     case .finishing: "Finishing…"
+    case .translating: "Translating…"
     case .delivering: "Inserting…"
     }
   }
@@ -507,7 +509,9 @@ struct Studio: View {
           if phase == .idle { recorder.start() } else { recorder.stop() }
         } label: {
           HStack {
-            if phase == .finishing || phase == .preparing || phase == .delivering {
+            if phase == .finishing || phase == .translating || phase == .preparing
+              || phase == .delivering
+            {
               ProgressView().controlSize(.small)
             } else {
               Image(
@@ -521,7 +525,7 @@ struct Studio: View {
           }.frame(maxWidth: .infinity, minHeight: 46).foregroundStyle(Color.song).background(
             .white, in: Capsule())
         }.disabled(
-          phase == .preparing || phase == .finishing || phase == .delivering
+          phase == .preparing || phase == .finishing || phase == .translating || phase == .delivering
             || (phase == .idle && recorder.consent.next == .restricted))
         #if os(iOS)
         .keyboardShortcut(.return, modifiers: [.command])

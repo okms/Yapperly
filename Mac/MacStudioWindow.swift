@@ -1080,6 +1080,7 @@
         case .preparing: "Connecting…"
         case .recording: "Listening"
         case .finishing: "Finishing…"
+        case .translating: "Translating…"
         case .delivering: "Inserting…"
         }
       CATransaction.begin()
@@ -1132,7 +1133,8 @@
       CATransaction.commit()
       primaryButton.accessibilityText = actionText
 
-      let isWaiting = phase == .preparing || phase == .finishing || phase == .delivering
+      let isWaiting =
+        phase == .preparing || phase == .finishing || phase == .translating || phase == .delivering
       if isWaiting {
         let sp = ensureSpinner()
         sp.isHidden = false

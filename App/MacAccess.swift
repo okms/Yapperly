@@ -43,18 +43,30 @@
   @MainActor
   enum MacAccess {
     private static var hotKey: EventHotKeyRef?
+    private static var translationHotKey: EventHotKeyRef?
     private static var handler: EventHandlerRef?
     private static var local: Any?
     private static var global: Any?
     private static var timer: Task<Void, Never>?
+    private static var translationTimer: Task<Void, Never>?
     private static var gesture = DictationGesture()
+    private static var translationGesture = DictationGesture()
     private static var callback: ((DictationGesture.Action) -> Void)?
+    private static var translationCallback: ((DictationGesture.Action) -> Void)?
     private static var mode = DictationMode.both
+    private static var translationMode = DictationMode.both
     private static var selected: DictationKey?
+    private static var translationSelected: DictationKey?
     private static var generation: UInt32 = 0
+    private static var translationGeneration: UInt32 = 0
+    private static let translationHotKeyBit: UInt32 = 0x8000_0000
     private static var soundIDs: [String: SystemSoundID] = [:]
     private static var sendCommandLatched = false
+    private static var translateCommandLatched = false
     private static var selectedModifierDown = false
+    private static var translationModifierDown = false
+    /// Enables Option + Right Command while dictating to finish and translate. Off until enabled.
+    static var translationChordEnabled = false
 
     static var launchAtLogin: Bool { SMAppService.mainApp.status == .enabled }
     static var panelStyle: MacPanelStyle {
@@ -110,6 +122,7 @@
 
     /// Register a replacement before removing a working shortcut.
     static func configure(_ key: DictationKey, mode newMode: DictationMode) -> Bool {
+      if key == translationSelected { return false }
       if selected == key {
         event(.interrupt)
         mode = newMode
@@ -117,41 +130,109 @@
       }
       var replacement: EventHotKeyRef?
       if let (code, flags) = key.chord {
+        let nextGen = (generation &+ 1) & ~translationHotKeyBit
         guard installHandler(),
           RegisterEventHotKey(
             UInt32(code), UInt32(flags),
-            EventHotKeyID(signature: 0x5941_5050, id: generation &+ 1),
+            EventHotKeyID(signature: 0x5941_5050, id: nextGen),
             GetApplicationEventTarget(), 0, &replacement) == noErr
         else { return false }
       }
       event(.interrupt)
-      generation &+= 1
+      generation = (generation &+ 1) & ~translationHotKeyBit
       if let hotKey { UnregisterEventHotKey(hotKey) }
       hotKey = replacement
-      if let local { NSEvent.removeMonitor(local) }
-      if let global { NSEvent.removeMonitor(global) }
-      local = nil
-      global = nil
       mode = newMode
       selected = key
       sendCommandLatched = false
+      translateCommandLatched = false
       selectedModifierDown = false
-      if key.modifier != nil {
+      syncModifierMonitors()
+      return true
+    }
+
+    static func registerTranslation(
+      _ key: DictationKey?, mode: DictationMode,
+      action: @escaping (DictationGesture.Action) -> Void
+    ) -> Bool {
+      translationCallback = action
+      return configureTranslation(key, mode: mode)
+    }
+
+    static func configureTranslation(_ key: DictationKey?, mode newMode: DictationMode) -> Bool {
+      guard let key else {
+        clearTranslationShortcut()
+        return true
+      }
+      if key == selected { return false }
+      if translationSelected == key {
+        translationEvent(.interrupt)
+        translationMode = newMode
+        return true
+      }
+      var replacement: EventHotKeyRef?
+      let nextGen = (translationGeneration &+ 1) & ~translationHotKeyBit
+      if let (code, flags) = key.chord {
+        guard installHandler(),
+          RegisterEventHotKey(
+            UInt32(code), UInt32(flags),
+            EventHotKeyID(signature: 0x5941_5050, id: nextGen | translationHotKeyBit),
+            GetApplicationEventTarget(), 0, &replacement) == noErr
+        else { return false }
+      }
+      translationEvent(.interrupt)
+      translationGeneration = nextGen
+      if let translationHotKey { UnregisterEventHotKey(translationHotKey) }
+      translationHotKey = replacement
+      translationMode = newMode
+      translationSelected = key
+      translationModifierDown = false
+      syncModifierMonitors()
+      return true
+    }
+
+    static func clearTranslationShortcut() {
+      translationEvent(.interrupt)
+      translationGeneration = (translationGeneration &+ 1) & ~translationHotKeyBit
+      if let translationHotKey { UnregisterEventHotKey(translationHotKey) }
+      translationHotKey = nil
+      translationSelected = nil
+      translationModifierDown = false
+      syncModifierMonitors()
+    }
+
+    private static func syncModifierMonitors() {
+      let needsMonitors = selected?.modifier != nil || translationSelected?.modifier != nil
+      if needsMonitors {
         let mask: NSEvent.EventTypeMask = [
           .flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown,
         ]
-        local = NSEvent.addLocalMonitorForEvents(matching: mask) { input in
-          MainActor.assumeIsolated { observe(input) }
-          return input
-        }
-        global = NSEvent.addGlobalMonitorForEvents(matching: mask) { input in
-          MainActor.assumeIsolated {
-            // Without trust a partial event stream could mistake a chord for a tap.
-            if AXIsProcessTrusted() { observe(input) }
+        if local == nil {
+          local = NSEvent.addLocalMonitorForEvents(matching: mask) { input in
+            MainActor.assumeIsolated {
+              observe(input)
+              observeTranslation(input)
+            }
+            return input
           }
         }
+        if global == nil {
+          global = NSEvent.addGlobalMonitorForEvents(matching: mask) { input in
+            MainActor.assumeIsolated {
+              // Without trust a partial event stream could mistake a chord for a tap.
+              if AXIsProcessTrusted() {
+                observe(input)
+                observeTranslation(input)
+              }
+            }
+          }
+        }
+      } else {
+        if let local { NSEvent.removeMonitor(local) }
+        if let global { NSEvent.removeMonitor(global) }
+        local = nil
+        global = nil
       }
-      return true
     }
 
     private static func observe(_ input: NSEvent) {
@@ -163,9 +244,10 @@
       let flags = input.modifierFlags.intersection([.command, .option, .control, .shift, .function])
       let isSelectedModifier = input.keyCode == UInt16(code)
 
-      if sendCommandLatched {
+      if sendCommandLatched || translateCommandLatched {
         if isSelectedModifier {
           sendCommandLatched = false
+          translateCommandLatched = false
           selectedModifierDown = flags.contains(flag)
         }
         return
@@ -178,6 +260,14 @@
       if selected == .command, selectedModifierDown, flags == [.command, .shift] {
         sendCommandLatched = true
         event(.send)
+        return
+      }
+
+      if translationChordEnabled, selected == .command, selectedModifierDown,
+        flags == [.command, .option]
+      {
+        translateCommandLatched = true
+        event(.translate)
         return
       }
 
@@ -194,8 +284,32 @@
       }
     }
 
+    private static func observeTranslation(_ input: NSEvent) {
+      guard let (code, flag) = translationSelected?.modifier else { return }
+      guard input.type == .flagsChanged else {
+        translationEvent(.interrupt)
+        return
+      }
+      let flags = input.modifierFlags.intersection([.command, .option, .control, .shift, .function])
+      let isSelectedModifier = input.keyCode == UInt16(code)
+      if isSelectedModifier {
+        translationModifierDown = flags.contains(flag)
+      }
+      guard isSelectedModifier else {
+        translationEvent(.interrupt)
+        return
+      }
+      if flags == flag {
+        translationEvent(.down)
+      } else if flags.isEmpty {
+        translationEvent(.up)
+      } else {
+        translationEvent(.interrupt)
+      }
+    }
+
     private static func event(_ input: DictationGesture.Input) {
-      if input == .up || input == .interrupt {
+      if input == .up || input == .interrupt || input == .send || input == .translate {
         timer?.cancel()
         timer = nil
       }
@@ -208,6 +322,23 @@
           event(.threshold)
         }
       default: callback?(action)
+      }
+    }
+
+    private static func translationEvent(_ input: DictationGesture.Input) {
+      if input == .up || input == .interrupt {
+        translationTimer?.cancel()
+        translationTimer = nil
+      }
+      let action = translationGesture.handle(input, mode: translationMode)
+      switch action {
+      case .none: break
+      case .arm:
+        translationTimer = Task {
+          do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+          translationEvent(.threshold)
+        }
+      default: translationCallback?(action)
       }
     }
 
@@ -229,7 +360,13 @@
           let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
           let id = key.id
           MainActor.assumeIsolated {
-            if id == MacAccess.generation { MacAccess.event(pressed ? .down : .up) }
+            if (id & MacAccess.translationHotKeyBit) != 0 {
+              if (id & ~MacAccess.translationHotKeyBit) == MacAccess.translationGeneration {
+                MacAccess.translationEvent(pressed ? .down : .up)
+              }
+            } else if id == MacAccess.generation {
+              MacAccess.event(pressed ? .down : .up)
+            }
           }
           return noErr
         }, 2, &specs, nil, &handler) == noErr
@@ -1353,10 +1490,15 @@
       let currentPhase = phase
       let recording = currentPhase == .recording
       let result = recorder.shortcutResult
-      let preview = recorder.flow.livePreview(
+      let livePreview = recorder.flow.livePreview(
         route: recorder.options.route, text: recorder.text, draft: recorder.draft)
+      let preview =
+        currentPhase == .translating && livePreview.isEmpty && !recorder.original.isEmpty
+        ? String(recorder.original.suffix(256))
+        : livePreview
       let showPreview = currentPhase != .idle && !preview.isEmpty
       previewContainer.isHidden = !showPreview
+      previewLabel.alphaValue = currentPhase == .translating ? 0.5 : 1.0
       if showPreview {
         previewLabel.stringValue = preview
         let font = previewLabel.font ?? NSFont.systemFont(ofSize: 14, weight: .medium)
@@ -1379,6 +1521,7 @@
         case .preparing: "Connecting…"
         case .recording: "Listening · " + Self.clock(recorder.seconds)
         case .finishing: "Finishing…"
+        case .translating: "Translating…"
         case .delivering: "Inserting…"
         case .idle: result
         }
@@ -1415,6 +1558,7 @@
           case .preparing: "Connecting…"
           case .recording: Self.clock(recorder.seconds)
           case .finishing: "Finishing…"
+          case .translating: "Translating…"
           case .delivering: "Inserting…"
           case .idle: succeeded ? "Done" : ""
           }
