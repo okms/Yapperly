@@ -308,6 +308,9 @@ struct Studio: View {
                   recorder.start(keyboard: true)
                   if let id = recorder.flow.id, recorder.activity == nil {
                     Task { @MainActor in
+                      guard recorder.flow.id == id,
+                        recorder.flow.phase == .preparing || recorder.flow.phase == .recording
+                      else { return }
                       guard let activity = try? await ListeningActivityController.start(sessionID: id)
                       else { return }
                       if recorder.flow.id == id

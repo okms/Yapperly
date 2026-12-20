@@ -355,6 +355,7 @@ private actor KeyboardSocket: LiveTransport {
   #expect(legacy.revision == menu.revision)
   #expect(legacy.route == menu.route)
   #expect(legacy.translation == nil)
+  #expect(!legacy.cleans)
   #expect(legacy.presets.isEmpty)
   #expect(legacy.selectedPresetID == nil)
 
@@ -362,12 +363,14 @@ private actor KeyboardSocket: LiveTransport {
   let verbatim = KeyboardPresetChoice(id: UUID(), name: "Verbatim", skipsCleanup: true)
   let formal = KeyboardPresetChoice(id: UUID(), name: "Formal", skipsCleanup: false)
   let withPresets = try KeyboardMenu(
-    profiles: profiles, presets: [verbatim, formal], selectedPresetID: formal.id)
+    profiles: profiles, cleans: true, presets: [verbatim, formal], selectedPresetID: formal.id)
+  #expect(withPresets.cleans)
   #expect(withPresets.presets == [verbatim, formal])
   #expect(withPresets.selectedPresetID == formal.id)
   #expect(withPresets.selectedPreset == formal)
   let stored = try JSONDecoder().decode(
     KeyboardMenu.self, from: JSONEncoder().encode(withPresets))
+  #expect(stored.cleans)
   #expect(stored.presets == [verbatim, formal])
   #expect(stored.selectedPresetID == formal.id)
   let unknown = try KeyboardMenu(profiles: profiles, presets: [verbatim], selectedPresetID: UUID())

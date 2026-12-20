@@ -33,7 +33,11 @@
 
     @MainActor public func perform() async throws -> some IntentResult {
       if let id = UUID(uuidString: sessionID) {
-        ListeningActivityController.onActivityAction?(id, .stop)
+        if let handler = ListeningActivityController.onActivityAction {
+          handler(id, .stop)
+        } else {
+          await ListeningActivityController.endOrphaned(sessionID: id)
+        }
       }
       return .result()
     }
@@ -50,7 +54,11 @@
 
     @MainActor public func perform() async throws -> some IntentResult {
       if let id = UUID(uuidString: sessionID) {
-        ListeningActivityController.onActivityAction?(id, .cancel)
+        if let handler = ListeningActivityController.onActivityAction {
+          handler(id, .cancel)
+        } else {
+          await ListeningActivityController.endOrphaned(sessionID: id)
+        }
       }
       return .result()
     }
@@ -88,6 +96,20 @@
         await transfer.activity.end(nil, dismissalPolicy: .immediate)
       }.value
       if current?.id == id { current = nil }
+    }
+    /// Ends any Live Activity for `sessionID` when a button tap wakes a freshly launched app
+    /// that no longer owns the recording session.
+    public static func endOrphaned(sessionID: UUID) async {
+      let matching = Activity<ListeningActivityAttributes>.activities.filter {
+        $0.attributes.sessionID == sessionID
+      }
+      for activity in matching {
+        let transfer = Transfer(activity: activity)
+        await Task.detached {
+          await transfer.activity.end(nil, dismissalPolicy: .immediate)
+        }.value
+        if current?.id == activity.id { current = nil }
+      }
     }
     private static func currentActivity(_ id: String) -> Activity<ListeningActivityAttributes>? {
       if current?.id == id { return current }

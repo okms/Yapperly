@@ -536,9 +536,10 @@ import YapperCore
       headerLabel.adjustsFontForContentSizeCategory = true
       headerLabel.textColor = .secondaryLabel
       rows.addArrangedSubview(headerLabel)
+      let hasCleaner = menu.cleans
       let defaultRow = PresetChoiceRow(
         name: "Default",
-        subtitle: Bridge.keyboardCleaner() != nil ? "Uses default cleanup instructions" : "Standard dictation",
+        subtitle: hasCleaner ? "Uses default cleanup instructions" : "Standard dictation",
         selected: menu.selectedPresetID == nil,
         identifier: "default")
       defaultRow.addAction(UIAction { [weak self] _ in
@@ -553,9 +554,17 @@ import YapperCore
       }, for: .touchUpInside)
       rows.addArrangedSubview(defaultRow)
       for preset in presets {
+        let presetSubtitle: String =
+          if preset.skipsCleanup {
+            "Raw transcript (skips cleanup)"
+          } else if hasCleaner {
+            "Custom cleanup preset"
+          } else {
+            "Cleanup is off in Settings"
+          }
         let row = PresetChoiceRow(
           name: preset.name,
-          subtitle: preset.skipsCleanup ? "Raw transcript (skips cleanup)" : "Custom cleanup preset",
+          subtitle: presetSubtitle,
           selected: menu.selectedPresetID == preset.id,
           identifier: preset.id.uuidString)
         row.addAction(UIAction { [weak self] _ in
@@ -679,6 +688,16 @@ import YapperCore
     updateReturnKey()
     let access = hasFullAccess
     current = access ? Bridge.read() : nil
+    if access, take.phase == .idle, !holding, viewIfLoaded?.window != nil,
+      let job = current, job.action == .deliver,
+      Bridge.autoInsertHandoff,
+      textDocumentProxy.isSecureTextEntry != true,
+      !Self.holdsSensitiveText(textDocumentProxy.textContentType ?? nil),
+      let delivery = Bridge.claimDelivery(job.id)
+    {
+      current = nil
+      insertWithUndo(delivery.text, note: "Inserted from Yapperly")
+    }
     let menu = access && current == nil ? Bridge.keyboardMenu : nil
     displayedRevision = menu?.revision
     if take.id != nil, !holding {
@@ -712,15 +731,6 @@ import YapperCore
       undoneInsertion = nil
       note = nil
     }
-    if access, let job = current, job.action == .deliver,
-      Bridge.autoInsertHandoff,
-      textDocumentProxy.isSecureTextEntry != true,
-      !Self.holdsSensitiveText(textDocumentProxy.textContentType ?? nil),
-      let delivery = Bridge.claimDelivery(job.id)
-    {
-      current = nil
-      insertWithUndo(delivery.text, note: "Inserted from Yapperly")
-    }
     let restorable =
       access && take.phase == .idle && message == nil && (revert != nil || undoneInsertion != nil)
     if revertRow.isHidden == restorable { revertRow.isHidden = !restorable }
@@ -731,7 +741,10 @@ import YapperCore
     }
     switch take.phase {
     case .starting:
-      show("Starting…", "mic", "Wait for the microphone", enabled: false, cancellable: true)
+      // Keep the Dictate button enabled while its press-and-hold touch is still active so UIKit
+      // delivers touchUp/touchCancel instead of aborting the hold session mid-start.
+      let holdingAction = activeHoldSession != nil && activeHoldSession == take.id && holdDictation.phase == .held
+      show("Starting…", "mic", "Wait for the microphone", enabled: holdingAction, cancellable: true)
       return
     case .listening:
       show(offered == nil ? "Finish and insert" : "Finish", "stop.fill",
@@ -843,7 +856,11 @@ import YapperCore
     }
     switch holdDictation.release(inside: true) {
     case .finishHold:
-      finishOrResetHoldSession()
+      if activeHoldSession != nil {
+        finishOrResetHoldSession()
+      } else {
+        tap()
+      }
     case .tap:
       tap()
     case .none:
@@ -1127,13 +1144,14 @@ import YapperCore
     holding = true
     defer { holding = false }
     if take.phase == .listening { finish(id) }
+    let alreadyTranslating = take.phase == .translating
     guard take.id == id, let request, let detached = take.detach(id: id) else { return false }
     var translator: KeyboardTranslator?
     var cleaner: KeyboardCleaner?
     let presetID = activePresetID
     if detached.translate {
       translator = try? Bridge.keyboardTranslator()
-    } else if !cleaning, let sharedCleaner = Bridge.keyboardCleaner(),
+    } else if !alreadyTranslating, !cleaning, let sharedCleaner = Bridge.keyboardCleaner(),
       !sharedCleaner.skipsCleanup(for: presetID)
     {
       cleaner = sharedCleaner

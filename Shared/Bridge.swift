@@ -76,6 +76,7 @@
         if let override,
           let picked = try? decoder.decode(KeyboardMenu.self, from: override),
           picked.publication == base.publication, picked.choices == base.choices,
+          picked.cleans == base.cleans,
           picked.presets == base.presets
         {
           resolved = picked
@@ -257,6 +258,7 @@
         let baseMenu = try? JSONDecoder().decode(KeyboardMenu.self, from: data),
         baseMenu.choices == providers.map(\.choice),
         baseMenu.translation == translator?.target,
+        baseMenu.cleans == (cleaner != nil),
         baseMenu.presets == presets,
         baseMenu.selectedPresetID == resolvedPreset,
         (try? profiles(for: baseMenu)) == providers,
@@ -267,6 +269,7 @@
       }
       let menu = try KeyboardMenu(
         profiles: providers, translation: translator?.target,
+        cleans: cleaner != nil,
         presets: presets, selectedPresetID: resolvedPreset)
       try clearProvider()
       var query = try providerQuery()

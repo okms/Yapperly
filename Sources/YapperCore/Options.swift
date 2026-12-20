@@ -543,6 +543,8 @@ public struct KeyboardMenu: Codable, Sendable {
   public private(set) var route: Route
   /// The language offered by the translating finish, or nil when translation is not shared.
   public let translation: TranslationTarget?
+  /// True when the keyboard holds a device-only Keychain cleaner for direct dictation.
+  public let cleans: Bool
   /// Writing presets offered on the keyboard. Menus published before presets existed
   /// decode with an empty list.
   public let presets: [KeyboardPresetChoice]
@@ -551,6 +553,7 @@ public struct KeyboardMenu: Codable, Sendable {
 
   public init(
     profiles: [KeyboardProvider], translation: TranslationTarget? = nil,
+    cleans: Bool = false,
     presets: [KeyboardPresetChoice] = [], selectedPresetID: UUID? = nil
   ) throws {
     guard let first = profiles.first else { throw KeyboardNotice.setup }
@@ -559,6 +562,7 @@ public struct KeyboardMenu: Codable, Sendable {
     choices = profiles.map(\.choice)
     route = first.options.route
     self.translation = translation
+    self.cleans = cleans
     self.presets = presets
     if let selectedPresetID, presets.contains(where: { $0.id == selectedPresetID }) {
       self.selectedPresetID = selectedPresetID
@@ -601,7 +605,7 @@ public struct KeyboardMenu: Codable, Sendable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case publication, choices, revision, route, translation, presets, selectedPresetID
+    case publication, choices, revision, route, translation, cleans, presets, selectedPresetID
   }
 
   /// Menus stored before presets existed decode without the new keys.
@@ -612,6 +616,7 @@ public struct KeyboardMenu: Codable, Sendable {
     revision = try container.decode(UUID.self, forKey: .revision)
     route = try container.decode(Route.self, forKey: .route)
     translation = try container.decodeIfPresent(TranslationTarget?.self, forKey: .translation) ?? nil
+    cleans = try container.decodeIfPresent(Bool.self, forKey: .cleans) ?? false
     presets = try container.decodeIfPresent([KeyboardPresetChoice].self, forKey: .presets) ?? []
     selectedPresetID = try container.decodeIfPresent(UUID?.self, forKey: .selectedPresetID) ?? nil
   }
@@ -623,6 +628,7 @@ public struct KeyboardMenu: Codable, Sendable {
     try container.encode(revision, forKey: .revision)
     try container.encode(route, forKey: .route)
     try container.encodeIfPresent(translation, forKey: .translation)
+    if cleans { try container.encode(cleans, forKey: .cleans) }
     try container.encode(presets, forKey: .presets)
     try container.encodeIfPresent(selectedPresetID, forKey: .selectedPresetID)
   }

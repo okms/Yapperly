@@ -124,6 +124,7 @@ enum AccessGuide {
     /// Whether the keyboard has been given a translation setup. The guide describes the
     /// keyboard as it is, and stays short while it has none.
     @State private var translates = false
+    @State private var cleans = false
 
     var body: some View {
       VStack(alignment: .leading, spacing: 12) {
@@ -232,11 +233,23 @@ enum AccessGuide {
     /// to the app, so nothing here may say it sends audio.
     private var fullAccessNote: String {
       if #available(iOS 26.0, *) {
+        let textShare: String
+        switch (translates, cleans) {
+        case (true, true):
+          textShare =
+            " Keyboard translation and cleanup are on, so choosing a translation or finishing with cleanup also sends your transcript and any writing rules to your text provider using its saved Keychain key."
+        case (true, false):
+          textShare =
+            " Keyboard translation is on, so choosing a translation also sends your transcript and any writing rules to your text provider."
+        case (false, true):
+          textShare =
+            " Keyboard cleanup is on, so finishing dictation with a cleanup preset also sends your transcript and any writing rules to your text provider using its saved Keychain key."
+        case (false, false):
+          textShare = ""
+        }
         return
           "Full Access lets the keyboard use the network and share results with Yapperly. With a cloud provider, the keyboard uses the saved Keychain key to send your audio to that provider."
-          + (translates
-            ? " Keyboard translation is on, so choosing a translation also sends your transcript and any writing rules to your text provider."
-            : "")
+          + textShare
           + " Usage may cost money."
       }
       return
@@ -319,6 +332,7 @@ enum AccessGuide {
       }
       notice = Bridge.keyboardNotice
       translates = Bridge.keyboardMenu?.translation != nil
+      cleans = Bridge.keyboardMenu?.cleans == true
     }
   }
 

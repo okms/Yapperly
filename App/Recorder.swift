@@ -355,6 +355,7 @@ final class Recorder {
       let polish: Bool?
       let instruction: String?
       let presets: [KeyboardPresetChoice]?
+      let presetInstructions: [UUID: String]?
       let activePreset: UUID?
       let textEditor: Editor?
       let textModel: String
@@ -386,6 +387,16 @@ final class Recorder {
             skipsCleanup: $0.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         presets = presetChoices.isEmpty ? nil : presetChoices
+        if options.polish {
+          let map = Dictionary(
+            uniqueKeysWithValues: style.presets.compactMap { preset -> (UUID, String)? in
+              let trimmed = preset.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+              return trimmed.isEmpty ? nil : (preset.id, preset.instruction)
+            })
+          presetInstructions = map.isEmpty ? nil : map
+        } else {
+          presetInstructions = nil
+        }
         activePreset = style.active
         let usesText = options.translate || options.polish
         textEditor = usesText ? options.editor : nil

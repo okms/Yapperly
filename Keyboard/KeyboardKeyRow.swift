@@ -50,7 +50,8 @@ import YapperCore
 
   func setEditingEnabled(_ enabled: Bool) {
     let keepSpaceForHold = !enabled && space.isHoldDictating
-    if editingEnabled == enabled && !keepSpaceForHold { return }
+    let spaceShouldBeEnabled = enabled || keepSpaceForHold
+    if editingEnabled == enabled && space.isEnabled == spaceShouldBeEnabled { return }
     editingEnabled = enabled
     if !enabled {
       if keepSpaceForHold {
