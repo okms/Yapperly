@@ -920,7 +920,7 @@
         let current = Self.attribute(kAXSelectedTextAttribute, of: activeField) as? String,
         SelectedTextCommand.canReplaceInPlace(originalSelection: original, currentSelection: current)
       else {
-        return copy(replacement) ? .clipboard : .review
+        return copy(replacement, forPaste: false) ? .clipboard : .review
       }
       return await deliver(replacement)
     }

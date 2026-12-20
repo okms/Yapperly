@@ -254,7 +254,7 @@ public enum MeetingArchiveSearch: Sendable {
     let total = 160
     var startOffset = body.distance(from: body.startIndex, to: range.lowerBound) - max(0, (total - matchLength) / 2)
     startOffset = max(0, startOffset)
-    var start = body.index(body.startIndex, offsetBy: startOffset)
+    let start = body.index(body.startIndex, offsetBy: startOffset)
     // Advance start until within body and window fits.
     let endOffset = min(body.count, startOffset + total)
     var end = body.index(body.startIndex, offsetBy: endOffset)
