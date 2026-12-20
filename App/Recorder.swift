@@ -677,16 +677,19 @@ final class Recorder {
     var effectiveStyle = style
     if let presetOverride { effectiveStyle.active = presetOverride }
     let config = effectiveStyle.configured(options, for: appID)
+    let activePresetName = effectiveStyle.selected(for: appID)?.name
     #if os(macOS)
       work = Task { [target, appContext] in
         await self.record(
           id, config, source: .microphone, target: target, app: appContext,
+          presetName: activePresetName,
           triggeredAt: triggerInstant, playedStartCue: playedStartCue)
       }
     #else
       work = Task { [appContext] in
         await self.record(
           id, config, source: .microphone, app: appContext,
+          presetName: activePresetName,
           triggeredAt: triggerInstant, playedStartCue: playedStartCue)
       }
     #endif
@@ -774,31 +777,36 @@ final class Recorder {
   #if os(macOS)
     private func record(
       _ id: UUID, _ config: Options, source: Source, target: MacTarget? = nil,
-      app: AppContext? = nil, triggeredAt: ContinuousClock.Instant = .now,
+      app: AppContext? = nil, presetName: String? = nil,
+      triggeredAt: ContinuousClock.Instant = .now,
       playedStartCue: Bool = false
     ) async {
       await recordCore(
         id, config, source: source,
         resolveContext: { await target?.resolvedCursorContext() },
-        app: app, triggeredAt: triggeredAt, playedStartCue: playedStartCue)
+        app: app, presetName: presetName,
+        triggeredAt: triggeredAt, playedStartCue: playedStartCue)
     }
   #else
     private func record(
       _ id: UUID, _ config: Options, source: Source,
-      app: AppContext? = nil, triggeredAt: ContinuousClock.Instant = .now,
+      app: AppContext? = nil, presetName: String? = nil,
+      triggeredAt: ContinuousClock.Instant = .now,
       playedStartCue: Bool = false
     ) async {
       await recordCore(
         id, config, source: source,
         resolveContext: { nil },
-        app: app, triggeredAt: triggeredAt, playedStartCue: playedStartCue)
+        app: app, presetName: presetName,
+        triggeredAt: triggeredAt, playedStartCue: playedStartCue)
     }
   #endif
 
   private func recordCore(
     _ id: UUID, _ config: Options, source: Source,
     resolveContext: @escaping @MainActor () async -> CursorContext?,
-    app: AppContext? = nil, triggeredAt: ContinuousClock.Instant = .now,
+    app: AppContext? = nil, presetName: String? = nil,
+    triggeredAt: ContinuousClock.Instant = .now,
     playedStartCue: Bool = false
   ) async {
     let waterfall = WaterfallTracker(route: config.route, start: triggeredAt)
@@ -1220,10 +1228,11 @@ final class Recorder {
       stream = nil
       livePump = nil
       let archiveAudio = library.mode == .audio ? (retainOriginalPCM ? pcm : filtered) : Data()
-      let presetLabel = style.selected(for: app?.bundleID)?.name
+      let presetLabel = presetName ?? style.selected(for: app?.bundleID)?.name
+      let recordedDuration = seconds > 0 ? seconds : (pcm.count >= 32_000 ? pcm.count / 32_000 : nil)
       library.archiveInBackground(
         text: text, pcm: archiveAudio,
-        durationSeconds: seconds > 0 ? seconds : nil,
+        durationSeconds: recordedDuration,
         routeName: config.route.dictationTitle,
         modelName: config.modelTitle,
         presetName: presetLabel

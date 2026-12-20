@@ -343,6 +343,10 @@ import YapperCore
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
+              let values = try url.resourceValues(forKeys: [.fileSizeKey])
+              if let size = values.fileSize, size > 2_000_000 {
+                throw Problem("Choose a CSV or TSV file under 2 MB.")
+              }
               let data = try Data(contentsOf: url)
               guard let text = String(data: data, encoding: .utf8) else {
                 throw Problem("Choose a UTF-8 CSV or TSV file.")

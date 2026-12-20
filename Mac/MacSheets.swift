@@ -1132,6 +1132,10 @@
       panel.allowsMultipleSelection = false
       guard panel.runModal() == .OK, let url = panel.url else { return }
       do {
+        let values = try url.resourceValues(forKeys: [.fileSizeKey])
+        if let size = values.fileSize, size > 2_000_000 {
+          throw Problem("Choose a CSV or TSV file under 2 MB.")
+        }
         let data = try Data(contentsOf: url)
         guard let text = String(data: data, encoding: .utf8) else {
           throw Problem("Choose a UTF-8 CSV or TSV file.")
@@ -1345,6 +1349,7 @@
         guard let sheet = window else { return }
         hostWindow?.endSheet(sheet)
       } catch {
+        errorLabel.textColor = .systemOrange
         errorLabel.stringValue = error.localizedDescription
         errorLabel.isHidden = false
       }
