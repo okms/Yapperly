@@ -2,9 +2,9 @@
 
 ## Mac
 
-From a Mac signed in to Xcode with Developer ID signing available, run `Scripts/release-mac.sh 0.4.0` with the actual version in the committed Xcode project. Sign in to GitHub CLI with write access first. If several Developer ID teams are installed, set `DEVELOPMENT_TEAM` locally.
+From a Mac with the Developer ID Application identity in its keychain, run `Scripts/release-mac.sh 0.4.0` with the actual version in the committed Xcode project. No Xcode account sign-in is needed, so the release also runs while the Mac's screen is locked. Notarization uses an App Store Connect team API key: by default the script reads `app-store-connect.p8`, `key-id` and `issuer-id` from `~/.config/yapperly-testflight`. Set `ASC_KEY_DIR`, or `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID`, to use another location. Sign in to GitHub CLI with write access first. If several Developer ID teams are installed, set `DEVELOPMENT_TEAM` locally.
 
-The script builds the pushed main commit in isolation, runs Swift tests, signs a universal archive, submits it to Apple and waits for the notarized app. It verifies the ticket, signature and architectures before staging the ZIP and checksum in a draft GitHub release. It then pushes an annotated version tag containing the checksum.
+The script builds the pushed main commit in isolation, runs Swift tests, signs a universal archive with Developer ID, notarizes it with `notarytool` and staples the ticket. If Apple rejects it, the script prints the notarization log and stops before anything is staged. It verifies the ticket, signature and architectures before staging the ZIP and checksum in a draft GitHub release. It then pushes an annotated version tag containing the checksum.
 
 The tag triggers the **Publish notarized Mac release** workflow. GitHub checks the draft against the tag, verifies the app and publishes it as the latest release. The website always links to the same asset name. Signing keys stay on the build Mac. A bare tag without a matching draft cannot publish an app.
 

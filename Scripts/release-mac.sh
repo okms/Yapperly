@@ -1,5 +1,6 @@
 #!/bin/bash
-# Sign with the local Xcode account. No signing keys leave the Mac.
+# Sign with the local Developer ID identity and notarize with an App Store Connect API key.
+# No signing keys leave the Mac, and no Xcode account sign-in is needed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
@@ -13,6 +14,16 @@ git fetch origin main --tags
 if git rev-parse --verify --quiet "refs/tags/$tag"; then echo "Tag already exists."; exit 1; fi
 team=${DEVELOPMENT_TEAM:-$(security find-identity -v -p codesigning | sed -nE 's/.*Developer ID Application: .*\(([A-Z0-9]{10})\)".*/\1/p' | sort -u)}
 [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "Set DEVELOPMENT_TEAM to your signing team."; exit 1; }
+# The key directory holds app-store-connect.p8, key-id and issuer-id. Each can be overridden.
+key_dir=${ASC_KEY_DIR:-$HOME/.config/yapperly-testflight}
+key_path=${ASC_KEY_PATH:-$key_dir/app-store-connect.p8}
+key_id=${ASC_KEY_ID:-$(tr -d '[:space:]' < "$key_dir/key-id" 2>/dev/null || true)}
+issuer=${ASC_ISSUER_ID:-$(tr -d '[:space:]' < "$key_dir/issuer-id" 2>/dev/null || true)}
+[[ -r "$key_path" && "$key_id" =~ ^[A-Z0-9]{10}$ && "$issuer" =~ ^[0-9a-f-]{36}$ ]] || {
+  echo "Set ASC_KEY_DIR, or ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID, to an App Store Connect API key."
+  exit 1
+}
+notary=(--key "$key_path" --key-id "$key_id" --issuer "$issuer")
 mkdir -p .build
 out=$(mktemp -d "$PWD/.build/release-$version.XXXXXX")
 echo "Release workspace: $out"
@@ -29,20 +40,26 @@ info="Mac.xcarchive/Products/Applications/$app/Contents/Info.plist"
 [[ "$(plutil -extract CFBundleShortVersionString raw "$info")" == "$version" ]] || { echo "Version mismatch."; exit 1; }
 [[ "$(plutil -extract YapperBuildChannel raw "$info")" == public ]]
 [[ "$(cat "$(dirname "$info")/Resources/Revision.txt")" == "$commit" ]]
+# The app has no entitlements that need a provisioning profile, so it exports without an account.
 plutil -create xml1 export.plist
 plutil -insert method -string developer-id export.plist
-plutil -insert destination -string upload export.plist
+plutil -insert destination -string export export.plist
 plutil -insert teamID -string "$team" export.plist
-xcodebuild -exportArchive -archivePath Mac.xcarchive -exportOptionsPlist export.plist \
-  -exportPath "$out/upload" -allowProvisioningUpdates
-for attempt in {1..40}; do
-  if xcodebuild -exportNotarizedApp -archivePath Mac.xcarchive -exportPath "$out/signed-$attempt"; then
-    cd "$out/signed-$attempt"
-    break
-  fi
-  sleep 30
-done
-[[ -d "$app" ]] || { echo "No notarized app returned. Inspect the archive in Xcode."; exit 1; }
+plutil -insert signingStyle -string manual export.plist
+plutil -insert signingCertificate -string "Developer ID Application" export.plist
+xcodebuild -exportArchive -archivePath Mac.xcarchive -exportOptionsPlist export.plist -exportPath "$out/signed"
+cd "$out/signed"
+ditto -c -k --keepParent "$app" notarize.zip
+xcrun notarytool submit notarize.zip "${notary[@]}" --wait --timeout 1h --output-format json > notary.json || true
+submission=$(plutil -extract id raw notary.json 2>/dev/null || true)
+if [[ "$(plutil -extract status raw notary.json 2>/dev/null)" != Accepted ]]; then
+  cat notary.json
+  [[ -z "$submission" ]] || xcrun notarytool log "$submission" "${notary[@]}"
+  echo "Notarization was not accepted."
+  exit 1
+fi
+rm notarize.zip
+xcrun stapler staple "$app"
 codesign --verify --strict --deep "$app"
 xcrun stapler validate "$app"
 spctl -a -t exec "$app"
