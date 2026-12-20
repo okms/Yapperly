@@ -24,6 +24,7 @@ import YapperCore
   }
   #if os(iOS)
     var player: AVAudioPlayer?
+    var playingID: UUID?
     @ObservationIgnored private var playerDelegate: PlayerDelegate?
   #endif
   func archive(
@@ -59,6 +60,7 @@ import YapperCore
       player?.delegate = nil
       player?.stop()
       player = nil
+      playingID = nil
       playerDelegate = nil
       if hadPlayer {
         DispatchQueue.global(qos: .utility).async {
@@ -69,6 +71,12 @@ import YapperCore
       MacExtrasLoader.ifLoaded?.stopAudio()
     #endif
   }
+  #if os(iOS)
+    func seek(to fraction: Double) {
+      guard let player, player.duration > 0 else { return }
+      player.currentTime = max(0, min(1, fraction)) * player.duration
+    }
+  #endif
   func play(_ item: Take) throws {
     stop()
     #if os(iOS)
@@ -81,6 +89,7 @@ import YapperCore
       created.delegate = delegate
       playerDelegate = delegate
       player = created
+      playingID = item.id
       guard created.play() else {
         stop()
         throw Problem("Audio playback unavailable.")
@@ -111,6 +120,8 @@ import YapperCore
     @State private var erase = false
     @State private var search = ""
     @State private var reprocessingID: UUID?
+    @State private var playbackPeaks: [Float] = []
+    @State private var playbackFraction: Double = 0
     private func update(_ operation: () throws -> Void = {}) {
       do {
         try operation()
@@ -155,7 +166,22 @@ import YapperCore
               Text(DictationStats.compute(from: items).summaryLine)
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
-              Button("Delete all history", role: .destructive) { erase = true }
+              HStack {
+                Menu("Export") {
+                  ShareLink(
+                    "Export Markdown",
+                    item: HistoryExport.markdown(items),
+                    subject: Text("Yapperly History"))
+                  if let jsonl = try? HistoryExport.jsonl(items) {
+                    ShareLink(
+                      "Export JSONL",
+                      item: jsonl,
+                      subject: Text("Yapperly History (JSONL)"))
+                  }
+                }
+                Spacer()
+                Button("Delete all history", role: .destructive) { erase = true }
+              }
             }
             if !message.isEmpty { Text(message).foregroundStyle(.orange) }
           }
@@ -172,8 +198,19 @@ import YapperCore
                   dismiss()
                 }
                 if item.hasAudio {
-                  Button("Play") { update { try library.play(item) } }
-                  Button("Stop") { library.stop() }
+                  Button("Play") {
+                    update {
+                      let pcm = try library.store.audio(item)
+                      playbackPeaks = WaveformEnvelope.peaks(from: pcm, count: 32)
+                      playbackFraction = 0
+                      try library.play(item)
+                    }
+                  }
+                  Button("Stop") {
+                    library.stop()
+                    playbackPeaks = []
+                    playbackFraction = 0
+                  }
                 }
                 Menu(reprocessingID == item.id ? "Working…" : "Reprocess") {
                   Button("Apply local formatting & rules") {
@@ -208,6 +245,27 @@ import YapperCore
                   }
                 }.labelStyle(.iconOnly)
               }.buttonStyle(.borderless)
+              if library.playingID == item.id, !playbackPeaks.isEmpty {
+                VStack(spacing: 4) {
+                  HStack(alignment: .center, spacing: 2) {
+                    ForEach(Array(playbackPeaks.enumerated()), id: \.offset) { idx, peak in
+                      let barFraction = Double(idx) / Double(max(1, playbackPeaks.count - 1))
+                      Capsule()
+                        .fill(barFraction <= playbackFraction ? Color.accentColor : Color.secondary.opacity(0.35))
+                        .frame(maxWidth: .infinity, minHeight: 3, maxHeight: max(4, CGFloat(peak) * 22))
+                    }
+                  }
+                  .frame(height: 22)
+                  Slider(
+                    value: Binding(
+                      get: { playbackFraction },
+                      set: { newVal in
+                        playbackFraction = newVal
+                        library.seek(to: newVal)
+                      }),
+                    in: 0...1)
+                }
+              }
             }
           }
         }
@@ -224,7 +282,46 @@ import YapperCore
         }
         .onAppear { update() }
         .onDisappear { library.stop() }
+        .task(id: library.playingID) {
+          guard library.playingID != nil else {
+            playbackPeaks = []
+            playbackFraction = 0
+            return
+          }
+          while !Task.isCancelled, library.playingID != nil {
+            if let player = library.player, player.duration > 0 {
+              playbackFraction = min(max(player.currentTime / player.duration, 0), 1)
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+          }
+        }
       }
+    }
+  }
+
+  private struct CSVTokenField: View {
+    let title: String
+    @Binding var values: [String]
+    let limit: Int
+    @State private var text = ""
+    @State private var loaded = false
+
+    var body: some View {
+      TextField(title, text: $text)
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .onAppear {
+          guard !loaded else { return }
+          loaded = true
+          text = values.joined(separator: ", ")
+        }
+        .onChange(of: text) { _, newValue in
+          values = Array(
+            newValue.split(separator: ",")
+              .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+              .filter { !$0.isEmpty }
+              .prefix(limit))
+        }
     }
   }
 
@@ -252,6 +349,32 @@ import YapperCore
                 TextField("Name", text: $preset.name).accessibilityIdentifier("presetName")
                 TextField("Instructions", text: $preset.instruction, axis: .vertical).lineLimit(
                   2...6)
+                CSVTokenField(
+                  title: "Languages override (e.g. nb-NO, en-US)",
+                  values: $preset.languagesOverride,
+                  limit: 2)
+                Picker(
+                  "Cleanup",
+                  selection: Binding(
+                    get: {
+                      switch preset.enableCleanupOverride {
+                      case false: 1
+                      case true: 2
+                      default: 0
+                      }
+                    },
+                    set: { choice in
+                      switch choice {
+                      case 1: preset.enableCleanupOverride = false
+                      case 2: preset.enableCleanupOverride = true
+                      default: preset.enableCleanupOverride = nil
+                      }
+                    })
+                ) {
+                  Text("Follow instructions").tag(0)
+                  Text("Skip cleanup").tag(1)
+                  Text("Use if enabled in Settings").tag(2)
+                }
                 Button("Remove", role: .destructive) {
                   let id = preset.id
                   if style.active == id { style.active = nil }

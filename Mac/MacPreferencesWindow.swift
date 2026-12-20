@@ -26,6 +26,7 @@
     private var panelStyle: MacPanelStyle
     private var alwaysShowMini: Bool
     private var clickMenuBarToRecord: Bool
+    private var duckOtherAudio: Bool
     private var launchAtLogin: Bool
     private var meetingMode: MacMeetingSession.Mode
     private var meetingVoices = MacMeetingSession.identifyVoices
@@ -78,6 +79,8 @@
     private let clickMenuBarCheck = NSButton(
       checkboxWithTitle: "Click menu bar icon to record (right-click for menu)", target: nil,
       action: nil)
+    private let duckAudioCheck = NSButton(
+      checkboxWithTitle: "Lower other audio while dictating", target: nil, action: nil)
     private let pasteCheck = NSButton(
       checkboxWithTitle: "Allow automatic paste", target: nil, action: nil)
     private let soundCheck = NSButton(
@@ -204,6 +207,7 @@
       self.panelStyle = MacAccess.panelStyle
       self.alwaysShowMini = MacAccess.alwaysShowMiniCapsule
       self.clickMenuBarToRecord = MacAccess.clickMenuBarToRecord
+      self.duckOtherAudio = MacAccess.mediaDuckingMode != .off
       self.launchAtLogin = MacAccess.launchAtLogin
       self.meetingMode = MacMeetingSession.mode
       self.meetingSummary = UserDefaults.standard.bool(forKey: MacMeetingSession.summaryKey)
@@ -411,6 +415,14 @@
       stack.addArrangedSubview(
         makeMacLabel(
           "Keeps your voice and reduces background sound on this Mac before dictation is transcribed, using Apple’s sound isolation. It does not change where audio goes and is separate from the Mic Mode that macOS offers during calls. Meeting recordings keep the unprocessed microphone.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+
+      duckAudioCheck.target = self
+      duckAudioCheck.action = #selector(checkboxChanged)
+      stack.addArrangedSubview(duckAudioCheck)
+      stack.addArrangedSubview(
+        makeMacLabel(
+          "Lowers system output volume during dictation and restores it afterwards unless you change volume yourself. Meetings are unaffected.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
       addSeparator(to: stack)
@@ -869,6 +881,7 @@
       appContextCheck.state = options.appContext ? .on : .off
       appContextCheck.isEnabled = options.polish
       isolationCheck.state = options.voiceIsolation ? .on : .off
+      duckAudioCheck.state = duckOtherAudio ? .on : .off
 
       baseContainer.isHidden = !usesOther
       if baseField.stringValue != options.base { baseField.stringValue = options.base }
@@ -1016,6 +1029,7 @@
     @objc private func checkboxChanged() {
       alwaysShowMini = alwaysShowMiniCheck.state == .on
       clickMenuBarToRecord = clickMenuBarCheck.state == .on
+      duckOtherAudio = duckAudioCheck.state == .on
       pasteFallback = pasteCheck.state == .on
       playSoundEffects = soundCheck.state == .on
       launchAtLogin = launchCheck.state == .on
@@ -1482,6 +1496,7 @@
         let oldAlwaysMini = UserDefaults.standard.bool(forKey: MacPanelStyle.alwaysShowMiniKey)
         let oldClickMenuBar = UserDefaults.standard.bool(
           forKey: MacPanelStyle.clickMenuBarToRecordKey)
+        let oldDuckMode = UserDefaults.standard.string(forKey: MacAccess.mediaDuckingKey)
         let oldMeetingMode = MacMeetingSession.mode
         let oldMeetingVoices = MacMeetingSession.identifyVoices
         let oldMeetingSummary = UserDefaults.standard.bool(forKey: MacMeetingSession.summaryKey)
@@ -1525,6 +1540,9 @@
           UserDefaults.standard.set(self.alwaysShowMini, forKey: MacPanelStyle.alwaysShowMiniKey)
           UserDefaults.standard.set(
             self.clickMenuBarToRecord, forKey: MacPanelStyle.clickMenuBarToRecordKey)
+          UserDefaults.standard.set(
+            (self.duckOtherAudio ? MediaDuckingMode.lowerVolume : .off).rawValue,
+            forKey: MacAccess.mediaDuckingKey)
           MacMeetingSession.mode = self.meetingMode
           UserDefaults.standard.set(self.meetingVoices, forKey: MacMeetingSession.voicesKey)
           UserDefaults.standard.set(self.meetingSummary, forKey: MacMeetingSession.summaryKey)
@@ -1535,6 +1553,7 @@
           UserDefaults.standard.set(oldPanelStyle, forKey: MacPanelStyle.storageKey)
           UserDefaults.standard.set(oldAlwaysMini, forKey: MacPanelStyle.alwaysShowMiniKey)
           UserDefaults.standard.set(oldClickMenuBar, forKey: MacPanelStyle.clickMenuBarToRecordKey)
+          UserDefaults.standard.set(oldDuckMode, forKey: MacAccess.mediaDuckingKey)
           MacMeetingSession.mode = oldMeetingMode
           UserDefaults.standard.set(oldMeetingVoices, forKey: MacMeetingSession.voicesKey)
           UserDefaults.standard.set(oldMeetingSummary, forKey: MacMeetingSession.summaryKey)

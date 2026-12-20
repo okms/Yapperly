@@ -2,6 +2,8 @@
   import AppKit
   import AudioToolbox
   import Carbon
+  import CoreAudio
+  import IOKit
   import QuartzCore
   import ServiceManagement
   import YapperCore
@@ -103,6 +105,21 @@
     }
     static var clickMenuBarToRecord: Bool {
       UserDefaults.standard.bool(forKey: MacPanelStyle.clickMenuBarToRecordKey)
+    }
+    static let mediaDuckingKey = "mediaDuckingMode"
+    static var mediaDuckingMode: MediaDuckingMode {
+      MediaDuckingMode(rawValue: UserDefaults.standard.string(forKey: mediaDuckingKey) ?? "")
+        ?? .off
+    }
+    static var isLidClosed: Bool {
+      let service = IOServiceGetMatchingService(
+        kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+      guard service != 0 else { return false }
+      defer { IOObjectRelease(service) }
+      guard let prop = IORegistryEntryCreateCFProperty(
+        service, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0
+      ) else { return false }
+      return (prop.takeRetainedValue() as? Bool) ?? false
     }
     static var activeKeycapLabel: String {
       (selected ?? DictationKey(rawValue: UserDefaults.standard.string(forKey: "dictationKey") ?? "")
@@ -475,6 +492,88 @@
     }
   }
 
+  /// Lowers system output volume while dictating when opted in, restoring it cleanly afterwards
+  /// unless the user adjusted system volume in the meantime. Uses public CoreAudio APIs only.
+  @MainActor
+  final class MacMediaDucker {
+    static let shared = MacMediaDucker()
+    private var savedDevice: AudioDeviceID?
+    private var originalVolume: Float?
+    private var duckedVolume: Float?
+
+    private init() {}
+
+    private func defaultOutputDevice() -> AudioDeviceID? {
+      var address = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain)
+      var device = AudioDeviceID(0)
+      var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+      guard AudioObjectGetPropertyData(
+        AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device
+      ) == noErr, device != kAudioObjectUnknown else {
+        return nil
+      }
+      return device
+    }
+
+    private func volumeAddress() -> AudioObjectPropertyAddress {
+      AudioObjectPropertyAddress(
+        mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+        mScope: kAudioDevicePropertyScopeOutput,
+        mElement: kAudioObjectPropertyElementMain)
+    }
+
+    private func readVolume(on device: AudioDeviceID) -> Float? {
+      var address = volumeAddress()
+      guard AudioObjectHasProperty(device, &address) else { return nil }
+      var value: Float32 = 0
+      var size = UInt32(MemoryLayout<Float32>.size)
+      guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr else {
+        return nil
+      }
+      return value
+    }
+
+    @discardableResult
+    private func writeVolume(_ value: Float, on device: AudioDeviceID) -> Bool {
+      var address = volumeAddress()
+      var settable: DarwinBoolean = false
+      guard AudioObjectIsPropertySettable(device, &address, &settable) == noErr, settable.boolValue
+      else { return false }
+      var scalar = Float32(value)
+      return AudioObjectSetPropertyData(
+        device, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &scalar) == noErr
+    }
+
+    func duckIfEnabled() {
+      let mode = MacAccess.mediaDuckingMode
+      guard mode != .off, savedDevice == nil,
+        let device = defaultOutputDevice(),
+        let current = readVolume(on: device),
+        let target = MediaDuckingCalculator.targetVolume(current: current, mode: mode)
+      else { return }
+      if writeVolume(target, on: device) {
+        savedDevice = device
+        originalVolume = current
+        duckedVolume = target
+      }
+    }
+
+    func restoreIfDucked() {
+      guard let device = savedDevice, let original = originalVolume, let expected = duckedVolume
+      else { return }
+      savedDevice = nil
+      originalVolume = nil
+      duckedVolume = nil
+      guard let current = readVolume(on: device),
+        MediaDuckingCalculator.shouldRestore(current: current, expectedDucked: expected)
+      else { return }
+      _ = writeVolume(original, on: device)
+    }
+  }
+
   private struct SendableAXElement: @unchecked Sendable {
     let element: AXUIElement
   }
@@ -503,6 +602,7 @@
 
     let bundleID: String?
     let appName: String?
+    let urlHost: String?
     private let bundlesElectron: Bool
     private let isPasteableRole: Bool
     private let pid: pid_t?
@@ -517,7 +617,7 @@
     private var insertionAttempted = false
 
     // A shortcut with no external target still needs a panel and clipboard delivery.
-    init(board: NSPasteboard = .general, captureContext: Bool = false) {
+    init(board: NSPasteboard = .general, captureContext: Bool = false, captureURLHost: Bool = false) {
       self.board = board
       let front = NSWorkspace.shared.frontmostApplication
       let app = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
@@ -540,6 +640,11 @@
       bundleID = app?.bundleIdentifier
       appName = app?.localizedName
       pid = app?.processIdentifier
+      if captureURLHost, let pid {
+        urlHost = Self.readWindowURLHost(pid: pid)
+      } else {
+        urlHost = nil
+      }
       if let pid, let focus = Self.focused(pid) {
         let snapshot = Self.readInitial(of: focus)
         if !snapshot.isSecure {
@@ -614,6 +719,25 @@
       guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success
       else { return nil }
       return value
+    }
+
+    private static func readWindowURLHost(pid: pid_t) -> String? {
+      guard AXIsProcessTrusted() else { return nil }
+      let app = AXUIElementCreateApplication(pid)
+      AXUIElementSetMessagingTimeout(app, 0.15)
+      guard let rawWindow = attribute(kAXFocusedWindowAttribute, of: app),
+        CFGetTypeID(rawWindow) == AXUIElementGetTypeID()
+      else { return nil }
+      let window = rawWindow as! AXUIElement
+      AXUIElementSetMessagingTimeout(window, 0.15)
+      for attr in [kAXDocumentAttribute, "AXURL"] {
+        if let raw = attribute(attr, of: window) {
+          if let str = raw as? String, let host = ModeMatcher.normalizedHost(str) { return host }
+          if let url = raw as? URL, let host = url.host,
+            let normalized = ModeMatcher.normalizedHost(host) { return normalized }
+        }
+      }
+      return nil
     }
 
     private static func focused(_ pid: pid_t) -> AXUIElement? {
@@ -1916,6 +2040,37 @@
       modelMenuItem.submenu = modelSubmenu
       menu.addItem(modelMenuItem)
 
+      // Writing mode switcher (idle only)
+      if !recorder.style.presets.isEmpty {
+        let modeMenuItem = NSMenuItem(title: "Writing mode", action: nil, keyEquivalent: "")
+        let modeSubmenu = NSMenu()
+        modeSubmenu.autoenablesItems = false
+        let defaultItem = NSMenuItem(
+          title: "Provider settings", action: #selector(contextSelectMode(_:)), keyEquivalent: "")
+        defaultItem.target = self
+        defaultItem.representedObject = nil
+        defaultItem.state = recorder.style.active == nil ? .on : .off
+        defaultItem.isEnabled = canConfigure
+        modeSubmenu.addItem(defaultItem)
+        for preset in recorder.style.presets {
+          let item = NSMenuItem(
+            title: preset.name, action: #selector(contextSelectMode(_:)), keyEquivalent: "")
+          item.target = self
+          item.representedObject = preset.id
+          item.state = recorder.style.active == preset.id ? .on : .off
+          item.isEnabled = canConfigure
+          modeSubmenu.addItem(item)
+        }
+        modeSubmenu.addItem(.separator())
+        let nextItem = NSMenuItem(
+          title: "Next mode", action: #selector(contextCycleMode), keyEquivalent: "")
+        nextItem.target = self
+        nextItem.isEnabled = canConfigure
+        modeSubmenu.addItem(nextItem)
+        modeMenuItem.submenu = modeSubmenu
+        menu.addItem(modeMenuItem)
+      }
+
       // Microphone switcher
       let micMenuItem = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
       micMenuItem.submenu = buildMicSubmenu()
@@ -2019,6 +2174,30 @@
         let validated = try recorder.options.selectingMacDictation(
           choice, phase: recorder.flow.phase, hasKey: Vault.contains)
         try recorder.save(validated)
+      } catch {
+        recorder.notice = error.localizedDescription
+      }
+    }
+
+    @objc private func contextSelectMode(_ sender: NSMenuItem) {
+      guard canConfigure else { return }
+      var updated = recorder.style
+      updated.active = sender.representedObject as? UUID
+      do {
+        try recorder.saveStyle(updated)
+      } catch {
+        recorder.notice = error.localizedDescription
+      }
+    }
+
+    @objc private func contextCycleMode() {
+      guard canConfigure,
+        let next = ModeCycler.next(in: recorder.style.presets, after: recorder.style.active)
+      else { return }
+      var updated = recorder.style
+      updated.active = next.id
+      do {
+        try recorder.saveStyle(updated)
       } catch {
         recorder.notice = error.localizedDescription
       }

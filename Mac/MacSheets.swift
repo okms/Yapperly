@@ -495,6 +495,7 @@
 
     private let retentionPopup = NSPopUpButton()
     private let statsLabel = makeMacLabel("", font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor, wrapping: true)
+    private let exportButton = NSButton(title: "Export ▾", target: nil, action: nil)
     private let deleteAllButton = NSButton(title: "Delete all history", target: nil, action: nil)
     private let messageLabel = makeMacLabel("", font: .systemFont(ofSize: 12), color: .systemOrange, wrapping: true)
     private let searchField = NSSearchField()
@@ -562,9 +563,16 @@
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
       top.addArrangedSubview(statsLabel)
+      let historyActions = NSStackView()
+      historyActions.orientation = .horizontal
+      historyActions.spacing = 8
+      exportButton.target = self
+      exportButton.action = #selector(exportMenuClicked(_:))
       deleteAllButton.target = self
       deleteAllButton.action = #selector(confirmEraseAll)
-      top.addArrangedSubview(deleteAllButton)
+      historyActions.addArrangedSubview(exportButton)
+      historyActions.addArrangedSubview(deleteAllButton)
+      top.addArrangedSubview(historyActions)
       top.addArrangedSubview(messageLabel)
 
       searchField.placeholderString = "Search history"
@@ -639,6 +647,7 @@
     private func renderList() {
       statsLabel.stringValue = DictationStats.compute(from: items).summaryLine
       statsLabel.isHidden = items.isEmpty
+      exportButton.isHidden = items.isEmpty
       deleteAllButton.isHidden = items.isEmpty
       messageLabel.stringValue = message
       messageLabel.isHidden = message.isEmpty
@@ -768,6 +777,51 @@
 
     @objc private func stopPlayback() { recorder.library.stop() }
 
+    @objc private func exportMenuClicked(_ sender: NSButton) {
+      guard !items.isEmpty else { return }
+      let menu = NSMenu()
+      let md = NSMenuItem(title: "Export Markdown (.md)…", action: #selector(exportMarkdown), keyEquivalent: "")
+      md.target = self
+      menu.addItem(md)
+      let jsonl = NSMenuItem(title: "Export JSONL (.jsonl)…", action: #selector(exportJSONL), keyEquivalent: "")
+      jsonl.target = self
+      menu.addItem(jsonl)
+      menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc private func exportMarkdown() {
+      saveExport(
+        content: HistoryExport.markdown(items),
+        suggestedName: "Yapperly-History.md",
+        allowedType: .plainText)
+    }
+
+    @objc private func exportJSONL() {
+      do {
+        saveExport(
+          content: try HistoryExport.jsonl(items),
+          suggestedName: "Yapperly-History.jsonl",
+          allowedType: .json)
+      } catch {
+        message = error.localizedDescription
+        renderList()
+      }
+    }
+
+    private func saveExport(content: String, suggestedName: String, allowedType: UTType) {
+      let panel = NSSavePanel()
+      panel.nameFieldStringValue = suggestedName
+      panel.allowedContentTypes = [allowedType]
+      guard panel.runModal() == .OK, let url = panel.url else { return }
+      do {
+        try Data(content.utf8).write(to: url, options: [.atomic])
+        message = ""
+      } catch {
+        message = error.localizedDescription
+      }
+      renderList()
+    }
+
     private struct ReprocessChoice {
       let item: Take
       let presetID: UUID?
@@ -896,6 +950,9 @@
       let nameField: NSTextField
       let instructionView: NSTextView
       let bundleField: NSTextField
+      let domainsField: NSTextField
+      let languagesField: NSTextField
+      let cleanupPopup: NSPopUpButton
     }
     private var presetEditors: [PresetEditors] = []
 
@@ -1100,11 +1157,23 @@
     }
 
     private func syncEditorsIntoStyle() {
+      func splitCSV(_ raw: String) -> [String] {
+        raw.split(separator: ",")
+          .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+          .filter { !$0.isEmpty }
+      }
       for editor in presetEditors {
         if let idx = style.presets.firstIndex(where: { $0.id == editor.id }) {
           style.presets[idx].name = editor.nameField.stringValue
           style.presets[idx].instruction = editor.instructionView.string
-          style.presets[idx].bundleID = editor.bundleField.stringValue
+          style.presets[idx].bundleIDs = splitCSV(editor.bundleField.stringValue)
+          style.presets[idx].urlDomains = splitCSV(editor.domainsField.stringValue)
+          style.presets[idx].languagesOverride = Array(splitCSV(editor.languagesField.stringValue).prefix(2))
+          switch editor.cleanupPopup.indexOfSelectedItem {
+          case 1: style.presets[idx].enableCleanupOverride = false
+          case 2: style.presets[idx].enableCleanupOverride = true
+          default: style.presets[idx].enableCleanupOverride = nil
+          }
         }
       }
       for editor in modelInstructionEditors {
@@ -1198,19 +1267,46 @@
         let (instScroll, instView) = makeLeanTextView(font: .systemFont(ofSize: 12))
         instView.string = preset.instruction
 
-        let bundleField = NSTextField(string: preset.bundleID)
-        bundleField.placeholderString = "Use in app (optional bundle ID)"
+        let bundleField = NSTextField(string: preset.bundleIDs.joined(separator: ", "))
+        bundleField.placeholderString = "Apps (optional comma-separated bundle IDs)"
         bundleField.translatesAutoresizingMaskIntoConstraints = false
+
+        let domainsField = NSTextField(string: preset.urlDomains.joined(separator: ", "))
+        domainsField.placeholderString = "Browser domains (e.g. github.com, mail.google.com)"
+        domainsField.translatesAutoresizingMaskIntoConstraints = false
+
+        let languagesField = NSTextField(string: preset.languagesOverride.joined(separator: ", "))
+        languagesField.placeholderString = "Language override (optional, e.g. nb-NO, en-US)"
+        languagesField.translatesAutoresizingMaskIntoConstraints = false
+
+        let cleanupPopup = NSPopUpButton()
+        cleanupPopup.controlSize = .small
+        cleanupPopup.addItems(withTitles: [
+          "Cleanup: Follow instructions",
+          "Cleanup: Skip cleanup",
+          "Cleanup: Use if enabled in Settings",
+        ])
+        switch preset.enableCleanupOverride {
+        case false: cleanupPopup.selectItem(at: 1)
+        case true: cleanupPopup.selectItem(at: 2)
+        default: cleanupPopup.selectItem(at: 0)
+        }
 
         let removeBtn = NSButton(
           title: "Remove", target: self, action: #selector(removePreset(_:)))
         removeBtn.tag = idx
         removeBtn.controlSize = .small
 
+        let footerRow = NSStackView(views: [cleanupPopup, NSView(), removeBtn])
+        footerRow.orientation = .horizontal
+        footerRow.translatesAutoresizingMaskIntoConstraints = false
+
         inner.addArrangedSubview(nameField)
         inner.addArrangedSubview(instScroll)
         inner.addArrangedSubview(bundleField)
-        inner.addArrangedSubview(removeBtn)
+        inner.addArrangedSubview(domainsField)
+        inner.addArrangedSubview(languagesField)
+        inner.addArrangedSubview(footerRow)
 
         box.contentView = inner
         NSLayoutConstraint.activate([
@@ -1222,13 +1318,18 @@
           instScroll.widthAnchor.constraint(equalTo: inner.widthAnchor),
           instScroll.heightAnchor.constraint(equalToConstant: 56),
           bundleField.widthAnchor.constraint(equalTo: inner.widthAnchor),
+          domainsField.widthAnchor.constraint(equalTo: inner.widthAnchor),
+          languagesField.widthAnchor.constraint(equalTo: inner.widthAnchor),
+          footerRow.widthAnchor.constraint(equalTo: inner.widthAnchor),
         ])
         presetsStack.addArrangedSubview(box)
         box.widthAnchor.constraint(equalTo: presetsStack.widthAnchor).isActive = true
 
         presetEditors.append(
           PresetEditors(
-            id: preset.id, nameField: nameField, instructionView: instView, bundleField: bundleField)
+            id: preset.id, nameField: nameField, instructionView: instView,
+            bundleField: bundleField, domainsField: domainsField,
+            languagesField: languagesField, cleanupPopup: cleanupPopup)
         )
       }
     }
