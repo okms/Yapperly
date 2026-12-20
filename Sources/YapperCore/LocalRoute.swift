@@ -64,8 +64,6 @@ extension Options {
     return ProviderContextSupport(
       level: .unused,
       badge: "Cursor context: not used by this model",
-      summary:
-        "A downloaded model takes no hints, so cursor context changes nothing for speech. Nothing is uploaded."
-    )
+      summary: "A downloaded model takes no hints, so cursor context changes nothing for speech.")
   }
 }

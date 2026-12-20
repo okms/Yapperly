@@ -130,7 +130,7 @@ import Testing
   #expect(options.cursorContextSupport.badge == "Cursor context: not used by this model")
   #expect(
     options.cursorContextSupport.summary
-      == "A downloaded model takes no hints, so cursor context changes nothing for speech. Nothing is uploaded.")
+      == "A downloaded model takes no hints, so cursor context changes nothing for speech.")
 
   options.route = .openAIBatch
   #expect(options.cursorContextSupport == Route.openAIBatch.cursorContextSupport)

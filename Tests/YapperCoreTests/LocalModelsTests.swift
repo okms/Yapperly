@@ -330,3 +330,16 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
   #expect(throws: (any Error).self) { try store.place(download, as: file, of: model) }
   #expect(!FileManager.default.fileExists(atPath: download.path))
 }
+
+/// CC BY 4.0 asks for the creator of the work and of the work it was adapted from.
+@Test func localModelCreditsNameTheUpstreamModel() {
+  #expect(
+    LocalModels.model("klang-pianissimo-no")?.credit
+      == "Pianissimo Norwegian by Klang, fine-tuned from Parakeet TDT 0.6b v3 by NVIDIA, licensed CC BY 4.0.")
+  #expect(
+    LocalModels.model("klang-pianissimo-da")?.credit
+      == "Pianissimo Danish by Klang, fine-tuned from Parakeet TDT 0.6b v3 by NVIDIA, licensed CC BY 4.0.")
+  #expect(
+    LocalModels.model("parakeet-tdt-v3")?.credit
+      == "Parakeet v3 by NVIDIA, Core ML conversion by FluidInference, licensed CC BY 4.0.")
+}

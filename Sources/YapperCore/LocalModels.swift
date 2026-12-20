@@ -63,6 +63,8 @@ public struct LocalModel: Sendable, Equatable, Identifiable {
     self.summary = summary
   }
 
+  /// The attribution line the settings screens show.
+  public var credit: String { "\(title) by \(creator), licensed \(license)." }
   /// Sum of `files` sizes.
   public var bytes: Int64 { files.reduce(0) { $0 + $1.bytes } }
   /// https://huggingface.co/<repository>/resolve/<revision>/<path>, with each path component percent-encoded.
@@ -93,7 +95,7 @@ public enum LocalModels {
       repository: "KlangAI/pianissimo-no-coreml",
       revision: "d93fe7c49d87ab03355507324a58118990a025a3",
       files: pianissimoNorwegianFiles,
-      creator: "Klang",
+      creator: "Klang, fine-tuned from Parakeet TDT 0.6b v3 by NVIDIA",
       license: "CC BY 4.0",
       licenseURL: URL(string: "https://creativecommons.org/licenses/by/4.0/")!,
       sourceURL: URL(string: "https://huggingface.co/KlangAI/pianissimo-no-coreml")!,
@@ -108,7 +110,7 @@ public enum LocalModels {
       repository: "KlangAI/pianissimo-da-coreml",
       revision: "9e6213c13d3a91b87f8e4a2310ac77bec45e54ef",
       files: pianissimoDanishFiles,
-      creator: "Klang",
+      creator: "Klang, fine-tuned from Parakeet TDT 0.6b v3 by NVIDIA",
       license: "CC BY 4.0",
       licenseURL: URL(string: "https://creativecommons.org/licenses/by/4.0/")!,
       sourceURL: URL(string: "https://huggingface.co/KlangAI/pianissimo-da-coreml")!,

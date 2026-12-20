@@ -376,3 +376,12 @@ private final class StubURLProtocol: URLProtocol {
     Issue.record("Unexpected error: \(error)")
   }
 }
+
+#if canImport(Darwin)
+  /// Offline, a download must fail with the system's message instead of sitting at 0 %.
+  @Test func localModelDownloadDoesNotWaitForAConnection() {
+    let configuration = LocalModelDownloader.downloadConfiguration()
+    #expect(configuration.waitsForConnectivity == false)
+    #expect(configuration.allowsExpensiveNetworkAccess)
+  }
+#endif

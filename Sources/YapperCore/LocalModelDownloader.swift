@@ -103,14 +103,15 @@ public struct LocalModelDownloader: Sendable {
     }
   }
 
-  private static func downloadConfiguration() -> URLSessionConfiguration {
+  static func downloadConfiguration() -> URLSessionConfiguration {
     let configuration = URLSessionConfiguration.default
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     configuration.urlCache = nil
     configuration.timeoutIntervalForRequest = 60
     configuration.timeoutIntervalForResource = 6 * 60 * 60
     #if canImport(Darwin)
-      configuration.waitsForConnectivity = true
+      // Offline, fail with the system's message. Waiting would sit at 0 % for hours.
+      configuration.waitsForConnectivity = false
       configuration.allowsExpensiveNetworkAccess = true
     #endif
     return configuration
