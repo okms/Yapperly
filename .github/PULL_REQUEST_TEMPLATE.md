@@ -2,6 +2,8 @@
 
 ## Verification
 
+Keep this PR in draft until independent review passes on the final commit. Mark it ready to start `checks`. Return to draft before pushing fixes and mark ready again after review.
+
 ## Before merge
 
 - [ ] One feature or bugfix, with nothing unrelated

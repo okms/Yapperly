@@ -3,7 +3,8 @@ name: PR checks
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened]
+    # Only the deliberate draft → ready transition submits a candidate.
+    types: [ready_for_review]
 permissions:
   contents: read
 concurrency:
@@ -67,7 +68,8 @@ jobs:
       - shell: bash
         env:
           SCOPE: ${{ needs.scope.result }}
+          APPLE: ${{ needs.scope.outputs.apple }}
           VERIFY: ${{ needs.verify.result }}
         run: |
-          echo "scope=$SCOPE verify=$VERIFY"
-          [[ "$SCOPE" == success && ( "$VERIFY" == success || "$VERIFY" == skipped ) ]]
+          echo "scope=$SCOPE apple=$APPLE verify=$VERIFY"
+          [[ "$SCOPE" == success && ( "$APPLE:$VERIFY" == true:success || "$APPLE:$VERIFY" == false:skipped ) ]]
