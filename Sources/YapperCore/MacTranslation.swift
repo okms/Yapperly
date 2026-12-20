@@ -43,3 +43,52 @@ public struct MacTranslationPair: Sendable, Equatable {
   }
   public func matches(_ text: String) -> Bool { text == activeText }
 }
+
+/// The Mac's last translation swap, whether it replaced text in a field or only updated the clipboard.
+public struct MacCursorSwap: Sendable, Equatable {
+  public private(set) var pair: MacTranslationPair
+  public private(set) var insertedInField: Bool
+
+  public init(pair: MacTranslationPair, insertedInField: Bool) {
+    self.pair = pair
+    self.insertedInField = insertedInField
+  }
+
+  public var swapButtonTitle: String { pair.toggleTitle }
+
+  public var toastStatus: String {
+    if insertedInField {
+      return pair.showingTranslation
+        ? "Translated to \(pair.target.name)" : "Restored original"
+    }
+    return pair.showingTranslation
+      ? "Copied \(pair.target.name) · ⌘V to paste" : "Copied original · ⌘V to paste"
+  }
+
+  public func replacementRange(in state: CursorState, textBeforeCaret: String?) -> NSRange? {
+    guard insertedInField,
+      let range = state.transcriptRange(for: pair.activeText),
+      textBeforeCaret == pair.activeText
+    else { return nil }
+    return range
+  }
+
+  public mutating func applySwap(replacedInField: Bool) -> String {
+    let next = pair.toggle()
+    insertedInField = replacedInField
+    return next
+  }
+}
+
+extension Options {
+  public func selectingMacTranslationTarget(
+    _ target: TranslationTarget, phase: Flow.Phase
+  ) throws -> Options {
+    guard phase == .idle else {
+      throw Problem("Finish dictation before changing the translation language.")
+    }
+    var updated = self
+    updated.translationTarget = target
+    return updated
+  }
+}

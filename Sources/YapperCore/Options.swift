@@ -56,6 +56,22 @@ public enum TranslationTarget: String, Codable, Sendable, CaseIterable {
     }
   }
 
+  /// Two-letter code for compact translation controls.
+  public var shortCode: String {
+    switch self {
+    case .english: "EN"
+    case .norwegian: "NO"
+    case .swedish: "SV"
+    case .danish: "DA"
+    case .german: "DE"
+    case .french: "FR"
+    case .spanish: "ES"
+    }
+  }
+
+  /// Compact label for the Mac panel and the Studio finish-and-translate pill.
+  public var compactLabel: String { "→ " + shortCode }
+
   var promptName: String { self == .norwegian ? "Norwegian Bokmål" : name }
 }
 

@@ -300,6 +300,125 @@ import Testing
   #endif
 }
 
+@Test func translationTargetCompactLabels() {
+  let expected: [(TranslationTarget, String, String)] = [
+    (.english, "EN", "→ EN"),
+    (.norwegian, "NO", "→ NO"),
+    (.swedish, "SV", "→ SV"),
+    (.danish, "DA", "→ DA"),
+    (.german, "DE", "→ DE"),
+    (.french, "FR", "→ FR"),
+    (.spanish, "ES", "→ ES"),
+  ]
+  #expect(expected.count == TranslationTarget.allCases.count)
+  for (target, shortCode, compactLabel) in expected {
+    #expect(target.shortCode == shortCode)
+    #expect(target.compactLabel == compactLabel)
+  }
+}
+
+@Test func cursorSwapStatusTracksFieldInsertionAndToggle() throws {
+  let pair = try #require(
+    MacTranslationPair(original: "Hei der", translated: "Hi there", target: .english))
+
+  let inserted = MacCursorSwap(pair: pair, insertedInField: true)
+  #expect(inserted.swapButtonTitle == "Original")
+  #expect(inserted.toastStatus == "Translated to English")
+
+  let copied = MacCursorSwap(pair: pair, insertedInField: false)
+  #expect(copied.swapButtonTitle == "Original")
+  #expect(copied.toastStatus == "Copied English · ⌘V to paste")
+}
+
+@Test func cursorSwapTogglesBackAndForthInField() throws {
+  let pair = try #require(
+    MacTranslationPair(original: "Hei der", translated: "Hi there", target: .english))
+  var swap = MacCursorSwap(pair: pair, insertedInField: true)
+
+  #expect(swap.applySwap(replacedInField: true) == "Hei der")
+  #expect(swap.pair.showingTranslation == false)
+  #expect(swap.insertedInField)
+  #expect(swap.swapButtonTitle == "English")
+  #expect(swap.toastStatus == "Restored original")
+
+  #expect(swap.applySwap(replacedInField: true) == "Hi there")
+  #expect(swap.pair.showingTranslation)
+  #expect(swap.insertedInField)
+  #expect(swap.swapButtonTitle == "Original")
+  #expect(swap.toastStatus == "Translated to English")
+}
+
+@Test func cursorSwapTransitionsToClipboardOnly() throws {
+  let pair = try #require(
+    MacTranslationPair(original: "Hei der", translated: "Hi there", target: .english))
+  var swap = MacCursorSwap(pair: pair, insertedInField: true)
+
+  #expect(swap.applySwap(replacedInField: false) == "Hei der")
+  #expect(!swap.insertedInField)
+  #expect(swap.swapButtonTitle == "English")
+  #expect(swap.toastStatus == "Copied original · ⌘V to paste")
+
+  #expect(swap.applySwap(replacedInField: false) == "Hi there")
+  #expect(!swap.insertedInField)
+  #expect(swap.swapButtonTitle == "Original")
+  #expect(swap.toastStatus == "Copied English · ⌘V to paste")
+
+  var copied = MacCursorSwap(pair: pair, insertedInField: false)
+  #expect(copied.applySwap(replacedInField: false) == "Hei der")
+  #expect(copied.toastStatus == "Copied original · ⌘V to paste")
+}
+
+@Test func cursorSwapReplacementRangeRequiresFieldInsertionAndMatchingCaret() throws {
+  let pair = try #require(
+    MacTranslationPair(original: "Hei der", translated: "Hi there", target: .english))
+  let swap = MacCursorSwap(pair: pair, insertedInField: true)
+  let atEnd = CursorState(selection: NSRange(location: 8, length: 0), count: 8)
+
+  #expect(
+    swap.replacementRange(in: atEnd, textBeforeCaret: "Hi there")
+      == NSRange(location: 0, length: 8))
+
+  let caretMoved = CursorState(selection: NSRange(location: 3, length: 0), count: 8)
+  #expect(swap.replacementRange(in: caretMoved, textBeforeCaret: "Hi there") == nil)
+
+  let selection = CursorState(selection: NSRange(location: 2, length: 4), count: 8)
+  #expect(swap.replacementRange(in: selection, textBeforeCaret: "Hi there") == nil)
+
+  #expect(swap.replacementRange(in: atEnd, textBeforeCaret: "Hi there!") == nil)
+  #expect(swap.replacementRange(in: atEnd, textBeforeCaret: nil) == nil)
+  #expect(swap.replacementRange(in: atEnd, textBeforeCaret: "Hei der") == nil)
+
+  let copied = MacCursorSwap(pair: pair, insertedInField: false)
+  #expect(copied.replacementRange(in: atEnd, textBeforeCaret: "Hi there") == nil)
+
+  var restored = swap
+  #expect(restored.applySwap(replacedInField: true) == "Hei der")
+  #expect(
+    restored.replacementRange(
+      in: CursorState(selection: NSRange(location: 7, length: 0), count: 7),
+      textBeforeCaret: "Hei der") == NSRange(location: 0, length: 7))
+}
+
+@Test func selectingMacTranslationTargetOnlyWhileIdle() throws {
+  var options = Options()
+  options.translate = true
+  options.translationTarget = .english
+
+  let updated = try options.selectingMacTranslationTarget(.german, phase: .idle)
+  #expect(updated.translationTarget == .german)
+  #expect(updated.translate)
+  #expect(options.translationTarget == .english)
+
+  let busyPhases: [Flow.Phase] = [
+    .preparing, .recording, .finishing, .translating, .delivering,
+  ]
+  for phase in busyPhases {
+    #expect(throws: Problem.self) {
+      try options.selectingMacTranslationTarget(.german, phase: phase)
+    }
+  }
+}
+
 private func translationSystemMessage(_ request: URLRequest) throws -> String {
   let body = try #require(request.httpBody)
   let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
