@@ -56,5 +56,23 @@ import Testing
         let config = OfflineTransform.Config(spokenFormatting: true, selfCorrections: true)
         #expect(OfflineTransform.apply("Meet at three no wait four period", config: config) == "Meet at four.")
         #expect(OfflineTransform.apply("Wrong thing scratch that hello period world", config: config) == "Hello. World")
+        #expect(OfflineTransform.apply("first new line bullet point apple", config: config) == "First\n- Apple")
+        #expect(OfflineTransform.apply("That's what I mean. Meet at three, I mean four.", config: config) == "That's what I mean. Meet at four.")
+        #expect(OfflineTransform.apply("iPhone is ready", config: config) == "iPhone is ready")
+        #expect(OfflineTransform.apply("  - indented item", config: config) == "  - Indented item")
+    }
+
+    @Test func studioStyleLegacyJSONDefaultsOfflineTogglesOffAndOmitsFalseKeys() throws {
+        let legacyJSON = #"{"presets":[],"rules":"","vocabulary":""}"#
+        let decoded = try JSONDecoder().decode(StudioStyle.self, from: Data(legacyJSON.utf8))
+        #expect(!decoded.spokenFormatting)
+        #expect(!decoded.selfCorrections)
+        #expect(!decoded.fuzzyVocabulary)
+
+        let encoded = try JSONEncoder().encode(decoded)
+        let text = String(decoding: encoded, as: UTF8.self)
+        #expect(!text.contains("spokenFormatting"))
+        #expect(!text.contains("selfCorrections"))
+        #expect(!text.contains("fuzzyVocabulary"))
     }
 }

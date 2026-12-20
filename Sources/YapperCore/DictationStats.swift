@@ -63,7 +63,8 @@ public struct DictationStats: Sendable, Equatable {
       var cursor: Date?
       if days.contains(today) {
         cursor = today
-      } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: today),
+      } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
+        .map({ calendar.startOfDay(for: $0) }),
         days.contains(yesterday)
       {
         cursor = yesterday
@@ -71,6 +72,7 @@ public struct DictationStats: Sendable, Equatable {
       while let day = cursor, days.contains(day) {
         currentStreakDays += 1
         cursor = calendar.date(byAdding: .day, value: -1, to: day)
+          .map { calendar.startOfDay(for: $0) }
       }
     }
 

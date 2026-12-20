@@ -167,7 +167,8 @@ public struct FuzzyVocabMatcher: Sendable {
   }
 
   /// Matches the next token pair against single-word canonical terms of at least six characters:
-  /// an exact case-insensitive hit or one edit away, never ambiguous.
+  /// an exact case-insensitive hit, or a one-edit hit for terms of at least seven characters that
+  /// start or sound alike, never ambiguous.
   private func join(at index: Int, tokens: [Token], input: String) -> Join? {
     guard index + 1 < tokens.count else { return nil }
     let first = tokens[index]
@@ -177,11 +178,19 @@ public struct FuzzyVocabMatcher: Sendable {
     }
     let joined = first.text + second.text
     let joinedKey = joined.lowercased()
+    let joinedPhonetic = Self.phoneticKey(joined)
     var bestDistance = Int.max
     var matches: [String] = []
     for term in terms where term.count >= 6 && !term.contains(where: \.isWhitespace) {
-      let distance = term.lowercased() == joinedKey ? 0 : Self.damerauLevenshtein(joined, term)
+      let termKey = term.lowercased()
+      let distance = termKey == joinedKey ? 0 : Self.damerauLevenshtein(joined, term)
       guard distance <= 1 else { continue }
+      if distance == 1 {
+        guard term.count >= 7 else { continue }
+        let startsAlike = joinedKey.first == termKey.first
+        let soundsAlike = !joinedPhonetic.isEmpty && joinedPhonetic == Self.phoneticKey(term)
+        guard startsAlike || soundsAlike else { continue }
+      }
       if distance < bestDistance {
         bestDistance = distance
         matches = [term]
@@ -199,6 +208,7 @@ public struct FuzzyVocabMatcher: Sendable {
     let tokenKey = token.lowercased()
     if let exact = terms.first(where: { $0.lowercased() == tokenKey }) { return exact }
     guard token.count >= 4 else { return nil }
+    let tokenPhonetic = Self.phoneticKey(token)
     var bestDistance = Int.max
     var matches: [String] = []
     for term in terms where term.count >= 4 && !term.contains(where: \.isWhitespace) {
@@ -206,8 +216,8 @@ public struct FuzzyVocabMatcher: Sendable {
         Swift.max(1, Int(floor(Double(Swift.max(token.count, term.count)) * maxEditRatio))), 2)
       let distance = Self.damerauLevenshtein(token, term)
       guard distance <= maximum else { continue }
-      let startsAlike = token.lowercased().first == term.lowercased().first
-      let soundsAlike = Self.phoneticKey(token) == Self.phoneticKey(term)
+      let startsAlike = tokenKey.first == term.lowercased().first
+      let soundsAlike = !tokenPhonetic.isEmpty && tokenPhonetic == Self.phoneticKey(term)
       guard startsAlike || soundsAlike else { continue }
       if distance < bestDistance {
         bestDistance = distance
@@ -254,12 +264,13 @@ public enum VocabCSV: Sendable {
     guard source.utf8.count <= maxBytes else {
       throw Problem("Import file is too large (maximum 64 KB).")
     }
+    let cleanSource = source.hasPrefix("\u{FEFF}") ? String(source.dropFirst()) : source
     var vocabulary: [String] = []
     var terms = Set<String>()
     var rules: [WritingRules.Entry] = []
     var phrases = Set<String>()
     var headerChecked = false
-    for rawLine in source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+    for rawLine in cleanSource.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
       let line = rawLine.trimmingCharacters(in: .whitespaces)
       if line.isEmpty || line.hasPrefix("#") { continue }
       let columns = splitRow(line)
@@ -283,13 +294,19 @@ public enum VocabCSV: Sendable {
         vocabulary.append(term)
       case 2:
         let phrase = nonEmpty[0]
+        let replacement = nonEmpty[1]
+        guard !phrase.contains("="), !phrase.contains(where: \.isNewline),
+          !replacement.contains(where: \.isNewline)
+        else {
+          throw Problem("Replacement phrases cannot contain '=' or line breaks.")
+        }
         let key = phrase.lowercased()
         if phrases.contains(key) { continue }
         guard vocabulary.count + rules.count < maxEntries else {
           throw Problem("Import at most \(maxEntries) entries at a time.")
         }
         phrases.insert(key)
-        rules.append(WritingRules.Entry(phrase: phrase, replacement: nonEmpty[1]))
+        rules.append(WritingRules.Entry(phrase: phrase, replacement: replacement))
       default:
         throw Problem(
           "Use one column for dictionary terms or two columns for phrase,replacement.")
@@ -318,8 +335,15 @@ public enum VocabCSV: Sendable {
     }
     var existing = try WritingRules.parse(existingRules)
     var seenPhrases = Set(existing.map { $0.phrase.lowercased() })
-    for rule in imported.rules where seenPhrases.insert(rule.phrase.lowercased()).inserted {
-      existing.append(rule)
+    for rule in imported.rules {
+      guard !rule.phrase.contains("="), !rule.phrase.contains(where: \.isNewline),
+        !rule.replacement.contains(where: \.isNewline)
+      else {
+        throw Problem("Replacement phrases cannot contain '=' or line breaks.")
+      }
+      if seenPhrases.insert(rule.phrase.lowercased()).inserted {
+        existing.append(rule)
+      }
     }
     let rules = existing.map { "\($0.phrase) = \($0.replacement)" }.joined(separator: "\n")
     _ = try WritingRules(rules)

@@ -1133,10 +1133,15 @@
       guard panel.runModal() == .OK, let url = panel.url else { return }
       do {
         let values = try url.resourceValues(forKeys: [.fileSizeKey])
-        if let size = values.fileSize, size > 2_000_000 {
-          throw Problem("Choose a CSV or TSV file under 2 MB.")
+        if let size = values.fileSize, size > VocabCSV.maxBytes {
+          throw Problem("Import file is too large (maximum 64 KB).")
         }
-        let data = try Data(contentsOf: url)
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: VocabCSV.maxBytes + 1) ?? Data()
+        guard data.count <= VocabCSV.maxBytes else {
+          throw Problem("Import file is too large (maximum 64 KB).")
+        }
         guard let text = String(data: data, encoding: .utf8) else {
           throw Problem("Choose a UTF-8 CSV or TSV file.")
         }

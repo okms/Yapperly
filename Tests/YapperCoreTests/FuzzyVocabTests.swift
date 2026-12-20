@@ -46,6 +46,17 @@ import Testing
   // Ambiguous ties at the same distance are left untouched.
   let ambiguous = FuzzyVocabMatcher(terms: ["Bandit", "Bandic"])
   #expect(ambiguous.apply("Bandix") == "Bandix")
+
+  // Numeric and non-Latin tokens with empty phonetic keys must not falsely rewrite across edits.
+  let nonLatinAndNumeric = FuzzyVocabMatcher(terms: ["2026", "вода"])
+  #expect(nonLatinAndNumeric.apply("1026") == "1026")
+  #expect(nonLatinAndNumeric.apply("сода") == "сода")
+
+  // 1-edit 2-word joins require matching initial letter or non-empty phonetic key and length >= 7.
+  let joinGuard = FuzzyVocabMatcher(terms: ["Webhook", "Linear", "Yapperly"])
+  #expect(joinGuard.apply("we book") == "we book")
+  #expect(joinGuard.apply("in ear") == "in ear")
+  #expect(joinGuard.apply("yaper ly") == "Yapperly")
 }
 
 @Test func vocabCSVParsesSingleAndTwoColumnRowsWithQuotingAndTSV() throws {
@@ -66,7 +77,7 @@ import Testing
       WritingRules.Entry(phrase: #"say "hi""#, replacement: "hello"),
     ])
 
-  let tsv = "term\nKubernetes\npost gres\tPostgres\n"
+  let tsv = "\u{FEFF}term\nKubernetes\npost gres\tPostgres\n"
   let parsedTSV = try VocabCSV.parse(tsv)
   #expect(parsedTSV.vocabulary == ["Kubernetes"])
   #expect(parsedTSV.rules == [WritingRules.Entry(phrase: "post gres", replacement: "Postgres")])
@@ -75,6 +86,17 @@ import Testing
 @Test func vocabCSVRejectsMalformedAndOversizedInputs() {
   #expect(throws: Problem.self) {
     _ = try VocabCSV.parse("a,b,c")
+  }
+  #expect(throws: Problem.self) {
+    _ = try VocabCSV.parse(#""a = b",equals"#)
+  }
+  #expect(throws: Problem.self) {
+    _ = try VocabCSV.merge(
+      existingVocabulary: "",
+      existingRules: "",
+      imported: VocabCSV.Parsed(
+        vocabulary: [],
+        rules: [WritingRules.Entry(phrase: "a = b", replacement: "equals")]))
   }
   let tooBig = String(repeating: "a", count: VocabCSV.maxBytes + 1)
   #expect(throws: Problem.self) {

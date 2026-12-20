@@ -18,7 +18,9 @@ public enum OfflineTransform: Sendable {
         var result = input
         if config.spokenFormatting { result = applySpokenFormatting(result) }
         if config.selfCorrections { result = applySelfCorrections(result) }
-        if config.normalizeSpacing { result = normalizeSpacing(result) }
+        if config.normalizeSpacing {
+            result = normalizeSpacing(result, trimLeadingLineWhitespace: result != input)
+        }
         return result
     }
 
@@ -110,7 +112,7 @@ public enum OfflineTransform: Sendable {
         if i > text.startIndex {
             let prev = text.index(before: i)
             let c = text[prev]
-            if c == "," || c == "." || c == ";" || c == "—" {
+            if c == "," || c == "." || c == "?" || c == "!" || c == ";" || c == "—" {
                 i = prev
                 while i > text.startIndex {
                     let p = text.index(before: i)
@@ -145,57 +147,60 @@ public enum OfflineTransform: Sendable {
 
     private static func applyReplacementMarker(_ text: String, phrases: [[String]]) -> String? {
         for words in phrases {
-            guard let range = findPhrase(text, words) else { continue }
-            if range.lowerBound > text.startIndex {
-                let prev = text[text.index(before: range.lowerBound)]
-                guard prev.isWhitespace || prev == "," || prev == "." || prev == "?" || prev == "!" || prev == ";" || prev == "\n" else { continue }
-            }
-            var replStart = range.upperBound
-            if replStart < text.endIndex, text[replStart] == "," {
-                replStart = text.index(after: replStart)
-            }
-            guard replStart < text.endIndex, text[replStart].isWhitespace else { continue }
-            while replStart < text.endIndex, text[replStart].isWhitespace { replStart = text.index(after: replStart) }
-            var replEnd = replStart
-            while replEnd < text.endIndex {
-                let c = text[replEnd]
-                if c == "." || c == "?" || c == "!" || c == "\n" { break }
-                replEnd = text.index(after: replEnd)
-            }
-            let replacementRaw = String(text[replStart..<replEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !replacementRaw.isEmpty else { continue }
+            var searchStart = text.startIndex
+            while let range = findPhrase(text, words, from: searchStart) {
+                searchStart = range.upperBound
+                if range.lowerBound > text.startIndex {
+                    let prev = text[text.index(before: range.lowerBound)]
+                    guard prev.isWhitespace || prev == "," || prev == "." || prev == "?" || prev == "!" || prev == ";" || prev == "\n" else { continue }
+                }
+                var replStart = range.upperBound
+                if replStart < text.endIndex, text[replStart] == "," {
+                    replStart = text.index(after: replStart)
+                }
+                guard replStart < text.endIndex, text[replStart].isWhitespace else { continue }
+                while replStart < text.endIndex, text[replStart].isWhitespace { replStart = text.index(after: replStart) }
+                var replEnd = replStart
+                while replEnd < text.endIndex {
+                    let c = text[replEnd]
+                    if c == "." || c == "?" || c == "!" || c == "\n" { break }
+                    replEnd = text.index(after: replEnd)
+                }
+                let replacementRaw = String(text[replStart..<replEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !replacementRaw.isEmpty else { continue }
 
-            let clauseEnd = clauseEndBeforeMarker(text, range.lowerBound)
-            let boundary = lastSentenceBoundaryBefore(text, clauseEnd)
-            let clauseStart: String.Index
-            let prefix: String
-            if let boundary {
-                let keepBoundary = boundary.char == "." || boundary.char == "?" || boundary.char == "!" || boundary.char == "\n"
-                clauseStart = text.index(after: boundary.index)
-                let prefixEnd = keepBoundary ? text.index(after: boundary.index) : boundary.index
-                prefix = String(text[..<prefixEnd])
-            } else {
-                clauseStart = text.startIndex
-                prefix = ""
-            }
-            let preceding = String(text[clauseStart..<clauseEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let suffix = String(text[replEnd...])
+                let clauseEnd = clauseEndBeforeMarker(text, range.lowerBound)
+                let boundary = lastSentenceBoundaryBefore(text, clauseEnd)
+                let clauseStart: String.Index
+                let prefix: String
+                if let boundary {
+                    let keepBoundary = boundary.char == "." || boundary.char == "?" || boundary.char == "!" || boundary.char == "\n"
+                    clauseStart = text.index(after: boundary.index)
+                    let prefixEnd = keepBoundary ? text.index(after: boundary.index) : boundary.index
+                    prefix = String(text[..<prefixEnd])
+                } else {
+                    clauseStart = text.startIndex
+                    prefix = ""
+                }
+                let preceding = String(text[clauseStart..<clauseEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let suffix = String(text[replEnd...])
 
-            let replWords = replacementRaw.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            let precWords = preceding.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            let newClause: String
-            if !precWords.isEmpty && replWords.count < precWords.count {
-                let keepCount = precWords.count - replWords.count
-                let kept = precWords.prefix(keepCount)
-                newClause = (kept + replWords).joined(separator: " ")
-            } else {
-                newClause = replacementRaw
-            }
+                let replWords = replacementRaw.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+                let precWords = preceding.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+                let newClause: String
+                if !precWords.isEmpty && replWords.count < precWords.count {
+                    let keepCount = precWords.count - replWords.count
+                    let kept = precWords.prefix(keepCount)
+                    newClause = (kept + replWords).joined(separator: " ")
+                } else {
+                    newClause = replacementRaw
+                }
 
-            let trimmedPrefix = prefix.trimmingCharacters(in: .whitespaces)
-            if trimmedPrefix.isEmpty { return newClause + suffix }
-            if trimmedPrefix.hasSuffix("\n") { return trimmedPrefix + newClause + suffix }
-            return trimmedPrefix + " " + newClause + suffix
+                let trimmedPrefix = prefix.trimmingCharacters(in: .whitespaces)
+                if trimmedPrefix.isEmpty { return newClause + suffix }
+                if trimmedPrefix.hasSuffix("\n") { return trimmedPrefix + newClause + suffix }
+                return trimmedPrefix + " " + newClause + suffix
+            }
         }
         return nil
     }
@@ -247,6 +252,9 @@ public enum OfflineTransform: Sendable {
     private static func applySpokenFormatting(_ input: String) -> String {
         var text = input
         let sorted = formattingRules.sorted {
+            let lhsBreak = $0.kind == "paragraph" || $0.kind == "newline"
+            let rhsBreak = $1.kind == "paragraph" || $1.kind == "newline"
+            if lhsBreak != rhsBreak { return lhsBreak }
             if $0.words.count != $1.words.count { return $0.words.count > $1.words.count }
             return $0.words.joined(separator: " ").count > $1.words.joined(separator: " ").count
         }
@@ -266,9 +274,14 @@ public enum OfflineTransform: Sendable {
                 case "paragraph": replacement = "\n\n"; deleteBeforeSpace = true
                 case "newline": replacement = "\n"; deleteBeforeSpace = true
                 case "bullet":
-                    let before = range.lowerBound > text.startIndex ? text[text.index(before: range.lowerBound)] : nil
-                    if range.lowerBound == text.startIndex || before == "\n" {
-                        replacement = "- "
+                    var checkStart = range.lowerBound
+                    while checkStart > text.startIndex {
+                        let prev = text.index(before: checkStart)
+                        if text[prev].isWhitespace && text[prev] != "\n" { checkStart = prev } else { break }
+                    }
+                    let before = checkStart > text.startIndex ? text[text.index(before: checkStart)] : nil
+                    if checkStart == text.startIndex || before == "\n" {
+                        replacement = "- "; deleteBeforeSpace = true
                     } else {
                         replacement = "\n- "; deleteBeforeSpace = true
                     }
@@ -304,20 +317,22 @@ public enum OfflineTransform: Sendable {
 
     // MARK: - Normalization
 
-    private static func normalizeSpacing(_ input: String) -> String {
+    private static func normalizeSpacing(_ input: String, trimLeadingLineWhitespace: Bool = true) -> String {
         var text = input
-        // Collapse horizontal spaces
-        var collapsed = ""
-        var prevSpace = false
-        for ch in text {
-            if ch == " " || ch == "\t" {
-                if !prevSpace { collapsed.append(" ") }
-                prevSpace = true
-            } else {
-                collapsed.append(ch); prevSpace = false
+        if trimLeadingLineWhitespace {
+            // Collapse horizontal spaces
+            var collapsed = ""
+            var prevSpace = false
+            for ch in text {
+                if ch == " " || ch == "\t" {
+                    if !prevSpace { collapsed.append(" ") }
+                    prevSpace = true
+                } else {
+                    collapsed.append(ch); prevSpace = false
+                }
             }
+            text = collapsed
         }
-        text = collapsed
         // Remove spaces before punctuation
         var noSpaceBefore = ""
         let punct: Set<Character> = [".", ",", "?", "!", ";", ":"]
@@ -330,25 +345,19 @@ public enum OfflineTransform: Sendable {
             noSpaceBefore.append(ch)
         }
         text = noSpaceBefore
-        // Remove spaces immediately after newline
-        var afterNL = ""
-        var prevWasNL = false
-        for ch in text {
-            if ch == "\n" { afterNL.append(ch); prevWasNL = true }
-            else if ch == " " && prevWasNL { /* skip */ }
-            else { afterNL.append(ch); prevWasNL = false }
+        if trimLeadingLineWhitespace {
+            // Remove spaces immediately after newline and trim each line
+            let lines = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            text = lines.joined(separator: "\n")
         }
-        text = afterNL
-        // Trim each line
-        let lines = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        text = lines.joined(separator: "\n")
-        // Capitalize sentence starts and line starts
+        // Capitalize sentence starts and line starts (preserving camelCase brands like "iPhone")
         var result = ""
         var needCap = true
         let resultChars = Array(text)
         for (idx, ch) in resultChars.enumerated() {
             if ch.isLetter && needCap {
-                result.append(ch.uppercased())
+                let isCamelBrand = ch.isLowercase && idx + 1 < resultChars.count && resultChars[idx + 1].isUppercase
+                result.append(isCamelBrand ? String(ch) : ch.uppercased())
                 needCap = false
             } else {
                 result.append(ch)

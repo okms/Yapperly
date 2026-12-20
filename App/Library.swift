@@ -232,6 +232,7 @@ import YapperCore
     let recorder: Recorder
     @State var style: StudioStyle
     @State private var message = ""
+    @State private var messageIsInfo = false
     @State private var importingCSV = false
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -331,7 +332,9 @@ import YapperCore
                 ModelInstruction(role: defaultRole, model: defaultModel, instruction: ""))
             }
           }
-          if !message.isEmpty { Text(message).foregroundStyle(.orange) }
+          if !message.isEmpty {
+            Text(message).foregroundStyle(messageIsInfo ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+          }
         }
         .formStyle(.grouped).navigationTitle("Writing")
         .fileImporter(
@@ -344,10 +347,15 @@ import YapperCore
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
               let values = try url.resourceValues(forKeys: [.fileSizeKey])
-              if let size = values.fileSize, size > 2_000_000 {
-                throw Problem("Choose a CSV or TSV file under 2 MB.")
+              if let size = values.fileSize, size > VocabCSV.maxBytes {
+                throw Problem("Import file is too large (maximum 64 KB).")
               }
-              let data = try Data(contentsOf: url)
+              let handle = try FileHandle(forReadingFrom: url)
+              defer { try? handle.close() }
+              let data = try handle.read(upToCount: VocabCSV.maxBytes + 1) ?? Data()
+              guard data.count <= VocabCSV.maxBytes else {
+                throw Problem("Import file is too large (maximum 64 KB).")
+              }
               guard let text = String(data: data, encoding: .utf8) else {
                 throw Problem("Choose a UTF-8 CSV or TSV file.")
               }
@@ -356,12 +364,15 @@ import YapperCore
                 existingVocabulary: style.vocabulary, existingRules: style.rules, imported: parsed)
               style.vocabulary = merged.vocabulary
               style.rules = merged.rules
+              messageIsInfo = true
               message =
                 "Imported \(parsed.vocabulary.count) terms and \(parsed.rules.count) replacements."
             } catch {
+              messageIsInfo = false
               message = error.localizedDescription
             }
           case .failure(let error):
+            messageIsInfo = false
             message = error.localizedDescription
           }
         }
@@ -372,7 +383,10 @@ import YapperCore
               do {
                 try recorder.saveStyle(style)
                 dismiss()
-              } catch { message = error.localizedDescription }
+              } catch {
+                messageIsInfo = false
+                message = error.localizedDescription
+              }
             }
           }
         }
