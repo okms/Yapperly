@@ -40,5 +40,11 @@ for folder in .build/Phone/Build/Products/Debug-iphonesimulator .build/ReleasePh
   group=$(plutil -extract SharedGroup raw "$app/Info.plist")
   test "$group" = "$(plutil -extract SharedGroup raw "$keyboard/Info.plist")"
   test "$group" != '$(SHARED_GROUP)'
+  for bundle in "$app" "$keyboard" "$app/PlugIns/YapperlyActivity.appex"; do
+    manifest="$bundle/PrivacyInfo.xcprivacy"
+    plutil -lint "$manifest" >/dev/null
+    test "$(plutil -extract NSPrivacyTracking raw "$manifest")" = false
+    plutil -extract NSPrivacyAccessedAPITypes json -o /dev/null "$manifest"
+  done
 done
-echo 'Core tests, Mac signature, Apple builds and keyboard embedding passed.'
+echo 'Core tests, Mac signature, Apple builds, keyboard embedding and privacy manifests passed.'
