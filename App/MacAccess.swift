@@ -17,6 +17,8 @@
     case f13 = "F13"
     case f14 = "F14"
     case f15 = "F15"
+    case mouse4 = "Mouse Button 4"
+    case mouse5 = "Mouse Button 5"
 
     var modifier: (Int, NSEvent.ModifierFlags)? {
       switch self {
@@ -38,6 +40,29 @@
       default: nil
       }
     }
+    var mouseButtonNumber: Int? {
+      switch self {
+      case .mouse4: 3
+      case .mouse5: 4
+      default: nil
+      }
+    }
+    var keycapLabel: String {
+      switch self {
+      case .command: "Right ⌘"
+      case .option: "Right ⌥"
+      case .control: "Right ⌃"
+      case .shift: "Right ⇧"
+      case .fn: "Fn"
+      case .space: "⌃⌥Space"
+      case .optionSpace: "⌥Space"
+      case .f13: "F13"
+      case .f14: "F14"
+      case .f15: "F15"
+      case .mouse4: "Mouse 4"
+      case .mouse5: "Mouse 5"
+      }
+    }
   }
 
   @MainActor
@@ -50,6 +75,7 @@
     private static var timer: Task<Void, Never>?
     private static var translationTimer: Task<Void, Never>?
     private static var gesture = DictationGesture()
+    private static var doubleTap = DoubleTapDetector()
     private static var translationGesture = DictationGesture()
     private static var callback: ((DictationGesture.Action) -> Void)?
     private static var translationCallback: ((DictationGesture.Action) -> Void)?
@@ -71,6 +97,16 @@
     static var launchAtLogin: Bool { SMAppService.mainApp.status == .enabled }
     static var panelStyle: MacPanelStyle {
       MacPanelStyle(storedRawValue: UserDefaults.standard.string(forKey: MacPanelStyle.storageKey))
+    }
+    static var alwaysShowMiniCapsule: Bool {
+      UserDefaults.standard.bool(forKey: MacPanelStyle.alwaysShowMiniKey)
+    }
+    static var clickMenuBarToRecord: Bool {
+      UserDefaults.standard.bool(forKey: MacPanelStyle.clickMenuBarToRecordKey)
+    }
+    static var activeKeycapLabel: String {
+      (selected ?? DictationKey(rawValue: UserDefaults.standard.string(forKey: "dictationKey") ?? "")
+        ?? .command).keycapLabel
     }
     static var pasteFallback: Bool {
       UserDefaults.standard.object(forKey: "pasteFallback") as? Bool ?? Delivery.defaultPasteFallback
@@ -228,28 +264,31 @@
     }
 
     private static func syncModifierMonitors() {
-      let needsMonitors = selected?.modifier != nil || translationSelected?.modifier != nil
+      let needsMonitors =
+        selected?.modifier != nil || translationSelected?.modifier != nil
+        || selected?.mouseButtonNumber != nil || translationSelected?.mouseButtonNumber != nil
       if needsMonitors {
-        let mask: NSEvent.EventTypeMask = [
+        var mask: NSEvent.EventTypeMask = [
           .flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown,
         ]
-        if local == nil {
-          local = NSEvent.addLocalMonitorForEvents(matching: mask) { input in
-            MainActor.assumeIsolated {
+        if selected?.mouseButtonNumber != nil || translationSelected?.mouseButtonNumber != nil {
+          mask.insert([.otherMouseDown, .otherMouseUp])
+        }
+        if let local { NSEvent.removeMonitor(local) }
+        if let global { NSEvent.removeMonitor(global) }
+        local = NSEvent.addLocalMonitorForEvents(matching: mask) { input in
+          MainActor.assumeIsolated {
+            observe(input)
+            observeTranslation(input)
+          }
+          return input
+        }
+        global = NSEvent.addGlobalMonitorForEvents(matching: mask) { input in
+          MainActor.assumeIsolated {
+            // Without trust a partial event stream could mistake a chord for a tap.
+            if AXIsProcessTrusted() {
               observe(input)
               observeTranslation(input)
-            }
-            return input
-          }
-        }
-        if global == nil {
-          global = NSEvent.addGlobalMonitorForEvents(matching: mask) { input in
-            MainActor.assumeIsolated {
-              // Without trust a partial event stream could mistake a chord for a tap.
-              if AXIsProcessTrusted() {
-                observe(input)
-                observeTranslation(input)
-              }
             }
           }
         }
@@ -262,8 +301,17 @@
     }
 
     private static func observe(_ input: NSEvent) {
+      if let button = selected?.mouseButtonNumber {
+        if input.type == .otherMouseDown, input.buttonNumber == button {
+          event(.down)
+        } else if input.type == .otherMouseUp, input.buttonNumber == button {
+          event(.up)
+        }
+        return
+      }
       guard let (code, flag) = selected?.modifier else { return }
       guard input.type == .flagsChanged else {
+        doubleTap.reset()
         event(.interrupt)
         return
       }
@@ -286,6 +334,7 @@
       if translationChordEnabled, selected == .command, selectedModifierDown,
         flags == [.command, .shift, .control]
       {
+        doubleTap.reset()
         translateCommandLatched = true
         event(.translate)
         return
@@ -300,25 +349,44 @@
       }
 
       if selected == .command, selectedModifierDown, flags == [.command, .shift] {
+        doubleTap.reset()
         sendCommandLatched = true
         event(.send)
         return
       }
 
       guard isSelectedModifier else {
+        doubleTap.reset()
         event(.interrupt)
         return
       }
       if flags == flag {
+        _ = doubleTap.handle(.down)
         event(.down)
       } else if flags.isEmpty {
-        event(.up)
+        let tapEvent = doubleTap.handle(.up)
+        if mode == .push && tapEvent == .doubleTap {
+          // Double-tap in push-to-talk locks hands-free dictation without holding.
+          event(.interrupt)
+          callback?(.toggle)
+        } else {
+          event(.up)
+        }
       } else {
+        doubleTap.reset()
         event(.interrupt)
       }
     }
 
     private static func observeTranslation(_ input: NSEvent) {
+      if let button = translationSelected?.mouseButtonNumber {
+        if input.type == .otherMouseDown, input.buttonNumber == button {
+          translationEvent(.down)
+        } else if input.type == .otherMouseUp, input.buttonNumber == button {
+          translationEvent(.up)
+        }
+        return
+      }
       guard let (code, flag) = translationSelected?.modifier else { return }
       guard input.type == .flagsChanged else {
         translationEvent(.interrupt)
@@ -898,9 +966,233 @@
     }
   }
 
+  /// Tracks whether previously granted Accessibility trust has broken (e.g., after an unsigned rebuild).
+  @MainActor
+  enum AccessibilityHealthMonitor {
+    private static let previouslyGrantedKey = "macAccessibilityPreviouslyGranted"
+    static var trustBroken: Bool {
+      let trusted = AXIsProcessTrusted()
+      if trusted {
+        if !UserDefaults.standard.bool(forKey: previouslyGrantedKey) {
+          UserDefaults.standard.set(true, forKey: previouslyGrantedKey)
+        }
+        return false
+      }
+      return UserDefaults.standard.bool(forKey: previouslyGrantedKey)
+    }
+
+    static func recordCurrentTrust() {
+      if AXIsProcessTrusted() {
+        UserDefaults.standard.set(true, forKey: previouslyGrantedKey)
+      }
+    }
+  }
+
+  /// Drag-source app icon that lets users drag Yapperly straight into System Settings → Accessibility.
+  @MainActor
+  private final class DraggableAppIconView: NSView, NSDraggingSource {
+    private let iconImage = MacAssets.songbird(pointSize: 56)
+
+    override init(frame frameRect: NSRect) {
+      super.init(frame: frameRect)
+      wantsLayer = true
+      layer?.cornerRadius = 14
+      layer?.masksToBounds = true
+      toolTip = "Drag Yapperly into the Accessibility list"
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ dirtyRect: NSRect) {
+      iconImage.draw(in: bounds)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+      let appURL = Bundle.main.bundleURL as NSURL
+      let item = NSDraggingItem(pasteboardWriter: appURL)
+      item.setDraggingFrame(bounds, contents: iconImage)
+      beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(
+      _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
+    ) -> NSDragOperation {
+      context == .outsideApplication ? .copy : []
+    }
+  }
+
+  /// Floating nonactivating helper panel for dragging Yapperly into Privacy & Security → Accessibility.
+  @MainActor
+  enum AccessibilityDragHelperPanel {
+    private static var panel: NSPanel?
+    private static var pollTask: Task<Void, Never>?
+
+    static func show() {
+      if AXIsProcessTrusted() {
+        AccessibilityHealthMonitor.recordCurrentTrust()
+        dismiss()
+        return
+      }
+      if let url = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+      {
+        NSWorkspace.shared.open(url)
+      }
+      if let existing = panel {
+        existing.orderFrontRegardless()
+        startPolling()
+        return
+      }
+      let p = NSPanel(
+        contentRect: NSRect(x: 0, y: 0, width: 256, height: 156),
+        styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow],
+        backing: .buffered, defer: false)
+      p.title = "Enable Accessibility"
+      p.isReleasedWhenClosed = false
+      p.delegate = HelperTarget.shared
+      p.level = .floating
+      p.isFloatingPanel = true
+      p.hidesOnDeactivate = false
+      p.colorSpace = .sRGB
+      p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+      let content = NSView(frame: p.contentRect(forFrameRect: p.frame))
+      content.wantsLayer = true
+      let stack = NSStackView()
+      stack.orientation = .vertical
+      stack.alignment = .centerX
+      stack.spacing = 10
+      stack.translatesAutoresizingMaskIntoConstraints = false
+
+      let dragIcon = DraggableAppIconView()
+      dragIcon.translatesAutoresizingMaskIntoConstraints = false
+      NSLayoutConstraint.activate([
+        dragIcon.widthAnchor.constraint(equalToConstant: 56),
+        dragIcon.heightAnchor.constraint(equalToConstant: 56),
+      ])
+
+      let label = makeMacLabel(
+        "Drag Yapperly into the Accessibility list in System Settings.",
+        font: .systemFont(ofSize: 12.5, weight: .medium),
+        color: .labelColor, wrapping: true)
+      label.alignment = .center
+      label.preferredMaxLayoutWidth = 220
+
+      let doneButton = NSButton(title: "Done", target: nil, action: nil)
+      doneButton.bezelStyle = .rounded
+      doneButton.target = HelperTarget.shared
+      doneButton.action = #selector(HelperTarget.closeClicked)
+
+      stack.addArrangedSubview(dragIcon)
+      stack.addArrangedSubview(label)
+      stack.addArrangedSubview(doneButton)
+      content.addSubview(stack)
+      NSLayoutConstraint.activate([
+        stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+        stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+        stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 14),
+        stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
+      ])
+      p.contentView = content
+      if let screen = NSScreen.main {
+        let vis = screen.visibleFrame
+        p.setFrameOrigin(NSPoint(x: vis.maxX - 280, y: vis.midY - 78))
+      }
+      p.orderFrontRegardless()
+      panel = p
+      startPolling()
+    }
+
+    static func dismiss() {
+      pollTask?.cancel()
+      pollTask = nil
+      panel?.delegate = nil
+      panel?.orderOut(nil)
+      panel = nil
+    }
+
+    private static func startPolling() {
+      pollTask?.cancel()
+      pollTask = Task { @MainActor in
+        while !Task.isCancelled {
+          if AXIsProcessTrusted() {
+            AccessibilityHealthMonitor.recordCurrentTrust()
+            dismiss()
+            return
+          }
+          do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+        }
+      }
+    }
+
+    @MainActor
+    private final class HelperTarget: NSObject, NSWindowDelegate {
+      static let shared = HelperTarget()
+      @objc func closeClicked() { AccessibilityDragHelperPanel.dismiss() }
+      func windowWillClose(_ notification: Notification) { AccessibilityDragHelperPanel.dismiss() }
+    }
+  }
+
+  /// Drives critically damped 2D spring settles on the HUD panel via `CADisplayLink`.
+  @MainActor
+  private final class PanelSpringDriver: NSObject {
+    private weak var window: NSWindow?
+    private var spring: MacSpring2D
+    private let target: CGPoint
+    private var lastTimestamp: CFTimeInterval = 0
+    nonisolated(unsafe) private var link: CADisplayLink?
+    private let onComplete: () -> Void
+
+    init?(window: NSWindow, target: CGPoint, onComplete: @escaping () -> Void) {
+      self.window = window
+      self.spring = MacSpring2D(x: Double(window.frame.origin.x), y: Double(window.frame.origin.y))
+      self.target = target
+      self.onComplete = onComplete
+      super.init()
+      if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        window.setFrameOrigin(target)
+        onComplete()
+        return nil
+      }
+      let dl = window.displayLink(target: self, selector: #selector(step(_:)))
+      dl.add(to: .main, forMode: .common)
+      link = dl
+    }
+
+    func cancel() {
+      link?.invalidate()
+      link = nil
+    }
+
+    deinit {
+      link?.invalidate()
+    }
+
+    @objc private func step(_ sender: CADisplayLink) {
+      guard let window else {
+        cancel()
+        return
+      }
+      let dt = lastTimestamp > 0 ? sender.timestamp - lastTimestamp : 1.0 / 60.0
+      lastTimestamp = sender.timestamp
+      spring.step(toward: Double(target.x), targetY: Double(target.y), dt: dt)
+      if spring.isSettled(targetX: Double(target.x), targetY: Double(target.y)) {
+        window.setFrameOrigin(target)
+        cancel()
+        onComplete()
+      } else {
+        window.setFrameOrigin(NSPoint(x: spring.x, y: spring.y))
+      }
+    }
+  }
+
   /// A nonactivating panel leaves the destination app and its insertion point alone.
   @MainActor
   enum CapturePanel {
+    static var onOpenStudio: (@MainActor () -> Void)?
+    static var onOpenSettings: (@MainActor () -> Void)?
+    static var onStartDictation: (@MainActor () -> Void)?
+
     private static let panel: NSPanel = {
       let panel = NSPanel(
         contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
@@ -918,10 +1210,62 @@
       ]
       return panel
     }()
+
+    private static let snapIndicator: NSPanel = {
+      let p = NSPanel(
+        contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+        backing: .buffered, defer: false)
+      p.colorSpace = .sRGB
+      p.isOpaque = false
+      p.backgroundColor = MacTheme.clear
+      p.ignoresMouseEvents = true
+      p.hasShadow = false
+      p.level = .floating
+      p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+      let view = NSView()
+      view.wantsLayer = true
+      view.layer?.cornerRadius = 22
+      view.layer?.cornerCurve = .continuous
+      view.layer?.borderWidth = 2
+      view.layer?.borderColor = MacTheme.song.withAlphaComponent(0.75).cgColor
+      view.layer?.backgroundColor = MacTheme.song.withAlphaComponent(0.14).cgColor
+      p.contentView = view
+      return p
+    }()
+
     private static var dismiss: Task<Void, Never>?
+    private static var springDriver: PanelSpringDriver?
     private static var currentStyle = MacPanelStyle.defaultStyle
+    private static var currentAnchor: MacSnapAnchor?
     private static var currentMetrics: MacScreenMetrics?
+    private static var currentScreenID: String?
     private static weak var activeRecorder: Recorder?
+    private static var escapeLocal: Any?
+    private static var escapeGlobal: Any?
+    private static var isShowingIdleMini = false
+
+    private static func screenID(for screen: NSScreen) -> String {
+      if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+        return number.stringValue
+      }
+      return "\(Int(screen.frame.width))x\(Int(screen.frame.height))"
+    }
+
+    static func savedAnchor(for screen: NSScreen) -> MacSnapAnchor? {
+      let key = MacPanelSnap.storageKeyPrefix + screenID(for: screen)
+      guard let raw = UserDefaults.standard.string(forKey: key) else { return nil }
+      return MacSnapAnchor(rawValue: raw)
+    }
+
+    static func saveAnchor(_ anchor: MacSnapAnchor?, for screenID: String?) {
+      guard let screenID else { return }
+      let key = MacPanelSnap.storageKeyPrefix + screenID
+      if let anchor {
+        UserDefaults.standard.set(anchor.rawValue, forKey: key)
+      } else {
+        UserDefaults.standard.removeObject(forKey: key)
+      }
+    }
 
     private static func metrics(for screen: NSScreen) -> MacScreenMetrics {
       let frame = screen.frame
@@ -943,44 +1287,108 @@
         notchWidth: notchW)
     }
 
+    static func syncPersistentMini(_ recorder: Recorder, forceIdle: Bool = false) {
+      let style = MacAccess.panelStyle
+      guard MacAccess.alwaysShowMiniCapsule, !style.isHidden else {
+        if isShowingIdleMini {
+          hideCompletely()
+        }
+        return
+      }
+      if !forceIdle {
+        // Never overwrite an active take strip or a pending 4-second result/swap/error strip.
+        guard !recorder.busy, !recorder.showingSetup, dismiss == nil,
+          isShowingIdleMini || panel.contentView == nil
+        else { return }
+        if isShowingIdleMini && panel.isVisible {
+          (panel.contentView as? CaptureStripView)?.refreshIdleKeycap()
+          return
+        }
+      }
+      let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+      guard let screen = (forceIdle ? panel.screen : nil) ?? pointer ?? NSScreen.main else {
+        return
+      }
+      showStrip(recorder, session: nil, on: screen, idleMini: true)
+    }
+
     static func show(_ recorder: Recorder, on target: NSScreen?) {
+      let style = MacAccess.panelStyle
+      guard !style.isHidden else {
+        hideCompletely()
+        return
+      }
       dismiss?.cancel()
       dismiss = nil
       let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
       guard let screen = target ?? pointer ?? NSScreen.main, let session = recorder.flow.id
       else { return }
-      let style = MacAccess.panelStyle
+      showStrip(recorder, session: session, on: screen, idleMini: false)
+    }
+
+    private static func showStrip(
+      _ recorder: Recorder, session: UUID?, on screen: NSScreen, idleMini: Bool
+    ) {
+      springDriver?.cancel()
+      springDriver = nil
+      snapIndicator.orderOut(nil)
+      let baseStyle = MacAccess.panelStyle
+      let effectiveStyle: MacPanelStyle = idleMini ? .bottomCapsule : baseStyle
       let screenMetrics = metrics(for: screen)
-      let usesNotch = MacPanelGeometry.usesHardwareNotch(style: style, metrics: screenMetrics)
-      let width = CGFloat(MacPanelGeometry.panelWidth(for: style, metrics: screenMetrics))
+      let sid = screenID(for: screen)
+      let hardwareNotch =
+        !idleMini && MacPanelGeometry.usesHardwareNotch(style: effectiveStyle, metrics: screenMetrics)
+      let saved = hardwareNotch ? nil : savedAnchor(for: screen)
+      let usesNotch = hardwareNotch && saved == nil
+      let width = CGFloat(
+        idleMini
+          ? min(210, MacPanelGeometry.panelWidth(for: .bottomCapsule, metrics: screenMetrics))
+          : MacPanelGeometry.panelWidth(for: effectiveStyle, metrics: screenMetrics))
       panel.colorSpace = .sRGB
       panel.level =
         usesNotch
         ? NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 1) : .floating
-      currentStyle = style
+      currentStyle = effectiveStyle
+      currentAnchor = saved
       currentMetrics = screenMetrics
+      currentScreenID = sid
       activeRecorder = recorder
+      isShowingIdleMini = idleMini
+      if !idleMini { installEscapeMonitor() } else { removeEscapeMonitor() }
+
       let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-      // A zero-duration animator write replaces any fade still in flight, so it cannot land
-      // on the new strip afterwards.
-      NSAnimationContext.runAnimationGroup { ctx in
-        ctx.duration = 0
-        panel.animator().alphaValue = reduceMotion ? 1 : 0
+      let wasVisible = panel.isVisible
+      if !wasVisible {
+        NSAnimationContext.runAnimationGroup { ctx in
+          ctx.duration = 0
+          panel.animator().alphaValue = reduceMotion ? 1 : 0
+        }
+        panel.alphaValue = reduceMotion ? 1 : 0
+      } else {
+        panel.alphaValue = 1
       }
-      panel.alphaValue = reduceMotion ? 1 : 0
       (panel.contentView as? CaptureStripView)?.detach()
-      // The strip measures itself without resizing; the old strip stays put until replaced.
       let strip = CaptureStripView(
-        recorder: recorder, session: session, width: width, style: style, metrics: screenMetrics)
+        recorder: recorder, session: session, width: width, style: effectiveStyle,
+        metrics: screenMetrics, anchor: saved, idleMini: idleMini)
       panel.contentView = strip
       let initialHeight = strip.preferredHeight
-      let rect = MacPanelGeometry.initialFrame(
-        style: style, metrics: screenMetrics, height: Double(initialHeight))
+      let rect: MacRect
+      if let saved, !usesNotch {
+        rect = MacPanelSnap.anchoredFrame(
+          for: saved, width: Double(width), height: Double(initialHeight), metrics: screenMetrics)
+      } else {
+        let base = MacPanelGeometry.initialFrame(
+          style: effectiveStyle, metrics: screenMetrics, height: Double(initialHeight))
+        rect = MacRect(
+          x: base.midX - Double(width) / 2, y: base.y, width: Double(width),
+          height: Double(initialHeight))
+      }
       panel.setFrame(
         NSRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height), display: true)
       panel.invalidateShadow()
       panel.orderFrontRegardless()
-      if !reduceMotion {
+      if !wasVisible && !reduceMotion {
         NSAnimationContext.runAnimationGroup { ctx in
           ctx.duration = 0.14
           ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -992,12 +1400,20 @@
     static func resize(height: CGFloat) {
       let rounded = ceil(height)
       guard rounded > 0, panel.frame.height != rounded else { return }
+      springDriver?.cancel()
+      springDriver = nil
       if let metrics = currentMetrics {
         let current = MacRect(
           x: Double(panel.frame.origin.x), y: Double(panel.frame.origin.y),
           width: Double(panel.frame.width), height: Double(panel.frame.height))
-        let next = MacPanelGeometry.resizedFrame(
-          current: current, newHeight: Double(rounded), style: currentStyle, metrics: metrics)
+        let next: MacRect
+        if let anchor = currentAnchor {
+          next = MacPanelSnap.resizedSnappedFrame(
+            current: current, newHeight: Double(rounded), anchor: anchor, metrics: metrics)
+        } else {
+          next = MacPanelGeometry.resizedFrame(
+            current: current, newHeight: Double(rounded), style: currentStyle, metrics: metrics)
+        }
         panel.setFrame(
           NSRect(x: next.x, y: next.y, width: next.width, height: next.height), display: true)
       } else {
@@ -1008,26 +1424,179 @@
       panel.invalidateShadow()
     }
 
+    static func updateDrag(to origin: NSPoint) {
+      guard !((panel.contentView as? CaptureStripView)?.isHardwareNotch ?? false) else { return }
+      springDriver?.cancel()
+      springDriver = nil
+      var frame = panel.frame
+      frame.origin = origin
+      panel.setFrame(frame, display: true)
+      let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+        ?? NSScreen.main
+      guard let screen else { return }
+      let m = metrics(for: screen)
+      currentMetrics = m
+      currentScreenID = screenID(for: screen)
+      let targets = MacPanelSnap.targets(
+        width: Double(frame.width), height: Double(frame.height), metrics: m)
+      let currentRect = MacRect(
+        x: Double(frame.origin.x), y: Double(frame.origin.y),
+        width: Double(frame.width), height: Double(frame.height))
+      if let nearest = MacPanelSnap.nearestTarget(for: currentRect, in: targets) {
+        let r = nearest.frame
+        snapIndicator.setFrame(
+          NSRect(x: r.x, y: r.y, width: r.width, height: r.height), display: true)
+        if !snapIndicator.isVisible {
+          snapIndicator.order(.below, relativeTo: panel.windowNumber)
+        }
+      }
+    }
+
+    static func endDrag() {
+      snapIndicator.orderOut(nil)
+      guard !((panel.contentView as? CaptureStripView)?.isHardwareNotch ?? false) else { return }
+      let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+        ?? NSScreen.main
+      guard let screen else { return }
+      let m = metrics(for: screen)
+      let sid = screenID(for: screen)
+      currentMetrics = m
+      currentScreenID = sid
+      let frame = panel.frame
+      let targets = MacPanelSnap.targets(
+        width: Double(frame.width), height: Double(frame.height), metrics: m)
+      let currentRect = MacRect(
+        x: Double(frame.origin.x), y: Double(frame.origin.y),
+        width: Double(frame.width), height: Double(frame.height))
+      guard let nearest = MacPanelSnap.nearestTarget(for: currentRect, in: targets) else { return }
+      currentAnchor = nearest.anchor
+      saveAnchor(nearest.anchor, for: sid)
+      (panel.contentView as? CaptureStripView)?.updateSnapAnchor(nearest.anchor)
+      let targetOrigin = CGPoint(x: nearest.frame.x, y: nearest.frame.y)
+      springDriver = PanelSpringDriver(window: panel, target: targetOrigin) {
+        springDriver = nil
+        panel.invalidateShadow()
+      }
+    }
+
+    static func snapToAnchor(_ anchor: MacSnapAnchor?) {
+      snapIndicator.orderOut(nil)
+      guard !((panel.contentView as? CaptureStripView)?.isHardwareNotch ?? false) else { return }
+      guard let metrics = currentMetrics else { return }
+      currentAnchor = anchor
+      saveAnchor(anchor, for: currentScreenID)
+      (panel.contentView as? CaptureStripView)?.updateSnapAnchor(anchor)
+      let frame = panel.frame
+      let target: MacRect
+      if let anchor {
+        target = MacPanelSnap.anchoredFrame(
+          for: anchor, width: Double(frame.width), height: Double(frame.height), metrics: metrics)
+      } else {
+        let base = MacPanelGeometry.initialFrame(
+          style: currentStyle, metrics: metrics, height: Double(frame.height))
+        target = MacRect(
+          x: base.midX - Double(frame.width) / 2, y: base.y, width: Double(frame.width),
+          height: Double(frame.height))
+      }
+      springDriver?.cancel()
+      springDriver = PanelSpringDriver(
+        window: panel, target: CGPoint(x: target.x, y: target.y)
+      ) {
+        springDriver = nil
+        panel.invalidateShadow()
+      }
+    }
+
+    static func toggleCompactStyle() {
+      let next: MacPanelStyle =
+        MacAccess.panelStyle == .bottomCapsule ? .bottomPanel : .bottomCapsule
+      UserDefaults.standard.set(next.rawValue, forKey: MacPanelStyle.storageKey)
+      if let rec = activeRecorder {
+        if rec.busy {
+          show(rec, on: panel.screen)
+        } else {
+          syncPersistentMini(rec)
+        }
+      }
+    }
+
+    static func requestCancelFromKeyboard() -> Bool {
+      guard let strip = panel.contentView as? CaptureStripView else { return false }
+      return strip.handleCancelRequest()
+    }
+
+    private static func isPlainEscape(_ event: NSEvent) -> Bool {
+      event.keyCode == UInt16(kVK_Escape)
+        && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+    }
+
+    private static func installEscapeMonitor() {
+      guard escapeLocal == nil else { return }
+      escapeLocal = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        if isPlainEscape(event) {
+          let handled = MainActor.assumeIsolated { CapturePanel.requestCancelFromKeyboard() }
+          return handled ? nil : event
+        }
+        return event
+      }
+      escapeGlobal = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+        if isPlainEscape(event) {
+          MainActor.assumeIsolated { _ = CapturePanel.requestCancelFromKeyboard() }
+        }
+      }
+    }
+
+    private static func removeEscapeMonitor() {
+      if let escapeLocal { NSEvent.removeMonitor(escapeLocal) }
+      if let escapeGlobal { NSEvent.removeMonitor(escapeGlobal) }
+      escapeLocal = nil
+      escapeGlobal = nil
+    }
+
+    private static func hideCompletely() {
+      dismiss?.cancel()
+      dismiss = nil
+      springDriver?.cancel()
+      springDriver = nil
+      snapIndicator.orderOut(nil)
+      removeEscapeMonitor()
+      isShowingIdleMini = false
+      NSAnimationContext.runAnimationGroup { ctx in
+        ctx.duration = 0
+        panel.animator().alphaValue = 1
+      }
+      (panel.contentView as? CaptureStripView)?.detach()
+      panel.orderOut(nil)
+      panel.contentView = nil
+      panel.alphaValue = 1
+      activeRecorder?.clearCursorSwap()
+      activeRecorder = nil
+      MacMemory.relievePressure()
+    }
+
     static func finish(immediately: Bool = false) {
       dismiss?.cancel()
       dismiss = nil
+      removeEscapeMonitor()
+      let recorder = activeRecorder
       if immediately {
-        // A zero-duration animator write replaces any fade still in flight.
-        NSAnimationContext.runAnimationGroup { ctx in
-          ctx.duration = 0
-          panel.animator().alphaValue = 1
+        if let recorder, MacAccess.alwaysShowMiniCapsule, !MacAccess.panelStyle.isHidden {
+          activeRecorder?.clearCursorSwap()
+          syncPersistentMini(recorder, forceIdle: true)
+          return
         }
-        (panel.contentView as? CaptureStripView)?.detach()
-        panel.orderOut(nil)
-        panel.contentView = nil
-        panel.alphaValue = 1
-        activeRecorder?.clearCursorSwap()
-        activeRecorder = nil
-        MacMemory.relievePressure()
+        hideCompletely()
         return
       }
       dismiss = Task {
         do { try await Task.sleep(for: .seconds(4)) } catch { return }
+        guard !Task.isCancelled else { return }
+        dismiss = nil
+        if let recorder, MacAccess.alwaysShowMiniCapsule, !MacAccess.panelStyle.isHidden {
+          recorder.clearCursorSwap()
+          syncPersistentMini(recorder, forceIdle: true)
+          return
+        }
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
           NSAnimationContext.runAnimationGroup(
             { ctx in
@@ -1039,32 +1608,41 @@
           // A new `show()` cancels this task, so it never orders out a freshly shown panel.
           guard !Task.isCancelled else { return }
         }
-        panel.orderOut(nil)
-        (panel.contentView as? CaptureStripView)?.detach()
-        panel.contentView = nil
-        panel.alphaValue = 1
-        activeRecorder?.clearCursorSwap()
-        activeRecorder = nil
-        MacMemory.relievePressure()
+        hideCompletely()
       }
     }
   }
 
   /// Pure AppKit floating dictation strip (zero SwiftUI / AttributeGraph): adaptive Liquid Glass
-  /// (or a black hardware-notch extension), a monochrome songbird and a neutral waveform.
+  /// (or a black hardware-notch extension), draggable edge snapping, hover-reveal controls,
+  /// cancel guard, silent-mic switcher, monochrome songbird and gliding waveform.
   @MainActor
   private final class CaptureStripView: NSView {
     private enum Layout { case panel, capsule, notch }
 
     private let recorder: Recorder
-    private let session: UUID
+    private let session: UUID?
     private let stripWidth: CGFloat
     private let style: MacPanelStyle
     private let metrics: MacScreenMetrics
+    private var snapAnchor: MacSnapAnchor?
+    private let idleMini: Bool
     private let usesHardwareNotch: Bool
+    var isHardwareNotch: Bool { usesHardwareNotch }
     private let layoutKind: Layout
+    private var panelControlRow: NSStackView?
+    private var capsuleControlRow: NSStackView?
     private var stateToken: UUID?
     private var waveformToken: UUID?
+
+    // Interaction & presentation state
+    private var isHovered = false
+    private var hoverCollapseTask: Task<Void, Never>?
+    private var confirmingCancel = false
+    private var dragStartScreen: NSPoint?
+    private var dragStartOrigin: NSPoint?
+    private var dragDetached = false
+    private var trackingArea: NSTrackingArea?
 
     // Geometry
     private let horizontalPadding: CGFloat
@@ -1084,8 +1662,10 @@
     // Content
     private let stack = NSStackView()
     private let previewContainer = NSView()
+    private let previewFadeMask = CAGradientLayer()
     private let previewLabel = makeMacLabel(
       "", font: .systemFont(ofSize: 14, weight: .medium), wrapping: true)
+    private let equalizerCursor = MacEqualizerCursorView()
     private let divider = NSView()
     private let waveform = MacWaveformView()
     private let songbird = MacSongbirdGlyphView()
@@ -1099,6 +1679,23 @@
     private let badgeContainer = NSView()
     private let badgeLabel = makeMacLabel("", font: .systemFont(ofSize: 10.5, weight: .semibold))
     private let modelLabel = makeMacLabel("", font: .systemFont(ofSize: 11.5))
+    private let keycapContainer = NSView()
+    private let keycapLabel = makeMacLabel("", font: .systemFont(ofSize: 10.5, weight: .semibold))
+
+    // Guard / Silent-mic inline banners
+    private let cancelGuardRow = NSStackView()
+    private let cancelGuardLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 12, weight: .semibold))
+    private var discardConfirmButton: MacClickButton?
+    private var resumeButton: MacClickButton?
+
+    private let silentMicRow = NSStackView()
+    private let silentMicLabel = makeMacLabel(
+      "No audio detected", font: .systemFont(ofSize: 11.5, weight: .medium))
+    private var micPickerButton: MacClickButton?
+
+    private var recordMiniButton: MacClickButton?
+    private var sendButton: MacClickButton?
     private var translateButton: MacClickButton?
     private var translateWidthConstraint: NSLayoutConstraint?
     private var swapButton: MacClickButton?
@@ -1111,18 +1708,22 @@
     private var previewHeightConstraint: NSLayoutConstraint?
 
     init(
-      recorder: Recorder, session: UUID, width: CGFloat, style: MacPanelStyle,
-      metrics: MacScreenMetrics
+      recorder: Recorder, session: UUID?, width: CGFloat, style: MacPanelStyle,
+      metrics: MacScreenMetrics, anchor: MacSnapAnchor? = nil, idleMini: Bool = false
     ) {
       self.recorder = recorder
       self.session = session
       self.stripWidth = width
       self.style = style
       self.metrics = metrics
-      self.translationTarget = recorder.options.macTranslationTarget(hasKey: Vault.contains)
-      let notch = MacPanelGeometry.usesHardwareNotch(style: style, metrics: metrics)
+      self.snapAnchor = anchor
+      self.idleMini = idleMini
+      self.translationTarget = recorder.options.macTranslationTarget(
+        hasKey: { account in Vault.cachedContains(account) ?? Vault.contains(account) })
+      let notch = !idleMini && anchor == nil
+        && MacPanelGeometry.usesHardwareNotch(style: style, metrics: metrics)
       self.usesHardwareNotch = notch
-      let kind: Layout = notch ? .notch : (style == .bottomCapsule ? .capsule : .panel)
+      let kind: Layout = notch ? .notch : (style == .bottomCapsule || idleMini ? .capsule : .panel)
       self.layoutKind = kind
       switch kind {
       case .panel:
@@ -1153,13 +1754,10 @@
       }
       super.init(frame: NSRect(x: 0, y: 0, width: width, height: 56))
       setupViews()
-      // Only after setup: setting the appearance fires `viewDidChangeEffectiveAppearance()`.
       if usesHardwareNotch { appearance = NSAppearance(named: .darkAqua) }
       applyColors()
       stateToken = recorder.addStateObserver { [weak self] in self?.refresh() }
       waveformToken = recorder.addWaveformObserver { [weak self] in self?.refreshWaveform() }
-      // `CapturePanel.show()` sizes the panel once this strip is installed; resizing here
-      // would move whichever strip is still onscreen.
       refresh(resizeWindow: false)
       refreshWaveform()
     }
@@ -1178,6 +1776,10 @@
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func detach() {
+      hoverCollapseTask?.cancel()
+      hoverCollapseTask = nil
+      equalizerCursor.isAnimating = false
+      waveform.resetSmoothing()
       if let stateToken { recorder.removeStateObserver(stateToken) }
       if let waveformToken { recorder.removeWaveformObserver(waveformToken) }
       stateToken = nil
@@ -1196,14 +1798,252 @@
       }
     }
 
+    // MARK: Hover & Drag
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let trackingArea { removeTrackingArea(trackingArea) }
+      let area = NSTrackingArea(
+        rect: bounds,
+        options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+        owner: self, userInfo: nil)
+      addTrackingArea(area)
+      trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+      hoverCollapseTask?.cancel()
+      hoverCollapseTask = nil
+      if !isHovered {
+        isHovered = true
+        refresh()
+      }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+      hoverCollapseTask?.cancel()
+      hoverCollapseTask = Task { @MainActor [weak self] in
+        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        guard let self else { return }
+        self.isHovered = false
+        self.refresh()
+      }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+      let local = convert(event.locationInWindow, from: nil)
+      if let hit = hitTest(local), hit is MacClickButton || hit.superview is MacClickButton {
+        super.mouseDown(with: event)
+        return
+      }
+      guard !usesHardwareNotch else { return }
+      dragStartScreen = NSEvent.mouseLocation
+      dragStartOrigin = window?.frame.origin
+      dragDetached = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+      guard let startScreen = dragStartScreen, let startOrigin = dragStartOrigin else { return }
+      let now = NSEvent.mouseLocation
+      let dx = Double(now.x - startScreen.x)
+      let dy = Double(now.y - startScreen.y)
+      if !dragDetached {
+        guard MacPanelSnap.shouldBreakFree(dx: dx, dy: dy) else { return }
+        dragDetached = true
+      }
+      CapturePanel.updateDrag(
+        to: NSPoint(x: startOrigin.x + CGFloat(dx), y: startOrigin.y + CGFloat(dy)))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+      let wasDragged = dragDetached
+      dragStartScreen = nil
+      dragStartOrigin = nil
+      dragDetached = false
+      if wasDragged {
+        CapturePanel.endDrag()
+      } else if idleMini {
+        CapturePanel.onStartDictation?()
+      }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+      buildContextMenu()
+    }
+
+    // MARK: Context Menu & In-HUD Switchers
+
+    private func buildContextMenu() -> NSMenu {
+      let menu = NSMenu()
+      menu.autoenablesItems = false
+
+      if !recorder.busy {
+        let dictate = NSMenuItem(
+          title: "Start dictation", action: #selector(contextStartDictation), keyEquivalent: "")
+        dictate.target = self
+        menu.addItem(dictate)
+      } else if phase == .recording {
+        let stop = NSMenuItem(
+          title: "Finish dictation", action: #selector(finishPressed), keyEquivalent: "")
+        stop.target = self
+        menu.addItem(stop)
+        let send = NSMenuItem(
+          title: "Finish & Send (Enter)", action: #selector(sendPressed), keyEquivalent: "")
+        send.target = self
+        menu.addItem(send)
+        let cancel = NSMenuItem(
+          title: "Cancel recording", action: #selector(cancelPressed), keyEquivalent: "")
+        cancel.target = self
+        menu.addItem(cancel)
+      }
+      menu.addItem(.separator())
+
+      // Speech model switcher (idle only)
+      let modelMenuItem = NSMenuItem(title: "Speech model", action: nil, keyEquivalent: "")
+      let modelSubmenu = NSMenu()
+      modelSubmenu.autoenablesItems = false
+      let choices = recorder.options.macDictationChoices(
+        hasKey: { Vault.cachedContains($0) ?? Vault.contains($0) })
+      for choice in choices {
+        let item = NSMenuItem(
+          title: choice.menuTitle, action: #selector(contextSelectModel(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = choice
+        item.state = choice.route == recorder.options.route ? .on : .off
+        item.isEnabled = canConfigure
+        modelSubmenu.addItem(item)
+      }
+      modelMenuItem.submenu = modelSubmenu
+      menu.addItem(modelMenuItem)
+
+      // Microphone switcher
+      let micMenuItem = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
+      micMenuItem.submenu = buildMicSubmenu()
+      menu.addItem(micMenuItem)
+
+      // Expand / Compact toggle
+      let toggleStyleTitle =
+        MacAccess.panelStyle == .bottomCapsule ? "Expand to Full Panel" : "Compact to Mini Pill"
+      let toggleStyle = NSMenuItem(
+        title: toggleStyleTitle, action: #selector(contextToggleCompact), keyEquivalent: "")
+      toggleStyle.target = self
+      menu.addItem(toggleStyle)
+
+      // Snap position submenu (disabled when locked to the hardware notch bezel)
+      if !usesHardwareNotch {
+        let snapItem = NSMenuItem(title: "Snap Position", action: nil, keyEquivalent: "")
+        let snapMenu = NSMenu()
+        for anchor in MacSnapAnchor.allCases {
+          let item = NSMenuItem(
+            title: anchor.label, action: #selector(contextSnapAnchor(_:)), keyEquivalent: "")
+          item.target = self
+          item.representedObject = anchor.rawValue
+          item.state = snapAnchor == anchor ? .on : .off
+          snapMenu.addItem(item)
+        }
+        snapMenu.addItem(.separator())
+        let resetSnap = NSMenuItem(
+          title: "Reset Default Position", action: #selector(contextResetSnap), keyEquivalent: "")
+        resetSnap.target = self
+        snapMenu.addItem(resetSnap)
+        snapItem.submenu = snapMenu
+        menu.addItem(snapItem)
+      }
+
+      menu.addItem(.separator())
+      if MacAccess.alwaysShowMiniCapsule {
+        let hideMini = NSMenuItem(
+          title: "Hide Idle Mini Capsule", action: #selector(contextHideIdleMini), keyEquivalent: "")
+        hideMini.target = self
+        menu.addItem(hideMini)
+      }
+      let openStudio = NSMenuItem(
+        title: "Open Yapperly", action: #selector(contextOpenStudio), keyEquivalent: "")
+      openStudio.target = self
+      menu.addItem(openStudio)
+      let openSettings = NSMenuItem(
+        title: "Settings…", action: #selector(contextOpenSettings), keyEquivalent: "")
+      openSettings.target = self
+      menu.addItem(openSettings)
+      return menu
+    }
+
+    private func buildMicSubmenu() -> NSMenu {
+      let submenu = NSMenu()
+      let inputs = AudioInput.list()
+      let preferred = AudioInput.preferredUID()
+      if inputs.isEmpty {
+        let none = NSMenuItem(title: "No microphones found", action: nil, keyEquivalent: "")
+        none.isEnabled = false
+        submenu.addItem(none)
+      } else {
+        for input in inputs {
+          let item = NSMenuItem(
+            title: input.name, action: #selector(contextSelectMic(_:)), keyEquivalent: "")
+          item.target = self
+          item.representedObject = input.id
+          item.state = input.id == preferred ? .on : .off
+          submenu.addItem(item)
+        }
+      }
+      return submenu
+    }
+
+    @objc private func contextStartDictation() { CapturePanel.onStartDictation?() }
+    @objc private func contextToggleCompact() { CapturePanel.toggleCompactStyle() }
+    @objc private func contextOpenStudio() { CapturePanel.onOpenStudio?() }
+    @objc private func contextOpenSettings() { CapturePanel.onOpenSettings?() }
+
+    @objc private func contextHideIdleMini() {
+      UserDefaults.standard.set(false, forKey: MacPanelStyle.alwaysShowMiniKey)
+      CapturePanel.syncPersistentMini(recorder)
+    }
+
+    @objc private func contextSnapAnchor(_ sender: NSMenuItem) {
+      guard let raw = sender.representedObject as? String, let anchor = MacSnapAnchor(rawValue: raw)
+      else { return }
+      CapturePanel.snapToAnchor(anchor)
+    }
+
+    @objc private func contextResetSnap() {
+      CapturePanel.snapToAnchor(nil)
+    }
+
+    private var canConfigure: Bool {
+      !recorder.busy && !recorder.modal && !recorder.showingSetup && !recorder.showingExtras
+    }
+
+    @objc private func contextSelectModel(_ sender: NSMenuItem) {
+      guard canConfigure, let choice = sender.representedObject as? Options else { return }
+      do {
+        let validated = try recorder.options.selectingMacDictation(
+          choice, phase: recorder.flow.phase, hasKey: Vault.contains)
+        try recorder.save(validated)
+      } catch {
+        recorder.notice = error.localizedDescription
+      }
+    }
+
+    @objc private func contextSelectMic(_ sender: NSMenuItem) {
+      guard let uid = sender.representedObject as? String else { return }
+      var order = AudioInput.order.filter { $0 != uid }
+      order.insert(uid, at: 0)
+      UserDefaults.standard.set(order, forKey: "microphoneOrder")
+      recorder.notice = "Preferred microphone updated for next take."
+    }
+
+    @objc private func showMicPickerMenu() {
+      guard let button = micPickerButton else { return }
+      let menu = buildMicSubmenu()
+      menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+    }
+
     // MARK: Surface
 
     private func setupSurface() {
       wantsLayer = true
       innerView.translatesAutoresizingMaskIntoConstraints = false
       if usesHardwareNotch {
-        // Black extension of the camera housing: flush top edge, rounded bottom corners only.
-        // An unflipped NSView's layer is not geometry-flipped, so minY is the bottom edge.
         let notch = NSView()
         notch.wantsLayer = true
         notch.layer?.backgroundColor = MacTheme.notchFillCG
@@ -1220,7 +2060,6 @@
         let glass = NSGlassEffectView()
         glass.style = .regular
         glass.cornerRadius = cornerRadius
-        // Content goes in `contentView`; NSGlassEffectView doesn't order arbitrary subviews.
         glass.contentView = innerView
         pin(innerView, to: glass)
         glassView = glass
@@ -1278,20 +2117,35 @@
     // MARK: Shared views
 
     private func setupSharedViews() {
-      // Live preview clips to three lines and anchors the newest text at the bottom.
+      // Live preview clips to three lines with a subtle top fade mask and trailing equalizer cursor.
       previewContainer.translatesAutoresizingMaskIntoConstraints = false
       previewContainer.wantsLayer = true
       previewContainer.layer?.masksToBounds = true
+      previewFadeMask.colors = [
+        NSColor.black.withAlphaComponent(0.0).cgColor,
+        NSColor.black.cgColor,
+        NSColor.black.cgColor,
+      ]
+      previewFadeMask.locations = [0.0, 0.24, 1.0]
+      previewFadeMask.startPoint = CGPoint(x: 0.5, y: 1.0)
+      previewFadeMask.endPoint = CGPoint(x: 0.5, y: 0.0)
       previewLabel.setAccessibilityIdentifier("livePreview")
       if layoutKind != .panel { previewLabel.font = .systemFont(ofSize: 13, weight: .medium) }
-      previewLabel.preferredMaxLayoutWidth = contentWidth
+      previewLabel.preferredMaxLayoutWidth = max(60, contentWidth - 18)
+      equalizerCursor.translatesAutoresizingMaskIntoConstraints = false
       previewContainer.addSubview(previewLabel)
+      previewContainer.addSubview(equalizerCursor)
       let previewHeight = previewContainer.heightAnchor.constraint(equalToConstant: 18)
       previewHeightConstraint = previewHeight
       NSLayoutConstraint.activate([
         previewLabel.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
-        previewLabel.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
+        previewLabel.trailingAnchor.constraint(
+          equalTo: equalizerCursor.leadingAnchor, constant: -4),
         previewLabel.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor),
+        equalizerCursor.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
+        equalizerCursor.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -2),
+        equalizerCursor.widthAnchor.constraint(equalToConstant: 14),
+        equalizerCursor.heightAnchor.constraint(equalToConstant: 12),
         previewHeight,
         previewContainer.widthAnchor.constraint(equalToConstant: contentWidth),
       ])
@@ -1316,7 +2170,7 @@
         recordingDot.heightAnchor.constraint(equalToConstant: 6),
       ])
 
-      for label in [compactStatusLabel, timerLabel, modelLabel, badgeLabel] {
+      for label in [compactStatusLabel, timerLabel, modelLabel, badgeLabel, keycapLabel, cancelGuardLabel, silentMicLabel] {
         label.maximumNumberOfLines = 1
       }
       compactStatusLabel.lineBreakMode = .byTruncatingTail
@@ -1324,6 +2178,21 @@
       timerLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
       modelLabel.lineBreakMode = .byTruncatingMiddle
       badgeLabel.lineBreakMode = .byTruncatingTail
+
+      keycapContainer.wantsLayer = true
+      keycapContainer.layer?.cornerRadius = 6
+      keycapContainer.layer?.borderWidth = 0.5
+      keycapContainer.translatesAutoresizingMaskIntoConstraints = false
+      keycapLabel.stringValue = MacAccess.activeKeycapLabel
+      keycapContainer.addSubview(keycapLabel)
+      NSLayoutConstraint.activate([
+        keycapLabel.leadingAnchor.constraint(equalTo: keycapContainer.leadingAnchor, constant: 6),
+        keycapLabel.trailingAnchor.constraint(equalTo: keycapContainer.trailingAnchor, constant: -6),
+        keycapLabel.topAnchor.constraint(equalTo: keycapContainer.topAnchor, constant: 2),
+        keycapLabel.bottomAnchor.constraint(equalTo: keycapContainer.bottomAnchor, constant: -2),
+      ])
+      keycapContainer.setContentHuggingPriority(.required, for: .horizontal)
+      keycapContainer.setContentCompressionResistancePriority(.required, for: .horizontal)
 
       let finishSize: CGFloat
       let cancelSize: CGFloat
@@ -1333,6 +2202,47 @@
       case .notch: (finishSize, cancelSize) = (24, 20)
       }
       let forced = usesHardwareNotch
+
+      // Idle mini quick-record button
+      let recBtn = MacClickButton(
+        title: "Dictate",
+        font: .systemFont(ofSize: 11.5, weight: .semibold),
+        textColor: { dark, _ in MacTheme.hudPrimary(dark: dark || forced) },
+        fill: { dark, active in MacTheme.hudControlFillCG(dark: dark || forced, active: active) },
+        cornerRadius: 12,
+        horizontalPadding: 9,
+        verticalPadding: 0,
+        useAutoLayout: true,
+        onClick: { CapturePanel.onStartDictation?() })
+      recBtn.toolTip = "Start dictation"
+      recBtn.isHidden = !idleMini
+      NSLayoutConstraint.activate([
+        recBtn.widthAnchor.constraint(equalToConstant: ceil(recBtn.measuredSize().width)),
+        recBtn.heightAnchor.constraint(equalToConstant: 24),
+      ])
+      self.recordMiniButton = recBtn
+
+      // Send (Finish + Enter) button
+      if layoutKind != .notch {
+        let sBtn = MacClickButton(
+          title: "↵",
+          font: .systemFont(ofSize: 12, weight: .semibold),
+          textColor: { dark, _ in MacTheme.hudPrimary(dark: dark || forced) },
+          fill: { dark, active in MacTheme.hudControlFillCG(dark: dark || forced, active: active) },
+          cornerRadius: finishSize / 2,
+          horizontalPadding: 0,
+          verticalPadding: 0,
+          useAutoLayout: true,
+          onClick: { [weak self] in self?.sendPressed() })
+        sBtn.toolTip = "Finish and send (Enter)"
+        sBtn.accessibilityText = "Finish and send"
+        NSLayoutConstraint.activate([
+          sBtn.widthAnchor.constraint(equalToConstant: finishSize),
+          sBtn.heightAnchor.constraint(equalToConstant: finishSize),
+        ])
+        self.sendButton = sBtn
+      }
+
       if let target = translationTarget {
         let fontSize: CGFloat = layoutKind == .notch ? 10.5 : 11.5
         let hPad: CGFloat = layoutKind == .notch ? 6 : 8
@@ -1381,7 +2291,6 @@
       self.swapButton = swapBtn
 
       let stopSize = round(finishSize * 0.4)
-      // Pre-render both appearances once so hover never redraws glyph bitmaps.
       let stopLight = MacAssets.glyphStopSquareCG(
         size: stopSize, color: MacTheme.hudRecordingDotCG(dark: false))
       let stopDark = MacAssets.glyphStopSquareCG(
@@ -1416,13 +2325,82 @@
         iconResolver: { dark in dark || forced ? xDark : xLight },
         useAutoLayout: true,
         onClick: { [weak self] in self?.cancelPressed() })
-      cancelButton.toolTip = "Cancel recording"
+      cancelButton.toolTip = "Cancel recording (Esc)"
       cancelButton.accessibilityText = "Cancel recording"
       NSLayoutConstraint.activate([
         cancelButton.widthAnchor.constraint(equalToConstant: cancelSize),
         cancelButton.heightAnchor.constraint(equalToConstant: cancelSize),
       ])
       self.cancelButton = cancelButton
+
+      // Cancel-guard confirmation row (>= 30 s takes)
+      cancelGuardRow.orientation = .horizontal
+      cancelGuardRow.alignment = .centerY
+      cancelGuardRow.spacing = 6
+      cancelGuardRow.translatesAutoresizingMaskIntoConstraints = false
+      cancelGuardLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+      cancelGuardLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      let discardBtn = MacClickButton(
+        title: "Discard",
+        font: .systemFont(ofSize: 11.5, weight: .semibold),
+        textColor: { dark, _ in NSColor(cgColor: MacTheme.hudRecordingDotCG(dark: dark || forced)) ?? .systemRed },
+        fill: { dark, active in MacTheme.hudStopTintFillCG(dark: dark || forced, active: active) },
+        cornerRadius: 11,
+        horizontalPadding: 9,
+        verticalPadding: 0,
+        useAutoLayout: true,
+        onClick: { [weak self] in self?.confirmDiscardPressed() })
+      NSLayoutConstraint.activate([
+        discardBtn.widthAnchor.constraint(equalToConstant: ceil(discardBtn.measuredSize().width)),
+        discardBtn.heightAnchor.constraint(equalToConstant: 22),
+      ])
+      let resumeBtn = MacClickButton(
+        title: "Resume",
+        font: .systemFont(ofSize: 11.5, weight: .semibold),
+        textColor: { dark, _ in MacTheme.hudPrimary(dark: dark || forced) },
+        fill: { dark, active in MacTheme.hudControlFillCG(dark: dark || forced, active: active) },
+        cornerRadius: 11,
+        horizontalPadding: 9,
+        verticalPadding: 0,
+        useAutoLayout: true,
+        onClick: { [weak self] in self?.resumeRecordingPressed() })
+      NSLayoutConstraint.activate([
+        resumeBtn.widthAnchor.constraint(equalToConstant: ceil(resumeBtn.measuredSize().width)),
+        resumeBtn.heightAnchor.constraint(equalToConstant: 22),
+      ])
+      self.discardConfirmButton = discardBtn
+      self.resumeButton = resumeBtn
+      cancelGuardRow.addArrangedSubview(cancelGuardLabel)
+      cancelGuardRow.addArrangedSubview(resumeBtn)
+      cancelGuardRow.addArrangedSubview(discardBtn)
+      cancelGuardRow.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+      cancelGuardRow.isHidden = true
+
+      // Silent-mic alert + inline mic picker row
+      silentMicRow.orientation = .horizontal
+      silentMicRow.alignment = .centerY
+      silentMicRow.spacing = 6
+      silentMicRow.translatesAutoresizingMaskIntoConstraints = false
+      silentMicLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+      let micBtn = MacClickButton(
+        title: "Switch mic ▾",
+        font: .systemFont(ofSize: 11, weight: .semibold),
+        textColor: { dark, _ in MacTheme.hudPrimary(dark: dark || forced) },
+        fill: { dark, active in MacTheme.hudControlFillCG(dark: dark || forced, active: active) },
+        cornerRadius: 10,
+        horizontalPadding: 8,
+        verticalPadding: 0,
+        useAutoLayout: true,
+        onClick: { [weak self] in self?.showMicPickerMenu() })
+      NSLayoutConstraint.activate([
+        micBtn.widthAnchor.constraint(equalToConstant: ceil(micBtn.measuredSize().width)),
+        micBtn.heightAnchor.constraint(equalToConstant: 20),
+      ])
+      self.micPickerButton = micBtn
+      silentMicRow.addArrangedSubview(silentMicLabel)
+      silentMicRow.addArrangedSubview(micBtn)
+      silentMicRow.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+      silentMicRow.isHidden = true
     }
 
     private func horizontalRow(spacing: CGFloat) -> NSStackView {
@@ -1435,7 +2413,47 @@
       return row
     }
 
-    // MARK: A. Panel (bottom panel, top center, notch on displays without one)
+    private var growsUpward: Bool {
+      if let snapAnchor { return snapAnchor.expandsUpward }
+      return !style.anchorsAtTop
+    }
+
+    func refreshIdleKeycap() {
+      guard idleMini else { return }
+      keycapLabel.stringValue = MacAccess.activeKeycapLabel
+    }
+
+    func updateSnapAnchor(_ anchor: MacSnapAnchor?) {
+      guard !usesHardwareNotch else { return }
+      let wasUpward = growsUpward
+      snapAnchor = anchor
+      guard growsUpward != wasUpward else { return }
+      let sections: [NSView]
+      switch layoutKind {
+      case .panel:
+        guard let controlRow = panelControlRow else { return }
+        sections =
+          growsUpward
+          ? [previewContainer, divider, silentMicRow, cancelGuardRow, waveform, controlRow]
+          : [controlRow, waveform, cancelGuardRow, silentMicRow, divider, previewContainer]
+      case .capsule:
+        guard let capsuleRow = capsuleControlRow else { return }
+        sections =
+          growsUpward
+          ? [previewContainer, divider, silentMicRow, cancelGuardRow, capsuleRow]
+          : [capsuleRow, cancelGuardRow, silentMicRow, divider, previewContainer]
+      case .notch:
+        return
+      }
+      for subview in stack.arrangedSubviews {
+        stack.removeArrangedSubview(subview)
+        subview.removeFromSuperview()
+      }
+      for section in sections { stack.addArrangedSubview(section) }
+      layoutSubtreeIfNeeded()
+    }
+
+    // MARK: A. Panel
 
     private func setupPanelLayout() {
       stack.spacing = 8
@@ -1489,12 +2507,11 @@
       textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
       textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-      let controlRow = horizontalRow(spacing: 10)
+      let controlRow = horizontalRow(spacing: 8)
       controlRow.addArrangedSubview(songbirdBadge)
       controlRow.addArrangedSubview(textStack)
-      if let swapButton {
-        controlRow.addArrangedSubview(swapButton)
-      }
+      if let swapButton { controlRow.addArrangedSubview(swapButton) }
+      if let sendButton { controlRow.addArrangedSubview(sendButton) }
       if let translateButton {
         controlRow.addArrangedSubview(translateButton)
         controlRow.setCustomSpacing(6, after: translateButton)
@@ -1505,16 +2522,16 @@
         controlRow.setCustomSpacing(6, after: finishButton)
       }
       controlRow.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+      panelControlRow = controlRow
 
-      // The control row stays put at the anchored edge; live text grows away from it.
       let sections: [NSView] =
-        style.anchorsAtTop
-        ? [controlRow, waveform, divider, previewContainer]
-        : [previewContainer, divider, waveform, controlRow]
+        growsUpward
+        ? [previewContainer, divider, silentMicRow, cancelGuardRow, waveform, controlRow]
+        : [controlRow, waveform, cancelGuardRow, silentMicRow, divider, previewContainer]
       for section in sections { stack.addArrangedSubview(section) }
     }
 
-    // MARK: B. Capsule (bottom pill)
+    // MARK: B. Capsule (speech bubble pill)
 
     private func setupCapsuleLayout() {
       stack.spacing = 7
@@ -1535,35 +2552,38 @@
         songbird.heightAnchor.constraint(equalToConstant: 18),
       ])
 
-      let capsuleRow = horizontalRow(spacing: 8)
+      let capsuleRow = horizontalRow(spacing: 7)
       capsuleRow.addArrangedSubview(songbird)
       capsuleRow.addArrangedSubview(recordingDot)
       capsuleRow.addArrangedSubview(waveform)
       capsuleRow.addArrangedSubview(timerLabel)
       capsuleRow.addArrangedSubview(statusLabel)
-      if let swapButton {
-        capsuleRow.addArrangedSubview(swapButton)
-      }
+      capsuleRow.addArrangedSubview(keycapContainer)
+      if let recordMiniButton { capsuleRow.addArrangedSubview(recordMiniButton) }
+      if let swapButton { capsuleRow.addArrangedSubview(swapButton) }
+      if let sendButton { capsuleRow.addArrangedSubview(sendButton) }
       if let translateButton {
         capsuleRow.addArrangedSubview(translateButton)
-        capsuleRow.setCustomSpacing(6, after: translateButton)
+        capsuleRow.setCustomSpacing(5, after: translateButton)
       }
       if let finishButton, let cancelButton {
         capsuleRow.addArrangedSubview(finishButton)
         capsuleRow.addArrangedSubview(cancelButton)
-        capsuleRow.setCustomSpacing(6, after: finishButton)
+        capsuleRow.setCustomSpacing(5, after: finishButton)
       }
       capsuleRow.setCustomSpacing(5, after: songbird)
-      capsuleRow.setCustomSpacing(10, after: recordingDot)
+      capsuleRow.setCustomSpacing(8, after: recordingDot)
       NSLayoutConstraint.activate([
         capsuleRow.heightAnchor.constraint(equalToConstant: 30),
         capsuleRow.widthAnchor.constraint(equalToConstant: contentWidth),
       ])
+      capsuleControlRow = capsuleRow
 
-      // Only live text grows the pill, upward from the stationary row.
-      stack.addArrangedSubview(previewContainer)
-      stack.addArrangedSubview(divider)
-      stack.addArrangedSubview(capsuleRow)
+      let sections: [NSView] =
+        growsUpward
+        ? [previewContainer, divider, silentMicRow, cancelGuardRow, capsuleRow]
+        : [capsuleRow, cancelGuardRow, silentMicRow, divider, previewContainer]
+      for section in sections { stack.addArrangedSubview(section) }
     }
 
     // MARK: C. Hardware notch
@@ -1589,7 +2609,6 @@
       leftWing.addArrangedSubview(compactStatusLabel)
       leftWing.setCustomSpacing(5, after: songbird)
 
-      // Physical camera housing: transparent clearance, nothing drawn under it.
       let notchSpacer = NSView()
       notchSpacer.translatesAutoresizingMaskIntoConstraints = false
 
@@ -1609,9 +2628,7 @@
       rightWing.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 0)
       rightWing.addArrangedSubview(flexSpacer)
       rightWing.addArrangedSubview(waveform)
-      if let translateButton {
-        rightWing.addArrangedSubview(translateButton)
-      }
+      if let translateButton { rightWing.addArrangedSubview(translateButton) }
       if let finishButton, let cancelButton {
         rightWing.addArrangedSubview(finishButton)
         rightWing.addArrangedSubview(cancelButton)
@@ -1632,7 +2649,6 @@
         wingRow.heightAnchor.constraint(equalToConstant: notchRowHeight),
       ])
 
-      // Below-notch drawer: live text, or the completion message + optional swap pill once dictation ends.
       statusLabel.maximumNumberOfLines = 3
       statusLabel.lineBreakMode = .byWordWrapping
       statusLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
@@ -1644,6 +2660,8 @@
       notchResultRow.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
 
       stack.addArrangedSubview(wingRow)
+      stack.addArrangedSubview(cancelGuardRow)
+      stack.addArrangedSubview(silentMicRow)
       stack.addArrangedSubview(divider)
       stack.addArrangedSubview(previewContainer)
       stack.addArrangedSubview(notchResultRow)
@@ -1671,11 +2689,17 @@
       timerLabel.textColor = MacTheme.hudSecondary(dark: dark)
       modelLabel.textColor = MacTheme.hudSecondary(dark: dark)
       badgeLabel.textColor = MacTheme.hudSecondary(dark: dark)
+      keycapLabel.textColor = MacTheme.hudSecondary(dark: dark)
+      cancelGuardLabel.textColor = MacTheme.hudPrimary(dark: dark)
+      silentMicLabel.textColor = NSColor.systemOrange
       badgeContainer.layer?.backgroundColor = MacTheme.hudControlFillCG(dark: dark, active: false)
+      keycapContainer.layer?.backgroundColor = MacTheme.hudControlFillCG(dark: dark, active: false)
+      keycapContainer.layer?.borderColor = MacTheme.separatorCG(dark: dark)
       songbirdBadge.layer?.backgroundColor = MacTheme.hudControlFillCG(dark: dark, active: false)
       divider.layer?.backgroundColor = MacTheme.separatorCG(dark: dark)
       recordingDot.layer?.backgroundColor = MacTheme.hudRecordingDotCG(dark: dark)
       waveform.barColor = MacTheme.hudWaveformCG(dark: dark)
+      equalizerCursor.barColor = MacTheme.hudWaveformCG(dark: dark)
       songbird.forceDark = usesHardwareNotch
       songbird.needsDisplay = true
       effectView?.layer?.borderColor = MacTheme.windowBorderCG(dark: dark)
@@ -1684,16 +2708,22 @@
         surfaceView.layer?.borderColor = MacTheme.notchBorderCG
       }
       CATransaction.commit()
+      recordMiniButton?.updateVisuals()
+      sendButton?.updateVisuals()
       translateButton?.updateVisuals()
       swapButton?.updateVisuals()
       finishButton?.updateVisuals()
       cancelButton?.updateVisuals()
+      discardConfirmButton?.updateVisuals()
+      resumeButton?.updateVisuals()
+      micPickerButton?.updateVisuals()
     }
 
     // MARK: State
 
     private var phase: Flow.Phase {
-      recorder.flow.id == session ? recorder.flow.phase : .idle
+      guard let session else { return .idle }
+      return recorder.flow.id == session ? recorder.flow.phase : .idle
     }
 
     var preferredHeight: CGFloat {
@@ -1719,9 +2749,29 @@
       return "\(s / 60):" + (s % 60 < 10 ? "0" : "") + "\(s % 60)"
     }
 
+    @discardableResult
+    func handleCancelRequest() -> Bool {
+      let currentPhase = phase
+      guard currentPhase != .idle, recorder.flow.canCancel else { return false }
+      if confirmingCancel {
+        confirmingCancel = false
+        recorder.cancel()
+        return true
+      }
+      if CancelGuardPolicy.requiresConfirmation(elapsedSeconds: recorder.seconds, phase: currentPhase)
+      {
+        confirmingCancel = true
+        refresh()
+      } else {
+        recorder.cancel()
+      }
+      return true
+    }
+
     private func refresh(resizeWindow: Bool = true) {
       let currentPhase = phase
       let recording = currentPhase == .recording
+      if !recording { confirmingCancel = false }
       let result = recorder.shortcutResult
       let livePreview = recorder.flow.livePreview(
         route: recorder.options.route, text: recorder.text, draft: recorder.draft)
@@ -1729,25 +2779,57 @@
         currentPhase == .translating && livePreview.isEmpty && !recorder.original.isEmpty
         ? String(recorder.original.suffix(256))
         : livePreview
-      let showPreview = currentPhase != .idle && !preview.isEmpty
+      let showPreview = !idleMini && currentPhase != .idle && !preview.isEmpty
       previewContainer.isHidden = !showPreview
       previewLabel.alphaValue = currentPhase == .translating ? 0.5 : 1.0
+      equalizerCursor.isHidden = !(showPreview && (recording || currentPhase == .finishing))
+      equalizerCursor.isAnimating = !equalizerCursor.isHidden
       if showPreview {
         previewLabel.stringValue = preview
         let font = previewLabel.font ?? NSFont.systemFont(ofSize: 14, weight: .medium)
         let measured = (preview as NSString).boundingRect(
-          with: NSSize(width: contentWidth, height: 1000),
+          with: NSSize(width: max(60, contentWidth - 18), height: 1000),
           options: [.usesLineFragmentOrigin, .usesFontLeading],
           attributes: [.font: font]
         ).height
         let line = ceil(font.ascender - font.descender + font.leading)
-        previewHeightConstraint?.constant = min(line * 3 + 2, max(line, ceil(measured + 2)))
+        let clampedHeight = min(line * 3 + 2, max(line, ceil(measured + 2)))
+        previewHeightConstraint?.constant = clampedHeight
+        if measured > line * 2.5 {
+          previewFadeMask.frame = NSRect(x: 0, y: 0, width: contentWidth, height: clampedHeight)
+          previewContainer.layer?.mask = previewFadeMask
+        } else {
+          previewContainer.layer?.mask = nil
+        }
+      } else {
+        previewContainer.layer?.mask = nil
       }
+
+      // Cancel guard & silent mic banners
+      cancelGuardRow.isHidden = !confirmingCancel
+      if confirmingCancel {
+        cancelGuardLabel.stringValue = "Discard \(Self.clock(recorder.seconds)) recording?"
+      }
+      let showSilentMic =
+        !idleMini && !confirmingCancel
+        && SilentMicPolicy.shouldWarn(
+          phase: currentPhase,
+          elapsedSeconds: recorder.seconds,
+          hadSignal: recorder.microphoneHistory.hasObservedSignal,
+          hasPreview: !preview.isEmpty)
+      silentMicRow.isHidden = !showSilentMic
+
       recordingDot.isHidden = !recording
-      let showsFinish = recording
-      let showsTranslate = recording && translateButton != nil
-      let showsCancel = currentPhase != .idle && recorder.flow.canCancel
-      let swapTitle = currentPhase == .idle ? recorder.cursorSwapTitle : nil
+      let capsuleHoverActive = layoutKind != .capsule || isHovered || confirmingCancel
+      let showsFinish = recording && capsuleHoverActive
+      let showsSend = recording && sendButton != nil && (layoutKind == .panel || isHovered)
+      let showsTranslate = recording && translateButton != nil && capsuleHoverActive
+      let showsCancel = !idleMini && currentPhase != .idle && recorder.flow.canCancel && capsuleHoverActive
+      let swapTitle = !idleMini && currentPhase == .idle ? recorder.cursorSwapTitle : nil
+      recordMiniButton?.isHidden = !(idleMini && isHovered)
+      keycapContainer.isHidden = !(idleMini && !isHovered)
+      keycapLabel.stringValue = MacAccess.activeKeycapLabel
+      sendButton?.isHidden = !showsSend
       translateButton?.isHidden = !showsTranslate
       finishButton?.isHidden = !showsFinish
       cancelButton?.isHidden = !showsCancel
@@ -1771,13 +2853,17 @@
         }
 
       let statusText: String =
-        switch currentPhase {
-        case .preparing: "Connecting…"
-        case .recording: "Listening · " + Self.clock(recorder.seconds)
-        case .finishing: "Finishing…"
-        case .translating: translatingStatus
-        case .delivering: "Inserting…"
-        case .idle: result
+        if idleMini {
+          "Ready"
+        } else {
+          switch currentPhase {
+          case .preparing: "Connecting…"
+          case .recording: "Listening · " + Self.clock(recorder.seconds)
+          case .finishing: "Finishing…"
+          case .translating: translatingStatus
+          case .delivering: "Inserting…"
+          case .idle: result
+          }
         }
 
       switch layoutKind {
@@ -1792,6 +2878,7 @@
           modelLabel.stringValue = recorder.options.modelTitle
         }
         var available = contentWidth - 30 - 10
+        if showsSend { available -= 28 + 8 }
         if showsTranslate, let tw = translateWidthConstraint?.constant { available -= tw + 6 }
         if swapTitle != nil, let sw = swapWidthConstraint?.constant { available -= sw + 10 }
         if showsFinish { available -= 28 + 6 }
@@ -1802,10 +2889,10 @@
         divider.isHidden = !showPreview
         waveform.isHidden = !recording
         timerLabel.isHidden = !recording
-        statusLabel.isHidden = recording
+        statusLabel.isHidden = recording || (idleMini && isHovered)
         timerLabel.stringValue = Self.clock(recorder.seconds)
         statusLabel.stringValue = recording ? "" : statusText
-        setCornerRadius(showPreview ? 18 : 22)
+        setCornerRadius(showPreview || confirmingCancel || showSilentMic ? 18 : 22)
       case .notch:
         waveform.isHidden = !recording
         let succeeded =
@@ -1834,6 +2921,10 @@
       if resizeWindow { CapturePanel.resize(height: preferredHeight) }
     }
 
+    @objc private func sendPressed() {
+      recorder.stop(sendAfter: true)
+    }
+
     @objc private func translatePressed() {
       recorder.stop(translate: true)
     }
@@ -1847,7 +2938,17 @@
     }
 
     @objc private func cancelPressed() {
+      handleCancelRequest()
+    }
+
+    @objc private func confirmDiscardPressed() {
+      confirmingCancel = false
       recorder.cancel()
+    }
+
+    @objc private func resumeRecordingPressed() {
+      confirmingCancel = false
+      refresh()
     }
   }
 #endif

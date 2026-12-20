@@ -112,6 +112,8 @@ targets:
         YapperBuildChannel: $(YAPPER_BUILD_CHANNEL)
         CFBundleIconFile: AppIcon
         NSBonjourServices: ["_yapperly._tcp"]
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [yapperly]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSMicrophoneUsageDescription: Yapperly records audio for dictation when you choose to start.

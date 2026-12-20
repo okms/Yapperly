@@ -13,6 +13,8 @@ public struct MicrophoneHistory: Sendable {
   private var hadSignal = false
   private var recentPeak: Float = 0
 
+  public var hasObservedSignal: Bool { hadSignal }
+
   public init() {}
 
   /// Keep evidence from the entire take, even after speech scrolls off the meter.

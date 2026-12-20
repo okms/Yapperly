@@ -6,9 +6,12 @@ public enum MacPanelStyle: String, Codable, CaseIterable, Sendable {
   case bottomCapsule = "Bottom capsule"
   case notch = "Notch"
   case topCenter = "Top center"
+  case none = "None"
 
   public static let storageKey = "macPanelStyle"
-  public static let defaultStyle: Self = .bottomPanel
+  public static let alwaysShowMiniKey = "macAlwaysShowMiniCapsule"
+  public static let clickMenuBarToRecordKey = "macClickMenuBarToRecord"
+  public static let defaultStyle: Self = .bottomCapsule
 
   public init(storedRawValue: String?) {
     self = Self(rawValue: storedRawValue ?? "") ?? .defaultStyle
@@ -16,6 +19,7 @@ public enum MacPanelStyle: String, Codable, CaseIterable, Sendable {
 
   public var anchorsAtTop: Bool { self == .notch || self == .topCenter }
   public var isCompact: Bool { self == .bottomCapsule }
+  public var isHidden: Bool { self == .none }
 
   public static let capsuleWaveformHeight: Double = 28
 
@@ -31,6 +35,7 @@ public enum MacPanelStyle: String, Codable, CaseIterable, Sendable {
     case .bottomCapsule: "Compact glass pill with an inline waveform near the bottom."
     case .notch: "Expands from the MacBook notch, or top center on external displays."
     case .topCenter: "Floating glass panel centered below the menu bar."
+    case .none: "Menu bar indicator only; no floating dictation panel."
     }
   }
 }

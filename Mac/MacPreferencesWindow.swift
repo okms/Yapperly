@@ -24,6 +24,8 @@
     private var pasteFallback: Bool
     private var playSoundEffects: Bool
     private var panelStyle: MacPanelStyle
+    private var alwaysShowMini: Bool
+    private var clickMenuBarToRecord: Bool
     private var launchAtLogin: Bool
     private var meetingMode: MacMeetingSession.Mode
     private var meetingVoices = MacMeetingSession.identifyVoices
@@ -66,9 +68,16 @@
     private let translateHintLabel = makeMacLabel(
       "While dictating, press Control + Shift + Right Command to translate and paste.",
       font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
+    private let shortcutConflictLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 11), color: .systemOrange, wrapping: true)
     private let panelPopup = NSPopUpButton()
     private let panelHintLabel = makeMacLabel(
       "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
+    private let alwaysShowMiniCheck = NSButton(
+      checkboxWithTitle: "Always show mini capsule", target: nil, action: nil)
+    private let clickMenuBarCheck = NSButton(
+      checkboxWithTitle: "Click menu bar icon to record (right-click for menu)", target: nil,
+      action: nil)
     private let pasteCheck = NSButton(
       checkboxWithTitle: "Allow automatic paste", target: nil, action: nil)
     private let soundCheck = NSButton(
@@ -170,6 +179,7 @@
     private let speechLabel = makeMacLabel("", font: .systemFont(ofSize: 12), color: .secondaryLabelColor, wrapping: true)
     private let speechBtn = NSButton(title: "Allow", target: nil, action: nil)
     private let axLabel = makeMacLabel("", font: .systemFont(ofSize: 12), color: .secondaryLabelColor, wrapping: true)
+    private let axDragBtn = NSButton(title: "Drag Helper", target: nil, action: nil)
     private let axReqBtn = NSButton(title: "Request access", target: nil, action: nil)
     private let axSettingsBtn = NSButton(title: "Settings", target: nil, action: nil)
 
@@ -192,6 +202,8 @@
       self.playSoundEffects =
         UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
       self.panelStyle = MacAccess.panelStyle
+      self.alwaysShowMini = MacAccess.alwaysShowMiniCapsule
+      self.clickMenuBarToRecord = MacAccess.clickMenuBarToRecord
       self.launchAtLogin = MacAccess.launchAtLogin
       self.meetingMode = MacMeetingSession.mode
       self.meetingSummary = UserDefaults.standard.bool(forKey: MacMeetingSession.summaryKey)
@@ -304,12 +316,21 @@
       stack.addArrangedSubview(modifierHintLabel)
       stack.addArrangedSubview(sendHintLabel)
       stack.addArrangedSubview(translateHintLabel)
+      stack.addArrangedSubview(shortcutConflictLabel)
 
       panelPopup.addItems(withTitles: MacPanelStyle.allCases.map(\.rawValue))
       panelPopup.target = self
       panelPopup.action = #selector(panelStyleChanged)
       addLabeledRow("Dictation panel", control: panelPopup, to: stack)
       stack.addArrangedSubview(panelHintLabel)
+
+      alwaysShowMiniCheck.target = self
+      alwaysShowMiniCheck.action = #selector(checkboxChanged)
+      stack.addArrangedSubview(alwaysShowMiniCheck)
+
+      clickMenuBarCheck.target = self
+      clickMenuBarCheck.action = #selector(checkboxChanged)
+      stack.addArrangedSubview(clickMenuBarCheck)
 
       pasteCheck.target = self
       pasteCheck.action = #selector(checkboxChanged)
@@ -674,12 +695,15 @@
       axReqBtn.controlSize = .small
       axReqBtn.target = self
       axReqBtn.action = #selector(requestAccessibility)
+      axDragBtn.controlSize = .small
+      axDragBtn.target = self
+      axDragBtn.action = #selector(openAccessibilityDragHelper)
       axSettingsBtn.controlSize = .small
       axSettingsBtn.target = self
       axSettingsBtn.action = #selector(openAxSettings)
       let axRow = NSStackView(views: [
         makeMacLabel("Accessibility", font: .systemFont(ofSize: 12, weight: .medium)), axLabel,
-        NSView(), axReqBtn, axSettingsBtn,
+        NSView(), axDragBtn, axReqBtn, axSettingsBtn,
       ])
       axRow.orientation = .horizontal
       axRow.spacing = 8
@@ -789,13 +813,20 @@
       }
       tapHintLabel.isHidden = shortcutMode == .push
       holdHintLabel.isHidden = shortcutMode == .toggle
-      modifierHintLabel.isHidden = shortcutKey.modifier == nil
+      modifierHintLabel.isHidden =
+        shortcutKey.modifier == nil && shortcutKey.mouseButtonNumber == nil
       sendHintLabel.isHidden = shortcutKey != .command
       translateHintLabel.isHidden = shortcutKey != .command || !options.translate
+      let conflict = ShortcutConflict.detect(keyRawValue: shortcutKey.rawValue)
+      shortcutConflictLabel.stringValue = conflict?.warning ?? ""
+      shortcutConflictLabel.isHidden = conflict == nil
       if let idx = MacPanelStyle.allCases.firstIndex(of: panelStyle) {
         panelPopup.selectItem(at: idx)
       }
       panelHintLabel.stringValue = panelStyle.summary
+      alwaysShowMiniCheck.state = alwaysShowMini ? .on : .off
+      alwaysShowMiniCheck.isEnabled = !panelStyle.isHidden
+      clickMenuBarCheck.state = clickMenuBarToRecord ? .on : .off
       pasteCheck.state = pasteFallback ? .on : .off
       soundCheck.state = playSoundEffects ? .on : .off
       launchCheck.state = launchAtLogin ? .on : .off
@@ -925,7 +956,18 @@
       }
 
       let trusted = AXIsProcessTrusted()
-      axLabel.stringValue = trusted ? "Allowed" : "Not allowed"
+      if trusted {
+        AccessibilityHealthMonitor.recordCurrentTrust()
+        axLabel.stringValue = "Allowed"
+        axLabel.textColor = .secondaryLabelColor
+      } else if AccessibilityHealthMonitor.trustBroken {
+        axLabel.stringValue = "Needs re-enabling"
+        axLabel.textColor = .systemOrange
+      } else {
+        axLabel.stringValue = "Not allowed"
+        axLabel.textColor = .secondaryLabelColor
+      }
+      axDragBtn.isHidden = trusted
       axReqBtn.isHidden = trusted
       axSettingsBtn.isHidden = trusted
     }
@@ -972,6 +1014,8 @@
     }
 
     @objc private func checkboxChanged() {
+      alwaysShowMini = alwaysShowMiniCheck.state == .on
+      clickMenuBarToRecord = clickMenuBarCheck.state == .on
       pasteFallback = pasteCheck.state == .on
       playSoundEffects = soundCheck.state == .on
       launchAtLogin = launchCheck.state == .on
@@ -1378,6 +1422,7 @@
       }
     }
     @objc private func requestAccessibility() { MacAccess.requestAccessibility() }
+    @objc private func openAccessibilityDragHelper() { AccessibilityDragHelperPanel.show() }
     @objc private func openAxSettings() {
       if let url = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
@@ -1434,6 +1479,9 @@
         let oldPaste = UserDefaults.standard.object(forKey: "pasteFallback") as? Bool
         let oldSounds = UserDefaults.standard.object(forKey: "playSoundEffects") as? Bool ?? true
         let oldPanelStyle = UserDefaults.standard.string(forKey: MacPanelStyle.storageKey)
+        let oldAlwaysMini = UserDefaults.standard.bool(forKey: MacPanelStyle.alwaysShowMiniKey)
+        let oldClickMenuBar = UserDefaults.standard.bool(
+          forKey: MacPanelStyle.clickMenuBarToRecordKey)
         let oldMeetingMode = MacMeetingSession.mode
         let oldMeetingVoices = MacMeetingSession.identifyVoices
         let oldMeetingSummary = UserDefaults.standard.bool(forKey: MacMeetingSession.summaryKey)
@@ -1474,6 +1522,9 @@
           UserDefaults.standard.set(self.pasteFallback, forKey: "pasteFallback")
           UserDefaults.standard.set(self.playSoundEffects, forKey: "playSoundEffects")
           UserDefaults.standard.set(self.panelStyle.rawValue, forKey: MacPanelStyle.storageKey)
+          UserDefaults.standard.set(self.alwaysShowMini, forKey: MacPanelStyle.alwaysShowMiniKey)
+          UserDefaults.standard.set(
+            self.clickMenuBarToRecord, forKey: MacPanelStyle.clickMenuBarToRecordKey)
           MacMeetingSession.mode = self.meetingMode
           UserDefaults.standard.set(self.meetingVoices, forKey: MacMeetingSession.voicesKey)
           UserDefaults.standard.set(self.meetingSummary, forKey: MacMeetingSession.summaryKey)
@@ -1482,6 +1533,8 @@
           UserDefaults.standard.set(oldPaste, forKey: "pasteFallback")
           UserDefaults.standard.set(oldSounds, forKey: "playSoundEffects")
           UserDefaults.standard.set(oldPanelStyle, forKey: MacPanelStyle.storageKey)
+          UserDefaults.standard.set(oldAlwaysMini, forKey: MacPanelStyle.alwaysShowMiniKey)
+          UserDefaults.standard.set(oldClickMenuBar, forKey: MacPanelStyle.clickMenuBarToRecordKey)
           MacMeetingSession.mode = oldMeetingMode
           UserDefaults.standard.set(oldMeetingVoices, forKey: MacMeetingSession.voicesKey)
           UserDefaults.standard.set(oldMeetingSummary, forKey: MacMeetingSession.summaryKey)
@@ -1491,6 +1544,7 @@
         rollback.append { MacAccess.translationChordEnabled = oldOptions.translate }
         try TransactionalCommit.run(operations: operations, rollback: rollback)
         MacMeetingSession.shared.applyOfferSetting()
+        CapturePanel.syncPersistentMini(recorder)
         recorder.notice = ""
         recorder.refreshAccess()
         textCatalogTask?.cancel()
