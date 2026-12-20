@@ -1533,15 +1533,13 @@
 
       let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
       let wasVisible = panel.isVisible
-      if !wasVisible {
-        NSAnimationContext.runAnimationGroup { ctx in
-          ctx.duration = 0
-          panel.animator().alphaValue = reduceMotion ? 1 : 0
-        }
-        panel.alphaValue = reduceMotion ? 1 : 0
-      } else {
-        panel.alphaValue = 1
+      // Supersede an in-flight fade even if this panel is still ordered on screen.
+      let initialAlpha: CGFloat = wasVisible || reduceMotion ? 1 : 0
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = 0
+        panel.animator().alphaValue = initialAlpha
       }
+      panel.alphaValue = initialAlpha
       (panel.contentView as? CaptureStripView)?.detach()
       let strip = CaptureStripView(
         recorder: recorder, session: session, width: width, style: effectiveStyle,
@@ -1870,6 +1868,7 @@
     private let statusLabel: NSTextField
     private let compactStatusLabel = makeMacLabel(
       "", font: .monospacedDigitSystemFont(ofSize: 12, weight: .semibold))
+    private var idleSpacer: NSView?
     private let keycapContainer = NSView()
     private let keycapLabel = makeMacLabel("", font: .systemFont(ofSize: 10.5, weight: .semibold))
 
@@ -1968,6 +1967,7 @@
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func detach() {
+      isConfigured = false
       hoverCollapseTask?.cancel()
       hoverCollapseTask = nil
       equalizerCursor.isAnimating = false
@@ -1993,6 +1993,7 @@
     // MARK: Hover & Drag
 
     override func mouseEntered(with event: NSEvent) {
+      guard isConfigured else { return }
       hoverCollapseTask?.cancel()
       hoverCollapseTask = nil
       guard !isHovered else { return }
@@ -2021,6 +2022,7 @@
     }
 
     override func mouseExited(with event: NSEvent) {
+      guard isConfigured else { return }
       hoverCollapseTask?.cancel()
       hoverCollapseTask = Task { @MainActor [weak self] in
         do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
@@ -2838,6 +2840,14 @@
       capsuleRow.addArrangedSubview(recordingDot)
       capsuleRow.addArrangedSubview(waveform)
       capsuleRow.addArrangedSubview(statusLabel)
+      if idleMini {
+        let spacer = NSView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        capsuleRow.addArrangedSubview(spacer)
+        idleSpacer = spacer
+        keycapLabel.alignment = .center
+      }
       capsuleRow.addArrangedSubview(keycapContainer)
       if let recordMiniButton { capsuleRow.addArrangedSubview(recordMiniButton) }
       if let swapButton { capsuleRow.addArrangedSubview(swapButton) }
@@ -3112,6 +3122,7 @@
       let showsCancel = !confirmingCancel && !idleMini && currentPhase != .idle && recorder.flow.canCancel && capsuleHoverActive
       let swapTitle = !idleMini && currentPhase == .idle ? recorder.cursorSwapTitle : nil
       recordMiniButton?.isHidden = !(idleMini && isHovered)
+      idleSpacer?.isHidden = !isHovered
       keycapContainer.isHidden = !idleMini || !isHovered
       keycapLabel.stringValue = MacAccess.activeKeycapLabel
       sendButton?.isHidden = !showsSend
@@ -3174,8 +3185,11 @@
           // Only the presentation layer interpolates between the two sizes.
           let previous = miniWidth.constant
           miniWidth.constant = width
-          if let window, !wide, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+          if window != nil {
             layoutSubtreeIfNeeded()
+            window?.invalidateShadow()
+          }
+          if window != nil, !wide, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             let animation = CABasicAnimation(keyPath: "transform")
             let anchor = surfaceView.layer?.anchorPoint.x ?? 0.5
             var start = CATransform3DMakeScale(previous / width, 1, 1)
@@ -3185,7 +3199,6 @@
             animation.duration = isHovered ? Self.miniHoverRevealDuration : Self.miniHoverCollapseDuration
             animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
             surfaceView.layer?.add(animation, forKey: "mini.width")
-            window.invalidateShadow()
           }
         }
         statusLabel.stringValue = recording ? "" : statusText
