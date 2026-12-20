@@ -2,18 +2,45 @@
   import AppKit
   import YapperCore
 
-  /// Pure AppKit onboarding screen matching `App/Welcome.swift`.
+  /// Pure AppKit multi-step onboarding flow:
+  /// 1. Provider & API key (or On-device)
+  /// 2. Permissions (Microphone + Accessibility with floating Drag Helper)
+  /// 3. Live Microphone Test, Visual Keycap Shortcut Rehearsal, and Practice Box
   @MainActor
   final class MacWelcomeView: NSView, NSTextFieldDelegate {
+    private enum Step: Int {
+      case provider = 0
+      case permissions = 1
+      case rehearsal = 2
+    }
+
     private let recorder: Recorder
     private var draft: ProviderDraft
+    private var step: Step = .provider
     private var stored = false
     private var expanded = false
     private var errorText: String?
 
     private var activeLanguageSheet: MacLanguageSheetController?
     private var activeModelSheet: MacModelBrowserSheetController?
+    private var permissionPollTask: Task<Void, Never>?
+    private var stateToken: UUID?
 
+    // Local-only mic test (zero network traffic)
+    private let testMic = Microphone()
+    private var micTestTask: Task<Void, Never>?
+    private var micTestRunning = false
+    private var micTestHistory = MicrophoneHistory()
+
+    // Header / step controls
+    private let stepBadgeLabel = makeMacLabel(
+      "Step 1 of 3", font: .systemFont(ofSize: 11.5, weight: .semibold),
+      color: .secondaryLabelColor)
+    private let titleLabel = makeMacLabel(
+      "Set up dictation", font: .systemFont(ofSize: 24, weight: .bold))
+
+    // Step 1: Provider container
+    private let providerStepStack = NSStackView()
     private let providerPopup = NSPopUpButton()
     private let contextBadgeLabel = makeMacLabel(
       "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
@@ -25,17 +52,45 @@
     private let browseButton = NSButton(title: "Browse models", target: nil, action: nil)
     private let keyRow = NSStackView()
     private let keyField = NSSecureTextField()
-    private let savedCheckLabel = makeMacLabel("✓", font: .systemFont(ofSize: 14, weight: .bold), color: .systemGreen)
+    private let savedCheckLabel = makeMacLabel(
+      "✓", font: .systemFont(ofSize: 14, weight: .bold), color: .systemGreen)
     private let localInfoLabel = makeMacLabel(
       "",
       font: .systemFont(ofSize: 13), color: .labelColor, wrapping: true)
-    private let errorLabel = makeMacLabel("", font: .systemFont(ofSize: 13), color: .systemRed, wrapping: true)
+    private let errorLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 13), color: .systemRed, wrapping: true)
     private let googleLinkButton = NSButton(title: "Get a Gemini key ↗", target: nil, action: nil)
-    private let disclosureLabel = makeMacLabel("", font: .systemFont(ofSize: 13), color: .secondaryLabelColor, wrapping: true)
+    private let disclosureLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 13), color: .secondaryLabelColor, wrapping: true)
     private let keyDisclosureLabel = makeMacLabel(
       "Your key is saved in Keychain and sent only to your provider. Usage may cost money.",
       font: .systemFont(ofSize: 13), color: .secondaryLabelColor, wrapping: true)
-    private let micCaptionLabel = makeMacLabel("", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
+    private let micCaptionLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
+
+    // Step 2: Permissions container
+    private let permissionsStepStack = NSStackView()
+    private let micPermStatusLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 12.5, weight: .semibold), color: .secondaryLabelColor)
+    private let micPermButton = NSButton(title: "Allow Microphone", target: nil, action: nil)
+    private let axPermStatusLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 12.5, weight: .semibold), color: .secondaryLabelColor)
+    private let axDragHelperButton = NSButton(title: "Show Drag Helper", target: nil, action: nil)
+    private let axSettingsButton = NSButton(title: "Open Settings", target: nil, action: nil)
+
+    // Step 3: Rehearsal container
+    private let rehearsalStepStack = NSStackView()
+    private let micTestButton = NSButton(title: "Test Microphone", target: nil, action: nil)
+    private let micTestWaveform = MacWaveformView()
+    private let micTestStatusLabel = makeMacLabel(
+      "Speak a few words to verify your microphone (stays on this Mac).",
+      font: .systemFont(ofSize: 12), color: .secondaryLabelColor, wrapping: true)
+    private let shortcutKeycapLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 13, weight: .semibold), color: .labelColor)
+    private let shortcutRehearsalStatusLabel = makeMacLabel(
+      "Press your dictation shortcut once to verify it works.",
+      font: .systemFont(ofSize: 12), color: .secondaryLabelColor, wrapping: true)
+    private let practiceField = NSTextField()
 
     init(recorder: Recorder) {
       self.recorder = recorder
@@ -48,10 +103,18 @@
         stored = Vault.cachedContains(account) ?? false
       }
       buildUI()
+      stateToken = recorder.addStateObserver { [weak self] in self?.refreshRehearsalState() }
       refresh()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+      super.viewWillMove(toWindow: newWindow)
+      if newWindow == nil {
+        cleanupTransientState()
+      }
+    }
 
     override func viewDidChangeEffectiveAppearance() {
       super.viewDidChangeEffectiveAppearance()
@@ -61,8 +124,23 @@
     private func updateCanvasBackground() {
       effectiveAppearance.performAsCurrentDrawingAppearance {
         layer?.backgroundColor = MacTheme.canvas.cgColor
+        micTestWaveform.barColor = MacTheme.hudWaveformCG(
+          dark: MacTheme.isDark(effectiveAppearance))
       }
     }
+
+    private func cleanupTransientState() {
+      permissionPollTask?.cancel()
+      permissionPollTask = nil
+      stopMicTest()
+      recorder.shortcutTesting = false
+      if let stateToken {
+        recorder.removeStateObserver(stateToken)
+        self.stateToken = nil
+      }
+    }
+
+    // MARK: UI Construction
 
     private func buildUI() {
       let scroll = NSScrollView()
@@ -91,7 +169,7 @@
         doc.widthAnchor.constraint(equalTo: scroll.widthAnchor),
         root.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 20),
         root.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -20),
-        root.topAnchor.constraint(equalTo: doc.topAnchor, constant: 28),
+        root.topAnchor.constraint(equalTo: doc.topAnchor, constant: 24),
         root.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -24),
       ])
 
@@ -106,22 +184,22 @@
       bannerRow.translatesAutoresizingMaskIntoConstraints = false
       banner.addSubview(bannerRow)
       NSLayoutConstraint.activate([
-        banner.heightAnchor.constraint(greaterThanOrEqualToConstant: 94),
+        banner.heightAnchor.constraint(greaterThanOrEqualToConstant: 88),
         bannerRow.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 20),
         bannerRow.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -20),
-        bannerRow.topAnchor.constraint(equalTo: banner.topAnchor, constant: 13),
-        bannerRow.bottomAnchor.constraint(equalTo: banner.bottomAnchor, constant: -13),
+        bannerRow.topAnchor.constraint(equalTo: banner.topAnchor, constant: 12),
+        bannerRow.bottomAnchor.constraint(equalTo: banner.bottomAnchor, constant: -12),
       ])
 
-      let bird = NSImageView(image: MacAssets.songbird(pointSize: 68))
+      let bird = NSImageView(image: MacAssets.songbird(pointSize: 64))
       bird.imageScaling = .scaleProportionallyUpOrDown
       bird.wantsLayer = true
-      bird.layer?.cornerRadius = 19
+      bird.layer?.cornerRadius = 18
       bird.layer?.masksToBounds = true
       bird.translatesAutoresizingMaskIntoConstraints = false
       NSLayoutConstraint.activate([
-        bird.widthAnchor.constraint(equalToConstant: 68),
-        bird.heightAnchor.constraint(equalToConstant: 68),
+        bird.widthAnchor.constraint(equalToConstant: 64),
+        bird.heightAnchor.constraint(equalToConstant: 64),
       ])
 
       let brandLabel = makeMacLabel(
@@ -131,8 +209,6 @@
 
       let laterButton = NSButton(title: "Later", target: self, action: #selector(laterTapped))
       laterButton.isBordered = false
-      laterButton.font = .systemFont(ofSize: 13, weight: .medium)
-      laterButton.contentTintColor = .white
       laterButton.attributedTitle = NSAttributedString(
         string: "Later",
         attributes: [
@@ -156,29 +232,66 @@
       root.addArrangedSubview(banner)
       banner.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
 
-      // Title
-      root.addArrangedSubview(
-        makeMacLabel("Set up dictation", font: .systemFont(ofSize: 24, weight: .bold)))
+      root.addArrangedSubview(stepBadgeLabel)
+      root.addArrangedSubview(titleLabel)
 
-      // Card
+      buildProviderStep()
+      buildPermissionsStep()
+      buildRehearsalStep()
+
+      root.addArrangedSubview(providerStepStack)
+      root.addArrangedSubview(permissionsStepStack)
+      root.addArrangedSubview(rehearsalStepStack)
+      providerStepStack.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+      permissionsStepStack.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+      rehearsalStepStack.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+    }
+
+    private func makePrimaryButton(_ title: String, action: Selector) -> NSButton {
+      let button = NSButton(title: title, target: self, action: action)
+      button.isBordered = false
+      button.attributedTitle = NSAttributedString(
+        string: title,
+        attributes: [
+          .foregroundColor: NSColor.white,
+          .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+        ])
+      button.wantsLayer = true
+      button.layer?.backgroundColor = MacTheme.song.cgColor
+      button.layer?.cornerRadius = 22
+      button.translatesAutoresizingMaskIntoConstraints = false
+      button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+      return button
+    }
+
+    private func makeCard() -> (MacCardView, NSStackView) {
       let card = MacCardView(
-        fillColor: MacTheme.welcomeCard, cornerRadius: 20,
+        fillColor: MacTheme.welcomeCard, cornerRadius: 18,
         borderColor: NSColor.secondaryLabelColor.withAlphaComponent(0.15))
       card.translatesAutoresizingMaskIntoConstraints = false
-      let cardStack = NSStackView()
-      cardStack.orientation = .vertical
-      cardStack.alignment = .leading
-      cardStack.spacing = 10
-      cardStack.translatesAutoresizingMaskIntoConstraints = false
-      card.addSubview(cardStack)
+      let stack = NSStackView()
+      stack.orientation = .vertical
+      stack.alignment = .leading
+      stack.spacing = 10
+      stack.translatesAutoresizingMaskIntoConstraints = false
+      card.addSubview(stack)
       NSLayoutConstraint.activate([
-        cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-        cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-        cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 16),
-        cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16),
+        stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+        stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+        stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+        stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
       ])
+      return (card, stack)
+    }
 
-      // Provider row
+    private func buildProviderStep() {
+      providerStepStack.orientation = .vertical
+      providerStepStack.alignment = .leading
+      providerStepStack.spacing = 14
+      providerStepStack.translatesAutoresizingMaskIntoConstraints = false
+
+      let (card, cardStack) = makeCard()
+
       let providerRow = NSStackView()
       providerRow.orientation = .horizontal
       providerRow.alignment = .centerY
@@ -195,20 +308,17 @@
       providerRow.widthAnchor.constraint(equalTo: cardStack.widthAnchor).isActive = true
       cardStack.addArrangedSubview(contextBadgeLabel)
 
-      // Languages row
       languageButton.bezelStyle = .rounded
       languageButton.target = self
       languageButton.action = #selector(openLanguages)
       cardStack.addArrangedSubview(languageButton)
 
-      // Custom base URL field
       baseField.placeholderString = "HTTPS base URL including /v1"
       baseField.delegate = self
       baseField.translatesAutoresizingMaskIntoConstraints = false
       cardStack.addArrangedSubview(baseField)
       baseField.widthAnchor.constraint(equalTo: cardStack.widthAnchor).isActive = true
 
-      // Expandable model section
       modelToggleButton.isBordered = false
       modelToggleButton.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
       modelToggleButton.target = self
@@ -235,7 +345,6 @@
       cardStack.addArrangedSubview(divider)
       divider.widthAnchor.constraint(equalTo: cardStack.widthAnchor).isActive = true
 
-      // API Key row
       keyRow.orientation = .horizontal
       keyRow.alignment = .centerY
       keyRow.spacing = 8
@@ -254,7 +363,6 @@
       cardStack.addArrangedSubview(errorLabel)
 
       googleLinkButton.isBordered = false
-      googleLinkButton.contentTintColor = MacTheme.song
       googleLinkButton.attributedTitle = NSAttributedString(
         string: "Get a Gemini key ↗",
         attributes: [
@@ -265,40 +373,206 @@
       googleLinkButton.action = #selector(openGeminiKeyHelp)
       cardStack.addArrangedSubview(googleLinkButton)
 
-      root.addArrangedSubview(card)
-      card.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+      providerStepStack.addArrangedSubview(card)
+      card.widthAnchor.constraint(equalTo: providerStepStack.widthAnchor).isActive = true
+      providerStepStack.addArrangedSubview(disclosureLabel)
+      providerStepStack.addArrangedSubview(keyDisclosureLabel)
 
-      // Disclosures
-      root.addArrangedSubview(disclosureLabel)
-      root.addArrangedSubview(keyDisclosureLabel)
-
-      // Save button
-      let saveButton = NSButton(
-        title: "Save and continue  →", target: self, action: #selector(saveTapped))
-      saveButton.isBordered = false
-      saveButton.attributedTitle = NSAttributedString(
-        string: "Save and continue  →",
-        attributes: [
-          .foregroundColor: NSColor.white,
-          .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
-        ])
-      saveButton.wantsLayer = true
-      saveButton.layer?.backgroundColor = MacTheme.song.cgColor
-      saveButton.layer?.cornerRadius = 24
-      saveButton.translatesAutoresizingMaskIntoConstraints = false
+      let saveButton = makePrimaryButton("Save and continue  →", action: #selector(saveTapped))
       saveButton.setAccessibilityIdentifier("setupSave")
-      root.addArrangedSubview(saveButton)
-      NSLayoutConstraint.activate([
-        saveButton.heightAnchor.constraint(equalToConstant: 48),
-        saveButton.widthAnchor.constraint(equalTo: root.widthAnchor),
-      ])
+      providerStepStack.addArrangedSubview(saveButton)
+      saveButton.widthAnchor.constraint(equalTo: providerStepStack.widthAnchor).isActive = true
 
       micCaptionLabel.alignment = .center
-      root.addArrangedSubview(micCaptionLabel)
-      micCaptionLabel.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+      providerStepStack.addArrangedSubview(micCaptionLabel)
+      micCaptionLabel.widthAnchor.constraint(equalTo: providerStepStack.widthAnchor).isActive = true
     }
 
+    private func buildPermissionsStep() {
+      permissionsStepStack.orientation = .vertical
+      permissionsStepStack.alignment = .leading
+      permissionsStepStack.spacing = 14
+      permissionsStepStack.translatesAutoresizingMaskIntoConstraints = false
+
+      // Microphone card
+      let (micCard, micStack) = makeCard()
+      let micHeader = NSStackView()
+      micHeader.orientation = .horizontal
+      micHeader.alignment = .centerY
+      micHeader.addArrangedSubview(
+        makeMacLabel("Microphone", font: .systemFont(ofSize: 14, weight: .semibold)))
+      let mSpacer = NSView()
+      mSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+      micHeader.addArrangedSubview(mSpacer)
+      micHeader.addArrangedSubview(micPermStatusLabel)
+      micStack.addArrangedSubview(micHeader)
+      micHeader.widthAnchor.constraint(equalTo: micStack.widthAnchor).isActive = true
+      micStack.addArrangedSubview(
+        makeMacLabel(
+          "Needed to capture your voice when you start dictating.",
+          font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor, wrapping: true))
+      micPermButton.bezelStyle = .rounded
+      micPermButton.target = self
+      micPermButton.action = #selector(requestMicTapped)
+      micStack.addArrangedSubview(micPermButton)
+      permissionsStepStack.addArrangedSubview(micCard)
+      micCard.widthAnchor.constraint(equalTo: permissionsStepStack.widthAnchor).isActive = true
+
+      // Accessibility card
+      let (axCard, axStack) = makeCard()
+      let axHeader = NSStackView()
+      axHeader.orientation = .horizontal
+      axHeader.alignment = .centerY
+      axHeader.addArrangedSubview(
+        makeMacLabel("Accessibility", font: .systemFont(ofSize: 14, weight: .semibold)))
+      let aSpacer = NSView()
+      aSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+      axHeader.addArrangedSubview(aSpacer)
+      axHeader.addArrangedSubview(axPermStatusLabel)
+      axStack.addArrangedSubview(axHeader)
+      axHeader.widthAnchor.constraint(equalTo: axStack.widthAnchor).isActive = true
+      axStack.addArrangedSubview(
+        makeMacLabel(
+          "Enables Right Command shortcut and direct cursor insertion in other apps. Use the Drag Helper to drop Yapperly straight into the Accessibility list, or skip to use clipboard delivery.",
+          font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor, wrapping: true))
+      let axButtons = NSStackView()
+      axButtons.orientation = .horizontal
+      axButtons.spacing = 8
+      axDragHelperButton.bezelStyle = .rounded
+      axDragHelperButton.target = self
+      axDragHelperButton.action = #selector(openDragHelperTapped)
+      axSettingsButton.bezelStyle = .rounded
+      axSettingsButton.target = self
+      axSettingsButton.action = #selector(openAxSettingsTapped)
+      axButtons.addArrangedSubview(axDragHelperButton)
+      axButtons.addArrangedSubview(axSettingsButton)
+      axStack.addArrangedSubview(axButtons)
+      permissionsStepStack.addArrangedSubview(axCard)
+      axCard.widthAnchor.constraint(equalTo: permissionsStepStack.widthAnchor).isActive = true
+
+      let navRow = NSStackView()
+      navRow.orientation = .horizontal
+      navRow.spacing = 10
+      let backBtn = NSButton(title: "← Back", target: self, action: #selector(backToProvider))
+      backBtn.bezelStyle = .rounded
+      let nextBtn = makePrimaryButton("Continue to rehearsal  →", action: #selector(goToRehearsal))
+      navRow.addArrangedSubview(backBtn)
+      navRow.addArrangedSubview(nextBtn)
+      permissionsStepStack.addArrangedSubview(navRow)
+      navRow.widthAnchor.constraint(equalTo: permissionsStepStack.widthAnchor).isActive = true
+    }
+
+    private func buildRehearsalStep() {
+      rehearsalStepStack.orientation = .vertical
+      rehearsalStepStack.alignment = .leading
+      rehearsalStepStack.spacing = 14
+      rehearsalStepStack.translatesAutoresizingMaskIntoConstraints = false
+
+      // Mic test card
+      let (micCard, micStack) = makeCard()
+      let micRow = NSStackView()
+      micRow.orientation = .horizontal
+      micRow.alignment = .centerY
+      micRow.addArrangedSubview(
+        makeMacLabel("Live microphone test", font: .systemFont(ofSize: 14, weight: .semibold)))
+      let spacer = NSView()
+      spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+      micRow.addArrangedSubview(spacer)
+      micTestButton.bezelStyle = .rounded
+      micTestButton.target = self
+      micTestButton.action = #selector(toggleMicTest)
+      micRow.addArrangedSubview(micTestButton)
+      micStack.addArrangedSubview(micRow)
+      micRow.widthAnchor.constraint(equalTo: micStack.widthAnchor).isActive = true
+
+      micTestWaveform.translatesAutoresizingMaskIntoConstraints = false
+      micTestWaveform.heightAnchor.constraint(equalToConstant: 28).isActive = true
+      micStack.addArrangedSubview(micTestWaveform)
+      micTestWaveform.widthAnchor.constraint(equalTo: micStack.widthAnchor).isActive = true
+      micStack.addArrangedSubview(micTestStatusLabel)
+      rehearsalStepStack.addArrangedSubview(micCard)
+      micCard.widthAnchor.constraint(equalTo: rehearsalStepStack.widthAnchor).isActive = true
+
+      // Shortcut rehearsal & practice box card
+      let (practiceCard, pStack) = makeCard()
+      let keyRow = NSStackView()
+      keyRow.orientation = .horizontal
+      keyRow.alignment = .centerY
+      keyRow.spacing = 8
+      keyRow.addArrangedSubview(
+        makeMacLabel("Shortcut rehearsal", font: .systemFont(ofSize: 14, weight: .semibold)))
+      let capBox = NSView()
+      capBox.wantsLayer = true
+      capBox.layer?.cornerRadius = 6
+      capBox.layer?.borderWidth = 1
+      capBox.layer?.borderColor = NSColor.separatorColor.cgColor
+      capBox.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+      capBox.translatesAutoresizingMaskIntoConstraints = false
+      shortcutKeycapLabel.translatesAutoresizingMaskIntoConstraints = false
+      capBox.addSubview(shortcutKeycapLabel)
+      NSLayoutConstraint.activate([
+        shortcutKeycapLabel.leadingAnchor.constraint(equalTo: capBox.leadingAnchor, constant: 8),
+        shortcutKeycapLabel.trailingAnchor.constraint(equalTo: capBox.trailingAnchor, constant: -8),
+        shortcutKeycapLabel.topAnchor.constraint(equalTo: capBox.topAnchor, constant: 3),
+        shortcutKeycapLabel.bottomAnchor.constraint(equalTo: capBox.bottomAnchor, constant: -3),
+      ])
+      keyRow.addArrangedSubview(capBox)
+      pStack.addArrangedSubview(keyRow)
+      pStack.addArrangedSubview(shortcutRehearsalStatusLabel)
+
+      practiceField.placeholderString = "Click here and try dictating a quick sentence…"
+      practiceField.translatesAutoresizingMaskIntoConstraints = false
+      pStack.addArrangedSubview(practiceField)
+      practiceField.widthAnchor.constraint(equalTo: pStack.widthAnchor).isActive = true
+
+      rehearsalStepStack.addArrangedSubview(practiceCard)
+      practiceCard.widthAnchor.constraint(equalTo: rehearsalStepStack.widthAnchor).isActive = true
+
+      let navRow = NSStackView()
+      navRow.orientation = .horizontal
+      navRow.spacing = 10
+      let backBtn = NSButton(title: "← Back", target: self, action: #selector(backToPermissions))
+      backBtn.bezelStyle = .rounded
+      let finishBtn = makePrimaryButton("Finish setup", action: #selector(finishSetupTapped))
+      navRow.addArrangedSubview(backBtn)
+      navRow.addArrangedSubview(finishBtn)
+      rehearsalStepStack.addArrangedSubview(navRow)
+      navRow.widthAnchor.constraint(equalTo: rehearsalStepStack.widthAnchor).isActive = true
+    }
+
+    // MARK: Refresh
+
     private func refresh() {
+      providerStepStack.isHidden = step != .provider
+      permissionsStepStack.isHidden = step != .permissions
+      rehearsalStepStack.isHidden = step != .rehearsal
+
+      switch step {
+      case .provider:
+        stepBadgeLabel.stringValue = "Step 1 of 3"
+        titleLabel.stringValue = "Set up dictation"
+        permissionPollTask?.cancel()
+        permissionPollTask = nil
+        recorder.shortcutTesting = false
+        stopMicTest()
+      case .permissions:
+        stepBadgeLabel.stringValue = "Step 2 of 3"
+        titleLabel.stringValue = "Grant permissions"
+        recorder.shortcutTesting = false
+        stopMicTest()
+        refreshPermissions()
+        startPermissionPolling()
+      case .rehearsal:
+        stepBadgeLabel.stringValue = "Step 3 of 3"
+        titleLabel.stringValue = "Test microphone & shortcut"
+        permissionPollTask?.cancel()
+        permissionPollTask = nil
+        recorder.shortcutDetected = false
+        recorder.shortcutTesting = true
+        shortcutKeycapLabel.stringValue = MacAccess.activeKeycapLabel
+        refreshRehearsalState()
+      }
+
       let local = draft.route.isLocal
       let usesGoogle = draft.route == .live || draft.route == .batch
       if let idx = Route.allCases.firstIndex(of: draft.route) {
@@ -336,6 +610,143 @@
       keyDisclosureLabel.isHidden = local
       micCaptionLabel.stringValue = draft.options.accessPromptNote
     }
+
+    private func refreshPermissions() {
+      AccessGuide.resetMicrophoneCache()
+      let mic = AccessGuide.microphone
+      switch mic {
+      case .allowed:
+        micPermStatusLabel.stringValue = "Allowed ✓"
+        micPermStatusLabel.textColor = .systemGreen
+        micPermButton.isHidden = true
+      case .denied:
+        micPermStatusLabel.stringValue = "Denied"
+        micPermStatusLabel.textColor = .systemOrange
+        micPermButton.title = "Open Microphone Settings"
+        micPermButton.isHidden = false
+      case .restricted:
+        micPermStatusLabel.stringValue = "Restricted"
+        micPermStatusLabel.textColor = .systemRed
+        micPermButton.isHidden = true
+      case .unknown:
+        micPermStatusLabel.stringValue = "Not requested"
+        micPermStatusLabel.textColor = .secondaryLabelColor
+        micPermButton.title = "Allow Microphone"
+        micPermButton.isHidden = false
+      }
+
+      let trusted = AXIsProcessTrusted()
+      if trusted {
+        AccessibilityHealthMonitor.recordCurrentTrust()
+        axPermStatusLabel.stringValue = "Allowed ✓"
+        axPermStatusLabel.textColor = .systemGreen
+      } else {
+        axPermStatusLabel.stringValue = "Optional"
+        axPermStatusLabel.textColor = .secondaryLabelColor
+      }
+      axDragHelperButton.isHidden = trusted
+      axSettingsButton.isHidden = trusted
+    }
+
+    private func startPermissionPolling() {
+      permissionPollTask?.cancel()
+      permissionPollTask = Task { @MainActor [weak self] in
+        while !Task.isCancelled {
+          guard let self, self.step == .permissions else { return }
+          self.refreshPermissions()
+          do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+        }
+      }
+    }
+
+    private func refreshRehearsalState() {
+      guard step == .rehearsal else { return }
+      if recorder.shortcutDetected {
+        shortcutRehearsalStatusLabel.stringValue =
+          "Shortcut detected ✓ You’re ready to dictate anywhere."
+        shortcutRehearsalStatusLabel.textColor = .systemGreen
+        // Allow actual practice dictation now that shortcut rehearsal succeeded.
+        recorder.shortcutTesting = false
+      } else {
+        shortcutRehearsalStatusLabel.stringValue =
+          "Press \(MacAccess.activeKeycapLabel) once to verify it works."
+        shortcutRehearsalStatusLabel.textColor = .secondaryLabelColor
+      }
+    }
+
+    // MARK: Local Microphone Test
+
+    @objc private func toggleMicTest() {
+      if micTestRunning {
+        stopMicTest()
+      } else {
+        startMicTest()
+      }
+    }
+
+    private func startMicTest() {
+      stopMicTest()
+      micTestRunning = true
+      micTestHistory.reset()
+      micTestWaveform.resetSmoothing()
+      micTestButton.title = "Stop test"
+      micTestStatusLabel.stringValue = "Listening locally… speak a few words."
+      micTestStatusLabel.textColor = .secondaryLabelColor
+      micTestTask = Task { @MainActor [weak self] in
+        guard let self else { return }
+        let access =
+          AccessGuide.microphone == .allowed
+          ? Consent.Microphone.allowed
+          : await AccessGuide.requestMicrophone()
+        guard !Task.isCancelled else { return }
+        guard access == .allowed else {
+          self.micTestStatusLabel.stringValue =
+            "Microphone permission is required. Open System Settings to allow it."
+          self.micTestStatusLabel.textColor = .systemOrange
+          self.stopMicTest(keepStatus: true)
+          return
+        }
+        do {
+          let stream = try await self.testMic.startAsync(voiceIsolation: false) { [weak self] rms in
+            Task { @MainActor [weak self] in
+              guard let self, self.micTestRunning else { return }
+              self.micTestHistory.append(rms: rms)
+              self.micTestWaveform.history = self.micTestHistory
+              if self.micTestHistory.hasObservedSignal {
+                self.micTestStatusLabel.stringValue = "Audio signal detected ✓"
+                self.micTestStatusLabel.textColor = .systemGreen
+              }
+            }
+          }
+          for try await _ in stream {
+            if Task.isCancelled { break }
+          }
+        } catch {
+          if !Task.isCancelled {
+            self.micTestStatusLabel.stringValue = error.localizedDescription
+            self.micTestStatusLabel.textColor = .systemRed
+            self.stopMicTest(keepStatus: true)
+          }
+        }
+      }
+    }
+
+    private func stopMicTest(keepStatus: Bool = false) {
+      micTestRunning = false
+      micTestTask?.cancel()
+      micTestTask = nil
+      testMic.stop()
+      micTestButton.title = "Test Microphone"
+      if !keepStatus {
+        micTestHistory.reset()
+        micTestWaveform.resetSmoothing()
+        micTestStatusLabel.stringValue =
+          "Speak a few words to verify your microphone (stays on this Mac)."
+        micTestStatusLabel.textColor = .secondaryLabelColor
+      }
+    }
+
+    // MARK: Actions
 
     private func checkKeychain() {
       stored = (try? draft.options.account).map(Vault.contains) ?? false
@@ -408,7 +819,10 @@
     }
 
     @objc private func laterTapped() {
+      cleanupTransientState()
+      AccessibilityDragHelperPanel.dismiss()
       recorder.exitSetup()
+      CapturePanel.syncPersistentMini(recorder)
     }
 
     @objc private func saveTapped() {
@@ -430,12 +844,60 @@
         }
         recorder.notice = ""
         try recorder.save(settings)
-        recorder.exitSetup()
+        step = .permissions
+        refresh()
       } catch {
         expanded = true
         errorText = error.localizedDescription
         refresh()
       }
+    }
+
+    @objc private func requestMicTapped() {
+      if AccessGuide.microphone == .denied {
+        AccessGuide.openMicrophoneSettings()
+        return
+      }
+      Task { @MainActor [weak self] in
+        _ = await AccessGuide.requestMicrophone()
+        self?.recorder.refreshAccess()
+        self?.refreshPermissions()
+      }
+    }
+
+    @objc private func openDragHelperTapped() {
+      AccessibilityDragHelperPanel.show()
+    }
+
+    @objc private func openAxSettingsTapped() {
+      if let url = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+      {
+        NSWorkspace.shared.open(url)
+      }
+    }
+
+    @objc private func backToProvider() {
+      step = .provider
+      refresh()
+    }
+
+    @objc private func goToRehearsal() {
+      AccessibilityDragHelperPanel.dismiss()
+      step = .rehearsal
+      refresh()
+    }
+
+    @objc private func backToPermissions() {
+      step = .permissions
+      refresh()
+    }
+
+    @objc private func finishSetupTapped() {
+      cleanupTransientState()
+      AccessibilityDragHelperPanel.dismiss()
+      recorder.exitSetup()
+      CapturePanel.syncPersistentMini(recorder)
     }
   }
 #endif
