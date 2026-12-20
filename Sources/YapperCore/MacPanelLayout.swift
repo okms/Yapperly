@@ -27,6 +27,11 @@ public enum MacPanelStyle: String, Codable, CaseIterable, Sendable {
 
   public var anchorsAtTop: Bool { self == .bottomCapsule || self == .notch || self == .topCenter }
   public var isCompact: Bool { self == .bottomCapsule }
+
+  public func showsRecordingControls(hovered: Bool, confirmingCancel: Bool, offersTranslation: Bool) -> Bool {
+    !confirmingCancel && (!isCompact || hovered || offersTranslation)
+  }
+
   public var isHidden: Bool { self == .none }
 
   public static let capsuleWaveformHeight: Double = 28

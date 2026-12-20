@@ -3,6 +3,14 @@ import Testing
 import YapperCore
 
 @Suite struct MacPanelLayoutTests {
+  @Test func capsuleOffersTranslationWithoutHover() {
+    let style = MacPanelStyle.bottomCapsule
+    #expect(!style.showsRecordingControls(hovered: true, confirmingCancel: true, offersTranslation: true))
+    #expect(style.showsRecordingControls(hovered: false, confirmingCancel: false, offersTranslation: true))
+    #expect(!style.showsRecordingControls(hovered: false, confirmingCancel: false, offersTranslation: false))
+    #expect(style.showsRecordingControls(hovered: true, confirmingCancel: false, offersTranslation: false))
+  }
+
   @Test func capsuleLiftsSpeechWithoutChangingSilenceOrPeaks() {
     let capsule = MacPanelStyle.bottomCapsule
     #expect(MacPanelStyle.capsuleWaveformHeight == 28)

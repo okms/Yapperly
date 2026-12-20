@@ -3124,11 +3124,13 @@
       silentMicRow.isHidden = !showSilentMic
 
       recordingDot.isHidden = !recording
-      let capsuleHoverActive = layoutKind != .capsule || isHovered || confirmingCancel
-      let showsFinish = recording && !confirmingCancel && capsuleHoverActive
+      let controlsVisible = style.showsRecordingControls(
+        hovered: isHovered, confirmingCancel: confirmingCancel,
+        offersTranslation: recording && translateButton != nil)
+      let showsFinish = recording && controlsVisible
       let showsSend = recording && !confirmingCancel && sendButton != nil && (layoutKind == .panel || isHovered)
-      let showsTranslate = recording && !confirmingCancel && translateButton != nil && capsuleHoverActive
-      let showsCancel = !confirmingCancel && !idleMini && currentPhase != .idle && recorder.flow.canCancel && capsuleHoverActive
+      let showsTranslate = recording && translateButton != nil && controlsVisible
+      let showsCancel = !idleMini && currentPhase != .idle && recorder.flow.canCancel && controlsVisible
       let swapTitle = !idleMini && currentPhase == .idle ? recorder.cursorSwapTitle : nil
       recordMiniButton?.isHidden = !(idleMini && isHovered)
       idleSpacer?.isHidden = !isHovered
@@ -3187,7 +3189,7 @@
         recordingDot.isHidden = true
         songbird.isHidden = recording && !confirmingCancel
         statusLabel.isHidden = recording || idleMini
-        let wide = showPreview || confirmingCancel || showSilentMic || swapTitle != nil ||
+        let wide = showsTranslate || showPreview || confirmingCancel || showSilentMic || swapTitle != nil ||
           (!recording && showsCancel)
         let width = wide || isHovered ? stripWidth : (idleMini ? 44 : 112)
         if let miniWidth, miniWidth.constant != width {
