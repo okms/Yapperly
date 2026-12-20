@@ -90,7 +90,13 @@ private final class FakeTransfers: ModelTransfers, @unchecked Sendable {
     }
   }
 
-  func discard(_ urls: [URL]) async { lock.withLock { discarded.append(urls) } }
+  /// Like the real transfers, discarding also drops what finished with nobody waiting.
+  func discard(_ urls: [URL]) async {
+    lock.withLock {
+      discarded.append(urls)
+      unattendedURLs.subtract(urls)
+    }
+  }
 
   func unattended(among urls: [URL]) async -> [URL] {
     lock.withLock { urls.filter(unattendedURLs.contains) }
@@ -248,6 +254,54 @@ private func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
   }
 }
 
+// Cancel on the download of the files a newer catalog added keeps the model, and stops its
+// transfers too: a file that finished as Cancel landed must not restart the download later.
+@MainActor @Test(.timeLimit(.minutes(1))) func localModelLibraryCancelKeepingAModelStopsItsTransfers() async throws {
+  try await withMainTransferDirectory { base in
+    let store = LocalModelStore(root: base.appendingPathComponent("models"))
+    let current = transferModel()
+    let earlier = LocalModel(
+      id: current.id, title: current.title, shortTitle: current.shortTitle,
+      languages: current.languages, runtime: current.runtime, repository: current.repository,
+      revision: current.revision, files: [current.files[0]], creator: current.creator,
+      license: current.license, licenseURL: current.licenseURL, sourceURL: current.sourceURL,
+      summary: current.summary)
+    let first = base.appendingPathComponent(UUID().uuidString)
+    try transferABC.write(to: first)
+    try store.place(first, as: earlier.files[0], of: earlier)
+    try store.markInstalled(earlier)
+
+    let urls = current.files.map { current.url(for: $0) }
+    let transfers = FakeTransfers(directory: base, scripts: [urls[1]: .gated(transferHello)])
+    let library = LocalModelLibrary(
+      store: store,
+      downloader: LocalModelDownloader(
+        store: store, transfers: transfers, freeBytes: { _ in transferSpace }),
+      models: [current])
+
+    library.download(current)
+    #expect(await eventually { transfers.startedURLs == [urls[1]] })
+    // The file finishes in the system's hands just as Cancel lands.
+    transfers.unattendedURLs = [urls[1]]
+    library.cancel(current)
+    transfers.release(urls[1])
+    await library.settle()
+
+    #expect(
+      library.status(of: current)
+        == .failed("Part of this model is missing. Try again to download the rest."))
+    #expect(transfers.discardedURLs == [urls])
+    #expect(store.wasInstalled(current))
+
+    await library.adoptTransfers()
+    await library.settle()
+    #expect(transfers.startedURLs == [urls[1]])
+    #expect(
+      library.status(of: current)
+        == .failed("Part of this model is missing. Try again to download the rest."))
+  }
+}
+
 // After a relaunch, or a return from the background, a download that kept going is picked up
 // without the person asking again.
 @MainActor @Test(.timeLimit(.minutes(1))) func localModelLibraryAdoptsTransfersThatKeptGoing() async throws {
@@ -273,6 +327,7 @@ private func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
 
     // Started, and a transfer is running or has finished unattended.
     try store.begin(model)
+    transfers.unattendedURLs = [urls[1]]
     await library.adoptTransfers()
     await library.settle()
     #expect(library.status(of: model) == .installed)

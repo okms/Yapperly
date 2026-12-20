@@ -121,11 +121,14 @@ public final class LocalModelLibrary {
     for task in tasks { task.cancel() }
     setStatus(.failed(Self.incomplete), for: id)
 
-    // A download started next waits for the stopped one, as it does after a removal.
+    // A download started next waits for the stopped one, as it does after a removal. The
+    // transfers stop too, so a file that finished as Cancel landed does not restart the download.
     nextRemovalToken += 1
     let removalID = nextRemovalToken
+    let downloader = self.downloader
     let stopTask = Task { @MainActor [weak self] in
       for task in tasks { await task.value }
+      await downloader.discard(model)
       self?.finishRemoval(removalID, modelID: id, failure: nil)
     }
     removalTasks[removalID] = RemovalRecord(modelID: id, deletesFiles: false, task: stopTask)
@@ -195,7 +198,8 @@ public final class LocalModelLibrary {
           removalID, modelID: id, failure: error.localizedDescription)
       }
     }
-    removalTasks[removalID] = RemovalRecord(modelID: id, deletesFiles: true, task: removalTask)
+    removalTasks[removalID] = RemovalRecord(
+      modelID: id, deletesFiles: removingFiles, task: removalTask)
   }
 
   /// Returns once no download is running. Tests use this to wait for a download to end.
