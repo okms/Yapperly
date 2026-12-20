@@ -345,6 +345,6 @@ Documented provider interfaces for speech biasing, vocabulary hints and model-sp
   - With nearby dictation on, recorded audio and the writing settings (presets, replacement rules, dictionary, per-model instructions) go to the person's own paired device over an encrypted local connection that they accepted. Neither the developer nor a partner receives them.
   - Model files come from Hugging Face without any user data.
 
-  Apple's page has no case for data sent to a service the user picked with their own key, so "not collected" is a reading of the definition, not a quoted rule. The owner confirmed on the pull request that the App Store privacy answers say "Data Not Collected", which the manifests match.
+  Apple's page has no case for data sent to a service the user picked with their own key, so "not collected" is a reading of the definition, not a quoted rule. The owner decided on 2026-12-20 that audio is not collected. The App Store privacy answers have to say the same; those are the owner's to give.
 - `Scripts/verify.sh` now fails unless each of the three bundles in both iOS builds contains a manifest that parses, declares no tracking and has the accessed-API and collected-data lists, and unless the Mac bundle has none. That guards against a manifest falling out of the generated project or into the wrong one. It does not check the reason codes.
 - **Not verified:** an App Store Connect upload has not been made with these manifests, so Apple's own scan of the binaries has not confirmed the list.
