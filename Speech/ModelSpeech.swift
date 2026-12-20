@@ -8,11 +8,12 @@ actor ModelSpeech {
   static let shared = ModelSpeech()
 
   private var loaded: (key: String, manager: AsrManager)?
+  private var last: Task<Void, Never>?
 
   /// Loads the model so the first dictation does not pay for it. Core ML compiles the model for
   /// this device on first load, which can take several seconds.
   func prepare(_ model: LocalModel, directory: URL) async throws {
-    _ = try await manager(for: model, directory: directory)
+    try await inTurn { _ = try await self.manager(for: model, directory: directory) }
   }
 
   /// Mono 16 kHz signed 16-bit PCM in, text out.
@@ -22,6 +23,40 @@ actor ModelSpeech {
     guard !pcm.isEmpty, pcm.count.isMultiple(of: 2) else {
       throw Problem("On-device speech could not read this recording.")
     }
+    return try await inTurn {
+      try await self.recognize(pcm, model: model, directory: directory, terms: terms)
+    }
+  }
+
+  /// Frees the loaded model, for example under memory pressure or after its files are deleted.
+  /// Work that is already running or waiting finishes first.
+  func unload() async {
+    try? await inTurn { await self.drop() }
+  }
+
+  /// Runs one piece of work at a time, in call order. An actor alone does not give that: its
+  /// methods interleave at every await, so a memory warning could free the model in the middle of
+  /// a transcription and a warm-up could race the first take into loading the model twice.
+  private func inTurn<Value: Sendable>(
+    _ work: @escaping @Sendable () async throws -> Value
+  ) async throws -> Value {
+    let previous = last
+    let task = Task {
+      await previous?.value
+      try Task.checkCancellation()
+      return try await work()
+    }
+    last = Task { _ = try? await task.value }
+    return try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
+
+  private func recognize(
+    _ pcm: Data, model: LocalModel, directory: URL, terms: [String]
+  ) async throws -> String {
     let manager = try await manager(for: model, directory: directory)
     // Set every time, so terms from an earlier take never bias this one.
     await manager.setCustomVocabulary(terms.map { CustomVocabularyTerm(text: $0) })
@@ -50,8 +85,7 @@ actor ModelSpeech {
     return text
   }
 
-  /// Frees the loaded model, for example under memory pressure or after its files are deleted.
-  func unload() async {
+  private func drop() async {
     await loaded?.manager.cleanup()
     loaded = nil
   }
@@ -59,7 +93,7 @@ actor ModelSpeech {
   private func manager(for model: LocalModel, directory: URL) async throws -> AsrManager {
     let key = model.id + "@" + model.revision
     if let loaded, loaded.key == key { return loaded.manager }
-    await unload()
+    await drop()
     let models: AsrModels
     do {
       switch model.runtime {

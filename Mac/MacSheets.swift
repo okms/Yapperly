@@ -228,7 +228,7 @@
         }
       micSettingsButton.isHidden = mic != .denied
 
-      let showSpeech = recorder.options.route.isLocal
+      let showSpeech = recorder.options.usesAppleSpeech
       speechRow.isHidden = !showSpeech
       if showSpeech {
         let ok = AccessGuide.speechAuthorized

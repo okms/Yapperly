@@ -754,13 +754,7 @@ final class Recorder {
       guard config.route.isLocal || !key.isEmpty else {
         throw Problem("Add your API key in Settings to start.")
       }
-      if config.route.isLocal {
-        #if os(macOS)
-          try await MacExtrasLoader.preflightSpeech(language: config.localLanguage)
-        #else
-          try await LocalSpeech.preflight(language: config.localLanguage)
-        #endif
-      }
+      if config.route.isLocal { try await OnDeviceSpeech.preflight(config) }
       try Task.checkCancellation()
       #if os(iOS)
         lastPreviewWrite = nil
@@ -967,7 +961,7 @@ final class Recorder {
           let terms = config.route.isLocal
             ? CursorContext.speechKeyterms(for: activeContext, extra: config.vocabularyHints, limit: 100)
             : []
-          let ranges = AudioSegments.ranges(in: upload, seconds: config.route.isLocal ? 45 : 300)
+          let ranges = AudioSegments.ranges(in: upload, seconds: config.segmentSeconds)
           guard !ranges.isEmpty else {
             streamingEncoder?.cancel()
             streamingEncoder = nil
@@ -991,15 +985,9 @@ final class Recorder {
               try Task.checkCancellation()
               let segment = upload[range]
               if config.route.isLocal {
-                #if os(macOS)
-                  parts.append(
-                    try await MacExtrasLoader.transcribeSpeech(
-                      Data(segment), language: config.localLanguage, terms: terms))
-                #else
-                  parts.append(
-                    try await LocalSpeech.transcribe(
-                      segment, language: config.localLanguage, terms: terms))
-                #endif
+                parts.append(
+                  try await OnDeviceSpeech.transcribe(
+                    Data(segment), options: config, terms: terms))
               } else {
                 parts.append(
                   try await Client.batch(
@@ -1219,7 +1207,7 @@ final class Recorder {
         let reason = (error as? Problem)?.reason
         if destination != nil, flow.phase == .finishing, reason == .noSpeech,
           !hasPreview,
-          config.route.isLive || retryAudio.count <= (config.route.isLocal ? 45 : 300) * 32000
+          config.route.isLive || retryAudio.count <= config.segmentSeconds * 32000
         {
           endEmptyShortcut()
           return

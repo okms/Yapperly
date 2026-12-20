@@ -89,6 +89,7 @@
     private let localVoiceNote = makeMacLabel(
       "On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets.",
       font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
+    private let localModelsView = MacLocalModelsView()
     private let modelRow = NSStackView()
     private let modelField = NSTextField()
     private let browseButton = NSButton(title: "Browse models", target: nil, action: nil)
@@ -341,6 +342,14 @@
       languageButton.action = #selector(openLanguages)
       stack.addArrangedSubview(languageButton)
       stack.addArrangedSubview(localVoiceNote)
+      localModelsView.onSelect = { [weak self] model in
+        guard let self, self.options.route.isLocal else { return }
+        self.options.model = model
+        self.message = ""
+        self.refreshUI()
+      }
+      stack.addArrangedSubview(localModelsView)
+      localModelsView.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
       modelRow.orientation = .horizontal
       modelRow.alignment = .centerY
@@ -801,6 +810,14 @@
         (options.route.isLocal ? "Language: " : "Languages: ")
         + MacLanguageHelper.summary(options.languageChoices, onDevice: options.route.isLocal)
       localVoiceNote.isHidden = !options.route.isLocal
+      localVoiceNote.stringValue =
+        options.usesAppleSpeech
+        ? "On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets."
+        : "On-device speech keeps audio on this device."
+      localModelsView.isHidden = !options.route.isLocal
+      if options.route.isLocal {
+        localModelsView.update(selected: options.model, languages: options.languageChoices)
+      }
       modelRow.isHidden = options.route.isLocal
       if modelField.stringValue != options.model { modelField.stringValue = options.model }
       let hideSpeechHint = options.route.isLocal || !options.route.acceptsSpeechPrompt
@@ -901,8 +918,8 @@
         }
       micBtn.isHidden = mic != .denied
 
-      speechAccessRow.isHidden = !options.route.isLocal
-      if options.route.isLocal {
+      speechAccessRow.isHidden = !options.usesAppleSpeech
+      if options.usesAppleSpeech {
         let speechOk = AccessGuide.speechAuthorized
         speechLabel.stringValue = speechOk ? "Allowed" : "Not allowed"
         speechBtn.isHidden = speechOk
@@ -1322,7 +1339,7 @@
           for check in options.connectionChecks {
             switch check {
             case .localSpeech:
-              try await MacExtrasLoader.preflightSpeech(language: options.localLanguage)
+              try await OnDeviceSpeech.check(options)
             case .live:
               let connection = try Client.live(options.route, key: key(for: options.account))
               do { try await connection.open(options) { _ in } } catch {

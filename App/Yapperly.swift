@@ -281,7 +281,7 @@ struct Studio: View {
     .sheet(isPresented: $recorder.showingExtras, onDismiss: { recorder.refreshAccess() }) {
       NavigationStack {
         Form {
-          ExtrasGuide(showSpeech: recorder.options.route.isLocal)
+          ExtrasGuide(showSpeech: recorder.options.usesAppleSpeech)
           #if os(macOS)
             Section("Test shortcut") {
               Text("Press " + shortcutKey.rawValue + " to test without recording.")

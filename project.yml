@@ -99,6 +99,7 @@ targets:
       - App/Inputs.swift
       - App/Library.swift
       - App/Actions.swift
+      - App/OnDeviceSpeech.swift
     dependencies:
       - target: YapperlyMacExtras
         embed: true
