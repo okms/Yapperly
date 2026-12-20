@@ -105,10 +105,28 @@ public final class LocalModelLibrary {
     downloadTasks[token] = DownloadRecord(modelID: model.id, task: task)
   }
 
-  /// Stops a running download and deletes what it had fetched.
+  /// Stops a running download and deletes what it had fetched. A model that was complete before
+  /// keeps its files: cancelling then stops only the download of the files it is missing.
   public func cancel(_ model: LocalModel) {
     guard case .downloading = status(of: model) else { return }
-    remove(model)
+    guard store.wasInstalled(model) else {
+      remove(model)
+      return
+    }
+    let id = model.id
+    activeTokens[id] = nil
+    let tasks = downloadTasks.values.filter { $0.modelID == id }.map(\.task)
+    for task in tasks { task.cancel() }
+    setStatus(.failed(Self.incomplete), for: id)
+
+    // A download started next waits for the stopped one, as it does after a removal.
+    nextRemovalToken += 1
+    let removalID = nextRemovalToken
+    let stopTask = Task { @MainActor [weak self] in
+      for task in tasks { await task.value }
+      self?.finishRemoval(removalID, modelID: id, failure: nil)
+    }
+    removalTasks[removalID] = RemovalRecord(modelID: id, task: stopTask)
   }
 
   /// Stops any download of this model and deletes its files.
