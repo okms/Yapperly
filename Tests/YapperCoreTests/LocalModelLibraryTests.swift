@@ -160,8 +160,12 @@ private final class LibraryStatusRecorder {
     let downloads = base.appendingPathComponent("downloads", isDirectory: true)
     try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
     let store = LocalModelStore(root: base.appendingPathComponent("models"))
-    let first = LocalModel.File(path: "first.bin", bytes: 4, sha256: nil)
-    let second = LocalModel.File(path: "second.bin", bytes: 6, sha256: nil)
+    let first = LocalModel.File(
+      path: "first.bin", bytes: 4,
+      sha256: "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589")
+    let second = LocalModel.File(
+      path: "second.bin", bytes: 6,
+      sha256: "d75c81a21769f7d887863c2a0a84170a10917f6ce61bdc98025a5821a135a63a")
     let model = libraryFixtureModel(files: [first, second])
     let firstURL = model.url(for: first)
     let secondURL = model.url(for: second)

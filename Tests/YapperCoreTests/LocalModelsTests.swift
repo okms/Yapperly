@@ -87,10 +87,8 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
     for file in model.files {
       #expect(!file.path.hasPrefix("/"))
       #expect(!file.path.split(separator: "/").contains(".."))
-      if let sha = file.sha256 {
-        #expect(sha.count == 64)
-        #expect(sha.allSatisfy { lowerHex.contains($0) })
-      }
+      #expect(file.sha256.count == 64)
+      #expect(file.sha256.allSatisfy { lowerHex.contains($0) })
     }
   }
 }
@@ -206,19 +204,6 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
   }
 }
 
-@Test func localModelPlaceAcceptsMissingHash() throws {
-  try withTempDirectory { base in
-    let store = LocalModelStore(root: base.appendingPathComponent("models"))
-    let file = LocalModel.File(path: "a/one.bin", bytes: 3, sha256: nil)
-    let model = testModel(files: [file])
-    let temporary = try write(Data("xyz".utf8), named: "one", in: base)
-
-    try store.place(temporary, as: file, of: model)
-    let destination = store.directory(for: model).appendingPathComponent(file.path)
-    #expect(try Data(contentsOf: destination) == Data("xyz".utf8))
-  }
-}
-
 @Test func localModelPlaceCreatesNestedDirectories() throws {
   try withTempDirectory { base in
     let store = LocalModelStore(root: base.appendingPathComponent("models"))
@@ -309,4 +294,39 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
     #expect(store.state(of: new) == .missing)
     #expect(store.missingFiles(of: new).count == 2)
   }
+}
+
+/// Size alone does not prove a file is the published one, so every catalog file pins a hash.
+@Test func localModelCatalogPinsAHashForEveryFile() {
+  let hex = Set("0123456789abcdef")
+  for model in LocalModels.all {
+    for file in model.files {
+      let hash = file.sha256
+      #expect(hash.count == 64 && hash.allSatisfy(hex.contains), "\(model.id) \(file.path)")
+    }
+  }
+}
+
+@Test func localModelPlaceRemovesTheDownloadWhenItCannotBeMoved() throws {
+  let base = FileManager.default.temporaryDirectory
+    .appendingPathComponent("yapperly-model-place-\(UUID().uuidString)", isDirectory: true)
+  try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: base) }
+  let store = LocalModelStore(root: base.appendingPathComponent("models"))
+  let file = LocalModel.File(
+    path: "a/one.bin", bytes: 3,
+    sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+  let model = LocalModel(
+    id: "blocked-model", title: "Blocked", shortTitle: "Blocked", languages: ["nb"],
+    runtime: .parakeetV3, repository: "example/blocked", revision: "revision-1", files: [file],
+    creator: "Test", license: "MIT", licenseURL: URL(string: "https://example.com/license")!,
+    sourceURL: URL(string: "https://example.com/source")!, summary: "Fixture model.")
+  // A plain file where the model's folder belongs, so the folder cannot be created.
+  try FileManager.default.createDirectory(at: store.root, withIntermediateDirectories: true)
+  try Data("x".utf8).write(to: store.root.appendingPathComponent(model.id))
+  let download = base.appendingPathComponent("download.tmp")
+  try Data("abc".utf8).write(to: download)
+
+  #expect(throws: (any Error).self) { try store.place(download, as: file, of: model) }
+  #expect(!FileManager.default.fileExists(atPath: download.path))
 }
