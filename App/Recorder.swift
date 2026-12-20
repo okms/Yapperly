@@ -47,10 +47,73 @@ private final class LevelCoalescer: @unchecked Sendable {
   }
 }
 
+/// Coalesces high-frequency Live preview callbacks while always delivering committed text promptly.
+private final class LivePreviewGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var lastText = ""
+  private var lastSent: ContinuousClock.Instant?
+  private let minInterval: Duration
+
+  init(minInterval: Duration = .milliseconds(50)) {
+    self.minInterval = minInterval
+  }
+
+  func shouldDeliver(_ result: Transcript) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    let now = ContinuousClock.now
+    if result.text != lastText || result.draft.isEmpty {
+      lastText = result.text
+      lastSent = now
+      return true
+    }
+    if let lastSent, lastSent.duration(to: now) < minInterval {
+      return false
+    }
+    lastSent = now
+    return true
+  }
+}
+
+/// Thread-safe holder so start/connect/encode stages can record monotonic timestamps off `@MainActor`.
+private final class WaterfallTracker: @unchecked Sendable {
+  private let lock = NSLock()
+  private var waterfall: DictationWaterfall
+
+  init(route: Route, start: ContinuousClock.Instant = .now) {
+    waterfall = DictationWaterfall(route: route, start: start)
+  }
+
+  func mark(_ stage: DictationWaterfall.Stage, at instant: ContinuousClock.Instant = .now) {
+    lock.lock()
+    waterfall.mark(stage, at: instant)
+    lock.unlock()
+  }
+
+  func markOnce(_ stage: DictationWaterfall.Stage, at instant: ContinuousClock.Instant = .now) {
+    lock.lock()
+    waterfall.markOnce(stage, at: instant)
+    lock.unlock()
+  }
+
+  func timings() -> DictationTimings {
+    lock.lock()
+    defer { lock.unlock() }
+    return waterfall.timings()
+  }
+}
+
 @MainActor @Observable
 final class Recorder {
   static let shared = Recorder()
   private static let liveEndPadding = Data(repeating: 0, count: 12800)
+  private static let encodeQueue = DispatchQueue(label: "yapperly.m4a.encode", qos: .utility)
+
+  /// Scales cleanup soft deadline from 4 s for short dictations up to 12 s for long takes.
+  private static func cleanupSoftTimeout(for text: String) -> Duration {
+    let ms = min(12_000, max(4_000, 4_000 + (text.count / 250) * 1_000))
+    return .milliseconds(ms)
+  }
 
   #if os(macOS)
     @ObservationIgnored private var stateObservers: [UUID: @MainActor () -> Void] = [:]
@@ -255,8 +318,19 @@ final class Recorder {
     refreshAccess()
   }
 
-  func refreshAccess() {
-    let hasKey = options.route.isLocal || ((try? options.account).map(Vault.contains) ?? false)
+  func refreshAccess(fast: Bool = false) {
+    let hasKey: Bool
+    if options.route.isLocal {
+      hasKey = true
+    } else if let account = try? options.account {
+      if fast, let cached = Vault.cachedContains(account) {
+        hasKey = cached
+      } else {
+        hasKey = Vault.contains(account)
+      }
+    } else {
+      hasKey = false
+    }
     let microphone = AccessGuide.microphone
     #if os(iOS)
       lastAccessRefresh = .now
@@ -420,9 +494,11 @@ final class Recorder {
     didSet { if oldValue != seconds { notifyState() } }
   }
   var busy: Bool { flow.phase != .idle }
+  @ObservationIgnored private(set) var lastTimings: DictationTimings?
   private let mic = Microphone()
   private var work: Task<Void, Never>?
   private var stream: (any LiveTransport)?
+  private var livePump: LiveAudioPump?
   private var clock: Task<Void, Never>?
   @ObservationIgnored private var startWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
   private(set) var keyboard = false
@@ -510,6 +586,7 @@ final class Recorder {
     case .record, .request: break
     }
     guard let id = try? flow.begin() else { return }
+    let triggerInstant = ContinuousClock.now
     self.keyboard = keyboard
     copyOnFinish = copy
     translateOnFinish = translate
@@ -524,8 +601,15 @@ final class Recorder {
     notice = ""
     var appID: String?
     #if os(macOS)
+      let playedStartCue: Bool
+      if AccessGuide.microphone == .allowed {
+        MacAccess.play("Pop")
+        playedStartCue = true
+      } else {
+        playedStartCue = false
+      }
       destination = atCursor ? MacTarget(captureContext: options.cursorContext) : nil
-      let cursorContext = destination?.cursorContext
+      let target = destination
       // Captured for every cursor take and passed on only when the app option is on.
       let appContext = destination.map {
         AppContext(name: $0.appName ?? "", bundleID: $0.bundleID ?? "")
@@ -536,14 +620,23 @@ final class Recorder {
         CapturePanel.show(self, on: destination.screen)
       }
     #else
-      let cursorContext: CursorContext? = nil
+      let playedStartCue = false
       let appContext: AppContext? = nil
     #endif
     let config = style.configured(options, for: appID)
-    work = Task { [cursorContext, appContext] in
-      await self.record(
-        id, config, source: .microphone, context: cursorContext, app: appContext)
-    }
+    #if os(macOS)
+      work = Task { [target, appContext] in
+        await self.record(
+          id, config, source: .microphone, target: target, app: appContext,
+          triggeredAt: triggerInstant, playedStartCue: playedStartCue)
+      }
+    #else
+      work = Task { [appContext] in
+        await self.record(
+          id, config, source: .microphone, app: appContext,
+          triggeredAt: triggerInstant, playedStartCue: playedStartCue)
+      }
+    #endif
   }
 
   private enum Source {
@@ -577,14 +670,41 @@ final class Recorder {
     work = Task { await self.record(id, config, source: input) }
   }
 
-  private func record(
-    _ id: UUID, _ config: Options, source: Source, context: CursorContext? = nil,
-    app: AppContext? = nil
+  #if os(macOS)
+    private func record(
+      _ id: UUID, _ config: Options, source: Source, target: MacTarget? = nil,
+      app: AppContext? = nil, triggeredAt: ContinuousClock.Instant = .now,
+      playedStartCue: Bool = false
+    ) async {
+      await recordCore(
+        id, config, source: source,
+        resolveContext: { await target?.resolvedCursorContext() },
+        app: app, triggeredAt: triggeredAt, playedStartCue: playedStartCue)
+    }
+  #else
+    private func record(
+      _ id: UUID, _ config: Options, source: Source,
+      app: AppContext? = nil, triggeredAt: ContinuousClock.Instant = .now,
+      playedStartCue: Bool = false
+    ) async {
+      await recordCore(
+        id, config, source: source,
+        resolveContext: { nil },
+        app: app, triggeredAt: triggeredAt, playedStartCue: playedStartCue)
+    }
+  #endif
+
+  private func recordCore(
+    _ id: UUID, _ config: Options, source: Source,
+    resolveContext: @escaping @MainActor () async -> CursorContext?,
+    app: AppContext? = nil, triggeredAt: ContinuousClock.Instant = .now,
+    playedStartCue: Bool = false
   ) async {
-    let activeContext = config.cursorContext ? context : nil
+    let waterfall = WaterfallTracker(route: config.route, start: triggeredAt)
     let activeApp = config.appContext ? app : nil
     var current: (any LiveTransport)?
-    var pendingLive: Task<any LiveTransport, Error>?
+    var activePump: LiveAudioPump?
+    var streamingEncoder: StreamingM4AEncoder?
     var pcm = Data()
     var consumed = 0
     #if os(macOS)
@@ -605,25 +725,34 @@ final class Recorder {
     }
     var capture: AsyncThrowingStream<Frame, Error>?
     if case .audio(let data) = source { pcm = data }
+    let contextTask: Task<CursorContext?, Never>? =
+      config.cursorContext
+      ? Task { @MainActor in await resolveContext() }
+      : nil
     do {
       try Task.checkCancellation()
       _ = try config.route.resolve(config.model)
       let speechAccount = config.route.isLocal ? nil : try config.account
-      let key = try speechAccount.map { try Vault.read($0) } ?? ""
+      let editorAccount = (config.polish || config.translate) ? (try? config.editorAccount) : nil
+      let credentials: (speechKey: String, editorKey: Result<String, Error>?) =
+        try await Task.detached(priority: .userInitiated) {
+          let key = try speechAccount.map { try Vault.read($0) } ?? ""
+          let prefetchedEditor: Result<String, Error>?
+          if let editorAccount {
+            if editorAccount == speechAccount {
+              prefetchedEditor = .success(key)
+            } else {
+              prefetchedEditor = Result { try Vault.read(editorAccount) }
+            }
+          } else {
+            prefetchedEditor = nil
+          }
+          return (key, prefetchedEditor)
+        }.value
+      let key = credentials.speechKey
+      let prefetchedEditorKey = credentials.editorKey
       guard config.route.isLocal || !key.isEmpty else {
         throw Problem("Add your API key in Settings to start.")
-      }
-      // Prefetch text provider credential before recording finishes so release never stalls on Keychain.
-      let prefetchedEditorKey: Result<String, Error>?
-      if config.polish || config.translate {
-        let editorAccount = try? config.editorAccount
-        if let editorAccount, editorAccount == speechAccount {
-          prefetchedEditorKey = .success(key)
-        } else {
-          prefetchedEditorKey = Result { try Vault.read(config.editorAccount) }
-        }
-      } else {
-        prefetchedEditorKey = nil
       }
       if config.route.isLocal {
         #if os(macOS)
@@ -636,27 +765,24 @@ final class Recorder {
       #if os(iOS)
         lastPreviewWrite = nil
       #endif
-      func openLive() async throws -> any LiveTransport {
-        let socket = try Client.live(config.route, key: key)
-        stream = socket
-        try await socket.open(config, context: activeContext) { [weak self] result in
-          Task { @MainActor in
-            guard let self, self.flow.id == id, self.original.isEmpty else { return }
-            self.text = result.text
-            self.draft = result.draft
-            #if os(iOS)
-              if self.keyboard && self.flow.phase == .recording {
-                let now = ContinuousClock.now
-                if self.lastPreviewWrite == nil || self.lastPreviewWrite!.duration(to: now) >= .milliseconds(200) {
-                  self.lastPreviewWrite = now
-                  let snippet = String((result.text + " " + result.draft).suffix(200))
-                  Task.detached(priority: .utility) { Bridge.preview(id, text: snippet) }
-                }
+      let previewGate = LivePreviewGate()
+      let onLiveUpdate: @Sendable (Transcript) -> Void = { [weak self, previewGate] result in
+        guard previewGate.shouldDeliver(result) else { return }
+        Task { @MainActor in
+          guard let self, self.flow.id == id, self.original.isEmpty else { return }
+          self.text = result.text
+          self.draft = result.draft
+          #if os(iOS)
+            if self.keyboard && self.flow.phase == .recording {
+              let now = ContinuousClock.now
+              if self.lastPreviewWrite == nil || self.lastPreviewWrite!.duration(to: now) >= .milliseconds(200) {
+                self.lastPreviewWrite = now
+                let snippet = String((result.text + " " + result.draft).suffix(200))
+                Task.detached(priority: .utility) { Bridge.preview(id, text: snippet) }
               }
-            #endif
-          }
+            }
+          #endif
         }
-        return socket
       }
 
       switch source {
@@ -666,12 +792,47 @@ final class Recorder {
         try Task.checkCancellation()
         if priorAccess != access { refreshAccess() }
         guard access == .allowed else { throw Problem("Allow microphone access in Settings.") }
-        #if os(iOS)
-          // Overlap Live TLS/WebSocket handshake with AVAudioSession + AVAudioEngine startup.
-          if config.route.isLive {
-            pendingLive = Task { try await openLive() }
+        waterfall.mark(.accessChecked)
+
+        if config.route.isLive {
+          // Overlap Live TLS/WebSocket handshake with microphone startup on both macOS and iOS,
+          // even when pause filtering is active; initial frames buffer and replay in order.
+          let batchBytes = (config.route == .live || config.route == .openAILive) ? 1_920 : 1_280
+          let pump = LiveAudioPump(
+            filterPauses: filterPauses,
+            retainOriginalPCM: retainOriginalPCM,
+            needsTrailingSilence: config.route.needsTrailingSilence,
+            batchBytes: batchBytes
+          ) {
+            waterfall.mark(.liveConnecting)
+            let resolvedContext = await contextTask?.value
+            let socket = try Client.live(config.route, key: key)
+            try await withTaskCancellationHandler {
+              try await socket.open(config, context: resolvedContext, update: onLiveUpdate)
+            } onCancel: {
+              Task { await socket.close() }
+            }
+            waterfall.mark(.liveReady)
+            return socket
           }
+          activePump = pump
+          livePump = pump
+          await pump.startConnecting()
+        } else if !config.route.isLocal {
+          Client.preconnectSpeech(config)
+          if Wire.supportsM4ABatch(config.route) {
+            streamingEncoder = StreamingM4AEncoder()
+          }
+        }
+        #if os(macOS)
+          let shouldPreconnectText = config.polish || config.translate
+        #else
+          let shouldPreconnectText = config.polish
         #endif
+        if shouldPreconnectText, let editorKey = try? prefetchedEditorKey?.get(), !editorKey.isEmpty {
+          Client.preconnectText(config)
+        }
+
         meter.history.reset()
         notifyWaveform()
         // Meter at capture time, even while a Live handshake or network write is pending.
@@ -685,17 +846,23 @@ final class Recorder {
           coalescer.push(rms)
         }
         guard flow.started(id) else {
-          pendingLive?.cancel()
+          streamingEncoder?.cancel()
+          streamingEncoder = nil
+          if let pump = activePump {
+            livePump = nil
+            await pump.cancel()
+          }
           signalStartWaiters(for: id)
           return
         }
+        waterfall.mark(.micStarted)
         signalStartWaiters(for: id)
         #if os(iOS)
           if keyboard || Bridge.hasHandoffFile { Bridge.clear() }
           if keyboard { try Bridge.send(Handoff(id: id, action: .recording)) }
         #else
           shortcutStarted = .now
-          MacAccess.play("Pop")
+          if !playedStartCue { MacAccess.play("Pop") }
         #endif
         seconds = 0
         startClock(id)
@@ -725,34 +892,32 @@ final class Recorder {
       draft = ""
       original = ""
 
-      func activeLive() async throws -> any LiveTransport {
-        if let current { return current }
-        if let pendingLive {
-          let socket = try await pendingLive.value
-          current = socket
-          return socket
-        }
-        let socket = try await openLive()
-        current = socket
-        return socket
-      }
-
-      if config.route.isLive && !filterPauses && pendingLive == nil {
-        _ = try await activeLive()
-      }
       if let capture {
-        for try await frame in capture {
-          try Task.checkCancellation()
-          let audio = collect(frame)
-          guard !audio.isEmpty else { continue }
-          if config.route.isLive {
-            let socket = try await activeLive()
+        if let pump = activePump {
+          for try await frame in capture {
             try Task.checkCancellation()
-            try await socket.write(audio)
+            waterfall.markOnce(.firstFrame)
+            try await pump.enqueue(frame)
+          }
+        } else {
+          let encoder = streamingEncoder
+          for try await frame in capture {
+            try Task.checkCancellation()
+            waterfall.markOnce(.firstFrame)
+            let audio = collect(frame)
+            if !audio.isEmpty, let encoder {
+              Self.encodeQueue.async { encoder.append(audio) }
+            }
           }
         }
       } else if config.route.isLive {
-        let socket = try await activeLive()
+        let resolvedContext = await contextTask?.value
+        waterfall.mark(.liveConnecting)
+        let socket = try Client.live(config.route, key: key)
+        stream = socket
+        current = socket
+        try await socket.open(config, context: resolvedContext, update: onLiveUpdate)
+        waterfall.mark(.liveReady)
         while consumed < pcm.count {
           try Task.checkCancellation()
           let end = min(consumed + 32_000, pcm.count)
@@ -762,79 +927,97 @@ final class Recorder {
       }
       try Task.checkCancellation()
       guard flow.phase == .finishing else { throw Problem("Recording stopped unexpectedly.") }
-      let upload = filterPauses ? filtered : pcm
-      if filterPauses && upload.isEmpty {
-        pendingLive?.cancel()
-        if let socket = current ?? stream {
-          await socket.close()
-          stream = nil
-          current = nil
-        }
-        throw Problem("No speech detected.", reason: .noSpeech)
-      }
+      waterfall.mark(.stopped)
+
+      let activeContext = await contextTask?.value
       let raw: String
-      if let current {
-        let padBytes = config.route.needsTrailingSilence
-          ? (filterPauses ? filter.trailingSilenceNeeded : Self.liveEndPadding.count) : 0
-        if padBytes > 0 {
-          let padding = padBytes == Self.liveEndPadding.count
-            ? Self.liveEndPadding : Data(repeating: 0, count: padBytes)
-          try await current.write(padding)
-        }
-        raw = try await current.finish()
-        let closing = current
-        Task { await closing.close() }
+      if let pump = activePump {
+        let finished = try await pump.finish()
+        raw = finished.transcript
+        pcm = finished.audio.originalPCM
+        filtered = finished.audio.filteredPCM
+        livePump = nil
+        activePump = nil
       } else {
-        let terms = config.route.isLocal
-          ? CursorContext.speechKeyterms(for: activeContext, extra: config.vocabularyHints, limit: 100)
-          : []
-        let ranges = AudioSegments.ranges(in: upload, seconds: config.route.isLocal ? 45 : 300)
-        guard !ranges.isEmpty else { throw Problem("No audio captured.") }
-        if config.route.isLocal || ranges.count == 1 {
-          var parts = [String]()
-          for range in ranges {
-            try Task.checkCancellation()
-            let segment = upload[range]
-            if config.route.isLocal {
-              #if os(macOS)
-                parts.append(
-                  try await MacExtrasLoader.transcribeSpeech(
-                    Data(segment), language: config.localLanguage, terms: terms))
-              #else
-                parts.append(
-                  try await LocalSpeech.transcribe(
-                    segment, language: config.localLanguage, terms: terms))
-              #endif
-            } else {
-              parts.append(
-                try await Client.batch(config, key: key, pcm: segment, context: activeContext))
-            }
-            try Task.checkCancellation()
-            if ranges.count > 1 { text = parts.joined(separator: " ") }
+        let upload = filterPauses ? filtered : pcm
+        if filterPauses && upload.isEmpty {
+          streamingEncoder?.cancel()
+          streamingEncoder = nil
+          if let socket = current ?? stream {
+            await socket.close()
+            stream = nil
+            current = nil
           }
-          raw = parts.joined(separator: " ")
+          throw Problem("No speech detected.", reason: .noSpeech)
+        }
+        if let current {
+          streamingEncoder?.cancel()
+          streamingEncoder = nil
+          let padBytes = config.route.needsTrailingSilence
+            ? (filterPauses ? filter.trailingSilenceNeeded : Self.liveEndPadding.count) : 0
+          if padBytes > 0 {
+            let padding = padBytes == Self.liveEndPadding.count
+              ? Self.liveEndPadding : Data(repeating: 0, count: padBytes)
+            try await current.write(padding)
+          }
+          raw = try await current.finish()
+          let closing = current
+          Task { await closing.close() }
         } else {
-          // Upload independent cloud batch segments with bounded concurrency (max 3 in flight).
-          let maxConcurrent = 3
-          var parts = Array(repeating: "", count: ranges.count)
-          try await withThrowingTaskGroup(of: (Int, String).self) { group in
-            var nextIndex = 0
-            for _ in 0..<min(maxConcurrent, ranges.count) {
-              let idx = nextIndex
-              let segment = upload[ranges[idx]]
-              nextIndex += 1
-              group.addTask {
-                try Task.checkCancellation()
-                return (
-                  idx,
-                  try await Client.batch(config, key: key, pcm: segment, context: activeContext)
-                )
+          let terms = config.route.isLocal
+            ? CursorContext.speechKeyterms(for: activeContext, extra: config.vocabularyHints, limit: 100)
+            : []
+          let ranges = AudioSegments.ranges(in: upload, seconds: config.route.isLocal ? 45 : 300)
+          guard !ranges.isEmpty else {
+            streamingEncoder?.cancel()
+            streamingEncoder = nil
+            throw Problem("No audio captured.")
+          }
+          if config.route.isLocal || ranges.count == 1 {
+            let preEncoded: EncodedAudio?
+            if !config.route.isLocal, ranges.count == 1, let encoder = streamingEncoder {
+              streamingEncoder = nil
+              preEncoded = await withCheckedContinuation { continuation in
+                Self.encodeQueue.async { continuation.resume(returning: encoder.finish()) }
               }
+              waterfall.mark(.encoded)
+            } else {
+              streamingEncoder?.cancel()
+              streamingEncoder = nil
+              preEncoded = nil
             }
-            while let (idx, piece) = try await group.next() {
-              parts[idx] = piece
-              text = parts.filter { !$0.isEmpty }.joined(separator: " ")
-              if nextIndex < ranges.count {
+            var parts = [String]()
+            for range in ranges {
+              try Task.checkCancellation()
+              let segment = upload[range]
+              if config.route.isLocal {
+                #if os(macOS)
+                  parts.append(
+                    try await MacExtrasLoader.transcribeSpeech(
+                      Data(segment), language: config.localLanguage, terms: terms))
+                #else
+                  parts.append(
+                    try await LocalSpeech.transcribe(
+                      segment, language: config.localLanguage, terms: terms))
+                #endif
+              } else {
+                parts.append(
+                  try await Client.batch(
+                    config, key: key, pcm: segment, context: activeContext, preEncoded: preEncoded))
+              }
+              try Task.checkCancellation()
+              if ranges.count > 1 { text = parts.joined(separator: " ") }
+            }
+            raw = parts.joined(separator: " ")
+          } else {
+            streamingEncoder?.cancel()
+            streamingEncoder = nil
+            // Upload independent cloud batch segments with bounded concurrency (max 3 in flight).
+            let maxConcurrent = 3
+            var parts = Array(repeating: "", count: ranges.count)
+            try await withThrowingTaskGroup(of: (Int, String).self) { group in
+              var nextIndex = 0
+              for _ in 0..<min(maxConcurrent, ranges.count) {
                 let idx = nextIndex
                 let segment = upload[ranges[idx]]
                 nextIndex += 1
@@ -846,11 +1029,28 @@ final class Recorder {
                   )
                 }
               }
+              while let (idx, piece) = try await group.next() {
+                parts[idx] = piece
+                text = parts.filter { !$0.isEmpty }.joined(separator: " ")
+                if nextIndex < ranges.count {
+                  let idx = nextIndex
+                  let segment = upload[ranges[idx]]
+                  nextIndex += 1
+                  group.addTask {
+                    try Task.checkCancellation()
+                    return (
+                      idx,
+                      try await Client.batch(config, key: key, pcm: segment, context: activeContext)
+                    )
+                  }
+                }
+              }
             }
+            raw = parts.joined(separator: " ")
           }
-          raw = parts.joined(separator: " ")
         }
       }
+      waterfall.mark(.transcriptionDone)
       try Task.checkCancellation()
       #if os(macOS)
         if destination != nil, raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -876,10 +1076,11 @@ final class Recorder {
         do {
           let editorKey = try prefetchedEditorKey?.get() ?? Vault.read(config.editorAccount)
           let translated = try await Client.translate(
-            raw, to: target, options: config, key: editorKey)
+            raw, to: target, options: config, key: editorKey, stream: true)
           try Task.checkCancellation()
           text = translated
           translatedTarget = target
+          waterfall.mark(.postProcessDone)
         } catch {
           try Task.checkCancellation()
           notice = "Translation failed. Kept your transcript. " + error.localizedDescription
@@ -888,9 +1089,11 @@ final class Recorder {
         do {
           let editorKey = try prefetchedEditorKey?.get() ?? Vault.read(config.editorAccount)
           let edited = try await Client.polish(
-            raw, options: config, key: editorKey, context: activeContext, app: activeApp)
+            raw, options: config, key: editorKey, context: activeContext, app: activeApp,
+            stream: true, softTimeout: Self.cleanupSoftTimeout(for: raw))
           try Task.checkCancellation()
           text = edited
+          waterfall.mark(.postProcessDone)
         } catch {
           try Task.checkCancellation()
           notice = "Cleanup failed. Kept your transcript. " + error.localizedDescription
@@ -921,8 +1124,11 @@ final class Recorder {
         }
       #endif
       guard flow.complete(id) else { return }
+      waterfall.mark(.delivered)
+      lastTimings = waterfall.timings()
       activeTranslationTarget = nil
       stream = nil
+      livePump = nil
       let archiveAudio = library.mode == .audio ? (retainOriginalPCM ? pcm : filtered) : Data()
       library.archiveInBackground(text: text, pcm: archiveAudio) { [weak self] in
         self?.notice = "Couldn’t save history. Your transcript is still here."
@@ -983,16 +1189,32 @@ final class Recorder {
         deliver(id)
       #endif
     } catch {
-      pendingLive?.cancel()
+      streamingEncoder?.cancel()
+      streamingEncoder = nil
       signalStartWaiters(for: id)
-      guard flow.id == id else { return }
+      guard flow.id == id else {
+        if let pump = activePump { await pump.cancel() }
+        return
+      }
       // Drain queued audio even if the server rejected setup before the first write.
       if let capture {
         mic.stop()
-        do { for try await frame in capture { _ = collect(frame) } } catch {}
+        if let pump = activePump {
+          do { for try await frame in capture { await pump.collectOnly(frame) } } catch {}
+        } else {
+          do { for try await frame in capture { _ = collect(frame) } } catch {}
+        }
+      }
+      let retryAudio: Data
+      if let pump = activePump {
+        retryAudio = await pump.audioSnapshot().uploadPCM
+        await pump.cancel()
+        if livePump === pump { livePump = nil }
+        activePump = nil
+      } else {
+        retryAudio = filterPauses ? filtered : pcm
       }
       guard flow.id == id else { return }
-      let retryAudio = filterPauses ? filtered : pcm
       #if os(macOS)
         let reason = (error as? Problem)?.reason
         if destination != nil, flow.phase == .finishing, reason == .noSpeech,
@@ -1133,6 +1355,8 @@ final class Recorder {
     notifyWaveform()
     clock?.cancel()
     work?.cancel()
+    if let livePump { Task { await livePump.cancel() } }
+    livePump = nil
     if let stream { Task { await stream.close() } }
     stream = nil
     mic.stop()
@@ -1259,6 +1483,8 @@ final class Recorder {
     guard flow.canExpire(id) else { return }
     mic.stop()
     work?.cancel()
+    if let livePump { Task { await livePump.cancel() } }
+    livePump = nil
     if let stream { Task { await stream.close() } }
     stream = nil
   }

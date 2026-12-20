@@ -268,4 +268,73 @@ func framesCapturedWhileTheIsolatorLoadsAreIsolatedToo() throws {
   #expect(frames[0].level == MicrophoneHistory.rms(Data(raw.prefix(640))))
   #expect(VoiceIsolationPipe.frames(Data(), limit: 640).isEmpty)
 }
+
+@Test(.enabled(if: isolatorAvailable))
+func resetReusesOneIsolatorForTwoConsecutiveTakes() throws {
+  guard let isolator = loadIsolator() else { return }
+  let raw = steadyNoise(seconds: 4)
+  #expect(isolator.isHealthy)
+
+  let first = isolate(raw, frameBytes: 640, with: isolator)
+  #expect(first.count == raw.count)
+  #expect(MicrophoneHistory.rms(Data(first.suffix(3 * 32_000))) < 0.002)
+
+  // The same unit serves the next take: reset returns it to the start of a take.
+  #expect(isolator.reset())
+  #expect(isolator.isHealthy)
+  let second = isolate(raw, frameBytes: 640, with: isolator)
+  #expect(second.count == raw.count)
+  #expect(MicrophoneHistory.rms(Data(second.suffix(3 * 32_000))) < 0.002)
+}
+
+@Test(.enabled(if: isolatorAvailable))
+func poolHandsOutWarmIsolatorsAndDropsTheRest() throws {
+  let pool = VoiceIsolatorPool(idleTimeout: .seconds(60))
+  #expect(pool.acquire() == nil)
+
+  guard let first = loadIsolator() else { return }
+  pool.release(first)
+  #expect(pool.acquire() != nil)
+  // One slot only: taking the unit empties the pool again.
+  #expect(pool.acquire() == nil)
+
+  guard let second = loadIsolator() else { return }
+  pool.release(second)
+  pool.clear()
+  #expect(pool.acquire() == nil)
+}
+
+@Test(.enabled(if: isolatorAvailable))
+func poolDropsUnitsThatSatIdlePastTheTimeout() throws {
+  let pool = VoiceIsolatorPool(idleTimeout: .milliseconds(40))
+  guard let isolator = loadIsolator() else { return }
+  pool.release(isolator)
+  #expect(pool.acquire() != nil)
+
+  guard let again = loadIsolator() else { return }
+  pool.release(again)
+  Thread.sleep(forTimeInterval: 0.15)
+  #expect(pool.acquire() == nil)
+}
+
+@Test(.enabled(if: isolatorAvailable))
+func pipeFromWarmPoolIsolatesTheVeryFirstFrame() throws {
+  let pool = VoiceIsolatorPool()
+  guard let warm = loadIsolator() else { return }
+  pool.release(warm)
+  let pipe = VoiceIsolationPipe.loading(pool: pool)
+  // The warm unit left the pool for the pipe: no cold load, no backlog wait.
+  #expect(pool.acquire() == nil)
+
+  let raw = steadyNoise(seconds: 4)
+  // A whole take in one call. A cold pipe would pass it through unprocessed while the unit
+  // loads; this pipe is already isolating, so the audio comes back isolated at once.
+  let released = pipe.process(raw)
+  #expect(!released.isEmpty)
+  var output = released
+  output.append(pipe.finish())
+  #expect(output.count == raw.count)
+  #expect(MicrophoneHistory.rms(Data(raw.suffix(3 * 32_000))) > 0.02)
+  #expect(MicrophoneHistory.rms(Data(output.suffix(3 * 32_000))) < 0.002)
+}
 #endif
