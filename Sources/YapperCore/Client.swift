@@ -154,10 +154,8 @@ public enum Client {
       return isTransientURLErrorCode(urlError.code)
     }
     let nsError = error as NSError
-    guard nsError.domain == NSURLErrorDomain,
-      let code = URLError.Code(rawValue: nsError.code)
-    else { return false }
-    return isTransientURLErrorCode(code)
+    guard nsError.domain == NSURLErrorDomain else { return false }
+    return isTransientURLErrorCode(URLError.Code(rawValue: nsError.code))
   }
 
   private static func isTransientURLErrorCode(_ code: URLError.Code) -> Bool {

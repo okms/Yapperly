@@ -227,8 +227,7 @@ public actor LiveAudioPump {
         if Task.isCancelled { return }
         switch action {
         case .wait:
-          let wake = await iterator.next()
-          guard let _ = wake else { return }
+          guard await iterator.next() != nil else { return }
         case .write(let box, let data, let count):
           let transport = box.transport
           do {
