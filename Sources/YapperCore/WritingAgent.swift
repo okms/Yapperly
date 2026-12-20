@@ -1,9 +1,17 @@
 import Foundation
 
-/// A local stdio MCP tool. Callers supply all text and cannot run commands or read history.
+/// A local stdio MCP tool. Callers supply all text and cannot run commands. History access is
+/// strictly opt-in: read-only search and stats appear only when the caller passes a take store
+/// and explicitly allows history.
 public struct WritingAgent {
   let style: StudioStyle
-  public init(style: StudioStyle) { self.style = style }
+  let takeStore: TakeStore?
+  let allowHistory: Bool
+  public init(style: StudioStyle, takeStore: TakeStore? = nil, allowHistory: Bool = false) {
+    self.style = style
+    self.takeStore = takeStore
+    self.allowHistory = allowHistory
+  }
 
   public func reply(_ line: String) -> String? {
     typealias Object = [String: Any]
@@ -32,9 +40,83 @@ public struct WritingAgent {
     case "tools/list":
       let schema: Object = ["type":"object","properties":["text":["type":"string"]],
                             "required":["text"], "additionalProperties":false]
-      return reply(["tools":[["name":"apply_replacements",
-        "description":"Apply Yapperly’s local spelling rules to supplied text.", "inputSchema":schema] as Object]])
+      var tools: [Object] = [["name":"apply_replacements",
+        "description":"Apply Yapperly’s local spelling rules to supplied text.", "inputSchema":schema] as Object]
+      if allowHistory, takeStore != nil {
+        tools.append(["name":"search_history",
+          "description":"Search saved dictations by keyword. Read-only: returns text metadata, never audio or file paths.",
+          "inputSchema":["type":"object",
+            "properties":["query":["type":"string","maxLength":256],
+                          "limit":["type":"integer","minimum":1,"maximum":20]],
+            "additionalProperties":false] as Object])
+        tools.append(["name":"get_stats",
+          "description":"Aggregate dictation statistics. Read-only: numeric totals only, never transcript text.",
+          "inputSchema":["type":"object","properties":[String: Any](),"additionalProperties":false] as Object])
+      }
+      return reply(["tools":tools])
     case "tools/call":
+      if allowHistory, let store = takeStore, let tool = params?["name"] as? String,
+        tool == "search_history" || tool == "get_stats" {
+        let args: Object
+        if let rawArgs = params?["arguments"] {
+          guard let dict = rawArgs as? Object else {
+            return failure(-32602, "Expected arguments object for \(tool)")
+          }
+          args = dict
+        } else {
+          args = [:]
+        }
+        guard Set(args.keys).isSubset(of: ["query", "limit"]) else {
+          return failure(-32602, "Unexpected arguments for \(tool)")
+        }
+        switch tool {
+        case "search_history":
+          let query: String
+          switch args["query"] {
+          case nil: query = ""
+          case let value as String where value.count <= 256: query = value
+          default: return failure(-32602, "Expected at most 256 characters for query")
+          }
+          let limit: Int
+          switch args["limit"] {
+          case nil: limit = 10
+          case let value as Int where !(args["limit"] is Bool): limit = min(max(value, 1), 20)
+          default: return failure(-32602, "Expected an integer limit")
+          }
+          do {
+            let needle = query.lowercased()
+            let matches = try store.entries().filter { take in
+              needle.isEmpty
+                || take.text.lowercased().contains(needle)
+                || (take.routeName?.lowercased().contains(needle) ?? false)
+                || (take.modelName?.lowercased().contains(needle) ?? false)
+                || (take.presetName?.lowercased().contains(needle) ?? false)
+            }.prefix(limit)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime]
+            let results: [Object] = matches.map { take in
+              ["id": take.id.uuidString, "date": formatter.string(from: take.date), "text": take.text,
+               "wordCount": take.wordCount, "durationSeconds": take.durationSeconds ?? NSNull() as Any,
+               "routeName": take.routeName ?? NSNull() as Any, "modelName": take.modelName ?? NSNull() as Any,
+               "presetName": take.presetName ?? NSNull() as Any] as Object
+            }
+            let data = try JSONSerialization.data(withJSONObject: results)
+            return reply(["content":[["type":"text", "text":String(decoding: data, as: UTF8.self)]]])
+          } catch { return failure(-32603, "Unable to read saved dictations") }
+        default:
+          guard args.isEmpty else { return failure(-32602, "get_stats takes no arguments") }
+          do {
+            let stats = DictationStats.compute(from: try store.entries())
+            let payload: Object = ["totalTakes": stats.totalTakes, "totalWords": stats.totalWords,
+              "totalSpeakingSeconds": stats.totalSpeakingSeconds,
+              "averageWPM": stats.averageWPM ?? NSNull() as Any,
+              "estimatedMinutesSaved": stats.estimatedMinutesSaved,
+              "currentStreakDays": stats.currentStreakDays, "summaryLine": stats.summaryLine]
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            return reply(["content":[["type":"text", "text":String(decoding: data, as: UTF8.self)]]])
+          } catch { return failure(-32603, "Unable to read saved dictations") }
+        }
+      }
       guard params?["name"] as? String == "apply_replacements",
         let args = params?["arguments"] as? Object, args.count == 1,
         let text = args["text"] as? String, text.utf8.count <= 65536
