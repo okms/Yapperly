@@ -482,7 +482,7 @@ extension Options {
   /// server is always separate, even if its base happens to be OpenAI's.
   public func keyboardProfiles(style: StudioStyle? = nil, key: (String) throws -> String) throws -> [KeyboardProvider] {
     let rules = style?.rules ?? ""
-    let primaryOptions = style?.configuredSpeech(self) ?? self
+    let primaryOptions = (style?.configuredSpeech(self) ?? self).forKeyboard
     let primary = try KeyboardProvider(
       primaryOptions, key: route.isLocal ? "" : key(account), rules: rules)
     guard !route.isLocal else { return [primary] }

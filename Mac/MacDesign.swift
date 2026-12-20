@@ -21,7 +21,7 @@
   }
 
   extension Options {
-    var menuTitle: String { route.dictationTitle + "  —  " + model }
+    var menuTitle: String { route.dictationTitle + "  —  " + modelTitle }
   }
 
   /// Explicit sRGB colors matching `window.colorSpace = .sRGB` so CoreGraphics and QuartzCore

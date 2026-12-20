@@ -52,7 +52,7 @@ struct Preferences: View {
         writingRules
         keyboard
         Section("Access") {
-          ExtrasGuide(showSpeech: options.route.isLocal, part: .permissions)
+          ExtrasGuide(showSpeech: options.usesAppleSpeech, part: .permissions)
         }
       }
       .formStyle(.grouped)
@@ -527,7 +527,7 @@ struct Preferences: View {
   private var connectionNote: String {
     var note =
       options.route.isLocal
-      ? "Checks Speech Recognition access and on-device language support."
+      ? options.localCheckNote
       : options.route.isLive ? "Tests Live setup." : "Uploads one second of silence."
     if options.polish && options.translate {
       note +=
@@ -712,7 +712,7 @@ struct Preferences: View {
           group.addTask {
             switch check {
             case .localSpeech:
-              try await LocalSpeech.preflight(language: currentOptions.localLanguage)
+              try await OnDeviceSpeech.check(currentOptions)
             case .live:
               let connection = try Client.live(currentOptions.route, key: speechKey)
               do { try await connection.open(currentOptions) { _ in } } catch {
@@ -907,8 +907,10 @@ private struct SpeechModelPage: View {
       } footer: {
         Text(
           options.route.isLocal
-            ? "On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets. "
-              + options.route.speechHintSupport
+            ? "On-device speech keeps audio on this device. "
+              + (options.usesAppleSpeech
+                ? "Availability depends on the selected language and installed speech assets. " : "")
+              + options.speechHintSupport
             // The dictionary goes to the speech provider only when its own switch, under
             // Writing presets and dictionary, is on. Then the page that names the provider says so.
             : options.speechDisclosure
@@ -919,7 +921,9 @@ private struct SpeechModelPage: View {
         shared: options.usesTextProvider && account != nil && (try? options.editorAccount) == account
           ? "Also used for the text model." : nil,
         options: $options, keys: $keys, stored: $stored, problem: $problem, forget: forget)
-      if !options.route.isLocal {
+      if options.route.isLocal {
+        LocalModelsSection(options: $options)
+      } else {
         Section("Model") {
           TextField("Speech model", text: $options.model)
           if options.model.isBlank { Attention(text: "Model ID needed") }

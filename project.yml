@@ -7,7 +7,9 @@ options:
 packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio.git
-    exactVersion: 0.15.5
+    exactVersion: 0.18.7
+    # Speech recognition and diarization only: no text-to-speech and no prebuilt text-normalization binary.
+    traits: [Diarizer]
   YapperCore:
     path: .
 settings:
@@ -51,6 +53,7 @@ targets:
     platform: macOS
     sources:
       - MacExtras
+      - Speech
       - path: Mac/Resources/DiarizationNotices.txt
         buildPhase: resources
       - Mac/MacExtrasBridge.swift
@@ -96,6 +99,7 @@ targets:
       - App/Inputs.swift
       - App/Library.swift
       - App/Actions.swift
+      - App/OnDeviceSpeech.swift
     dependencies:
       - target: YapperlyMacExtras
         embed: true
@@ -134,9 +138,13 @@ targets:
       - Shared
       - Config/Settings.bundle
       - Keyboard/KeyboardSpeech.swift
+      - Speech
+      - path: Mac/Resources/DiarizationNotices.txt
+        buildPhase: resources
     templates: [Client]
     platform: iOS
     dependencies:
+      - package: FluidAudio
       - target: YapperlyActivity
         embed: true
       - target: YapperlyKeyboard

@@ -86,7 +86,7 @@ struct Welcome: View {
               }.frame(minHeight: 44)
               } else {
                 Label(
-                  "No API key is needed. Speech Recognition permission is requested when you start. Audio stays on this device.",
+                  draft.options.localSetupNote,
                   systemImage: "iphone.and.arrow.forward"
                 )
                 .font(.subheadline).fixedSize(horizontal: false, vertical: true)
@@ -130,9 +130,7 @@ struct Welcome: View {
                 .foregroundStyle(.white).background(Color.song, in: Capsule())
               }.buttonStyle(.plain)
                 .accessibilityIdentifier("setupSave")
-              Text(usesLocalSpeech
-                ? "We’ll ask for microphone and Speech Recognition access when you start."
-                : "We’ll ask for microphone access when you start dictating.").font(.caption)
+              Text(draft.options.accessPromptNote).font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }

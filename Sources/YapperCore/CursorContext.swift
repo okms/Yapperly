@@ -207,6 +207,8 @@ public enum ContextSupportLevel: String, Sendable, Equatable {
   case keyterms
   case compatiblePrompt
   case localTerms
+  /// The selected model takes no context at all.
+  case unused
 }
 
 public struct ProviderContextSupport: Equatable, Sendable {

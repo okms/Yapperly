@@ -526,7 +526,7 @@ struct NearbyView: View {
     let provider = options.route == .compatible
       ? (compatibleHost ?? "your configured compatible provider") : options.route.provider
     let speech = options.route.isLocal
-      ? "After you accept, Apple Speech transcribes the audio on this device."
+      ? "After you accept, \(options.localRecognizerName) transcribes the audio on this device."
       : "After you accept, the audio goes to \(provider) for transcription."
     let editor = options.editor == .google ? "Google" : (compatibleHost ?? "your configured compatible provider")
     let cleanup = options.polish

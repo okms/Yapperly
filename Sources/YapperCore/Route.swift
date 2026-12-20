@@ -51,7 +51,9 @@ public enum Route: String, Codable, CaseIterable, Sendable {
   public func resolve(_ name: String) throws -> String {
     var id = name.trimmingCharacters(in: .whitespacesAndNewlines)
     if self == .apple {
-      guard id == "apple-speech" else { throw Problem("Choose Apple On-device Speech.") }
+      guard id == LocalModels.appleSpeech || LocalModels.model(id) != nil else {
+        throw Problem("Choose an on-device speech model.")
+      }
       return id
     }
     if (self == .live || self == .batch) && id.hasPrefix("models/") { id.removeFirst(7) }

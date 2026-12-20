@@ -533,8 +533,7 @@
         guard !pcm.isEmpty else { return "" }
         do {
           if config.route.isLocal {
-            return try await MacExtrasLoader.transcribeSpeech(
-              pcm, language: config.localLanguage, terms: [])
+            return try await OnDeviceSpeech.transcribe(pcm, options: config, terms: [])
           }
           // Verbatim: words spoken in a meeting are never instructions to an editor.
           return try await Client.batch(config, key: key, pcm: pcm, smart: false)
