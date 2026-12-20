@@ -10,7 +10,7 @@
   /// LUTs and `DesignLibrary` initialization.
   @MainActor
   private final class LeanStatusButtonCell: NSButtonCell {
-    var iconKind: MacAssets.StatusIconKind = .idle
+    var dotState: MacMenuBarDotState = .none
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
       guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -27,10 +27,10 @@
       }
       let comps: [CGFloat] = dark ? [1, 1, 1, 0.92] : [0, 0, 0, 0.88]
       guard let fg = CGColor(colorSpace: cs, components: comps) else { return }
-      let dotComps: [CGFloat] = dark ? [1.0, 0.27, 0.23, 1.0] : [0.90, 0.22, 0.21, 1.0]
-      let dot = CGColor(colorSpace: cs, components: dotComps)
+      let dot = MacAssets.menuBarDotColor(for: dotState, dark: dark, colorSpace: cs)
+      let kind: MacAssets.StatusIconKind = dot == nil ? .idle : .active
       MacAssets.drawStatusIcon(
-        iconKind, in: ctx, rect: cellFrame, fillColor: fg, activeDotColor: dot,
+        kind, in: ctx, rect: cellFrame, fillColor: fg, activeDotColor: dot,
         flipped: controlView.isFlipped)
     }
   }
@@ -81,6 +81,9 @@
     private var mainMenuInstalled = false
     private var backgroundLaunch: Bool
     private var initialWindowPresented = false
+    private var previousPhase: Flow.Phase = .idle
+    private var recentlyCompleted = false
+    private var completionDotTask: Task<Void, Never>?
 
     init(startInBackground: Bool) {
       self.backgroundLaunch = startInBackground
@@ -113,6 +116,9 @@
 
     func applicationDidFinishLaunching(_ notification: Notification) {
       updates.start()
+      CapturePanel.onOpenStudio = { [weak self] in self?.showStudioWindow() }
+      CapturePanel.onOpenSettings = { [weak self] in self?.openSettingsFromMenu() }
+      CapturePanel.onStartDictation = { [weak self] in self?.toggleFromShortcut() }
       if backgroundLaunch {
         installStatusItem()
         registerDictationShortcut()
@@ -142,8 +148,12 @@
       DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
         MacMemory.relievePressure()
         MacAccess.preloadSounds()
-        if let self, self.recorder.options.voiceIsolation {
-          VoiceIsolatorPool.shared.prewarm()
+        AccessibilityHealthMonitor.recordCurrentTrust()
+        if let self {
+          if self.recorder.options.voiceIsolation {
+            VoiceIsolatorPool.shared.prewarm()
+          }
+          CapturePanel.syncPersistentMini(self.recorder)
         }
         let meeting = MacMeetingSession.shared
         meeting.onChange = { [weak self] in self?.updateStatusItem() }
@@ -160,9 +170,23 @@
 
     func application(_ application: NSApplication, open urls: [URL]) {
       for url in urls {
-        if url.scheme == "yapperly", url.host == "keyboard", !recorder.busy, !recorder.showingSetup {
-          showStudioWindow()
-          recorder.showingExtras = true
+        guard let link = MacDeepLink(url: url) else { continue }
+        switch link {
+        case .keyboard:
+          if !recorder.busy && !recorder.showingSetup {
+            showStudioWindow()
+            recorder.showingExtras = true
+          }
+        case .settings:
+          openSettingsFromMenu()
+        case .recordStart:
+          if !recorder.busy { toggleFromShortcut() }
+        case .recordStop:
+          if recorder.flow.phase == .recording { recorder.stop() }
+        case .recordToggle:
+          toggleFromShortcut()
+        case .recordCancel:
+          if recorder.flow.canCancel { recorder.cancel() }
         }
       }
     }
@@ -173,6 +197,7 @@
         didInitialActivate = true
         return
       }
+      AccessibilityHealthMonitor.recordCurrentTrust()
       AccessGuide.resetMicrophoneCache()
       recorder.refreshAccess()
       if let take = recorder.failed, !take.permits(take.options) {
@@ -268,6 +293,15 @@
 
     @objc private func statusButtonClicked() {
       guard let item = statusItem, let button = item.button else { return }
+      if let current = NSApp.currentEvent,
+        MacAccess.clickMenuBarToRecord,
+        current.type == .leftMouseDown,
+        !current.modifierFlags.contains(.option),
+        !current.modifierFlags.contains(.control)
+      {
+        toggleFromShortcut()
+        return
+      }
       statusCell?.isHighlighted = true
       button.needsDisplay = true
       statusMenu.popUp(
@@ -278,9 +312,32 @@
 
     private func updateStatusItem() {
       MacAccess.translationChordEnabled = recorder.options.translate
+      let phase = recorder.flow.phase
+      if previousPhase != .idle && phase == .idle {
+        if recorder.notice.isEmpty && !recorder.text.isEmpty {
+          recentlyCompleted = true
+          completionDotTask?.cancel()
+          completionDotTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+            guard let self else { return }
+            self.recentlyCompleted = false
+            self.updateStatusItem()
+          }
+        }
+        CapturePanel.syncPersistentMini(recorder)
+      } else if phase != .idle {
+        if recentlyCompleted {
+          recentlyCompleted = false
+          completionDotTask?.cancel()
+          completionDotTask = nil
+        }
+      }
+      previousPhase = phase
+
       guard let button = statusItem?.button else { return }
       let recordingMeeting = MacMeetingSession.shared.isRecording
-      statusCell?.iconKind = recorder.busy || recordingMeeting ? .active : .idle
+      statusCell?.dotState = MacMenuBarDotState.from(
+        phase: phase, meetingRecording: recordingMeeting, recentlyCompleted: recentlyCompleted)
       button.toolTip = recorder.options.menuTitle
       button.setAccessibilityLabel(
         recorder.busy ? "Yapperly active" : recordingMeeting ? "Yapperly recording a meeting" : "Yapperly")

@@ -15,8 +15,18 @@ enum WaveformRenderer {
     color: CGColor? = nil,
     heightScale: (Float) -> Float = { $0 }
   ) {
+    draw(bars: history.bars, in: context, size: size, color: color, heightScale: heightScale)
+  }
+
+  static func draw(
+    bars: [Float],
+    in context: CGContext,
+    size: CGSize,
+    color: CGColor? = nil,
+    heightScale: (Float) -> Float = { $0 }
+  ) {
     guard size.width > 0, size.height > 0 else { return }
-    let count = history.bars.count
+    let count = bars.count
     guard count > 0 else { return }
     let step = size.width / CGFloat(count)
     let width = min(3, step * 0.46)
@@ -26,7 +36,7 @@ enum WaveformRenderer {
     context.setStrokeColor(color ?? defaultColor)
     context.setLineWidth(width)
     context.setLineCap(.round)
-    for (index, level) in history.bars.enumerated() {
+    for (index, level) in bars.enumerated() {
       let position = (CGFloat(index) + 0.5) * invCount
       let x = size.width * position
       let halfSpan = max(0, (CGFloat(heightScale(level)) * size.height - width) * 0.5)

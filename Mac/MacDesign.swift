@@ -408,6 +408,20 @@
       ctx.restoreGState()
     }
 
+    static func menuBarDotColor(
+      for state: MacMenuBarDotState, dark: Bool, colorSpace: CGColorSpace
+    ) -> CGColor? {
+      let comps: [CGFloat]
+      switch state {
+      case .none: return nil
+      case .starting: comps = dark ? [1.0, 0.84, 0.04, 1.0] : [0.92, 0.67, 0.0, 1.0]
+      case .recording: comps = dark ? [1.0, 0.27, 0.23, 1.0] : [0.90, 0.22, 0.21, 1.0]
+      case .processing: comps = dark ? [0.25, 0.61, 1.0, 1.0] : [0.0, 0.48, 1.0, 1.0]
+      case .complete: comps = dark ? [0.19, 0.82, 0.35, 1.0] : [0.16, 0.72, 0.28, 1.0]
+      }
+      return CGColor(colorSpace: colorSpace, components: comps)
+    }
+
     static func glyphEllipsisCG(size: CGFloat = 18, color: CGColor) -> CGImage? {
       drawIconCG(size: size) { ctx, s in
         ctx.setStrokeColor(color)
@@ -575,12 +589,26 @@
     }
   }
 
-  /// Pure CoreGraphics scrolling microphone waveform view for macOS.
+  /// Pure CoreGraphics scrolling microphone waveform view for macOS with per-frame display-link smoothing.
+  @MainActor
   final class MacWaveformView: NSView {
     var heightScale: (Float) -> Float = { $0 }
+    private var smoother = WaveformSmoother()
+    nonisolated(unsafe) private var link: CADisplayLink?
 
     var history = MicrophoneHistory() {
-      didSet { needsDisplay = true }
+      didSet {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+          stopLink()
+          needsDisplay = true
+        } else if window != nil, !isHiddenOrHasHiddenAncestor {
+          startLinkIfNeeded()
+          needsDisplay = true
+        } else {
+          stopLink()
+          needsDisplay = true
+        }
+      }
     }
 
     /// Bar color; `nil` keeps the classic white bars.
@@ -590,12 +618,162 @@
 
     override var isOpaque: Bool { false }
 
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window == nil {
+        stopLink()
+      } else if !isHiddenOrHasHiddenAncestor, !smoother.isSettled(against: history.bars) {
+        startLinkIfNeeded()
+      }
+    }
+
+    override func viewDidHide() {
+      super.viewDidHide()
+      stopLink()
+    }
+
+    override func viewDidUnhide() {
+      super.viewDidUnhide()
+      if window != nil, !smoother.isSettled(against: history.bars) {
+        startLinkIfNeeded()
+      }
+    }
+
+    func resetSmoothing() {
+      smoother.reset()
+      stopLink()
+      needsDisplay = true
+    }
+
+    private func startLinkIfNeeded() {
+      guard link == nil, window != nil else { return }
+      let dl = displayLink(target: self, selector: #selector(stepDisplayLink))
+      dl.add(to: .main, forMode: .common)
+      link = dl
+    }
+
+    private func stopLink() {
+      link?.invalidate()
+      link = nil
+    }
+
+    @objc private func stepDisplayLink() {
+      guard window != nil, !isHiddenOrHasHiddenAncestor else {
+        stopLink()
+        return
+      }
+      _ = smoother.step(toward: history.bars)
+      needsDisplay = true
+      if smoother.isSettled(against: history.bars) {
+        stopLink()
+      }
+    }
+
+    deinit {
+      link?.invalidate()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
       guard let ctx = NSGraphicsContext.current?.cgContext else { return }
       let color = barColor ?? MacTheme.whiteCG
       ctx.setFillColor(color)
+      let bars =
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        ? history.bars
+        : smoother.displayed
       WaveformRenderer.draw(
-        history, in: ctx, size: bounds.size, color: color, heightScale: heightScale)
+        bars: bars, in: ctx, size: bounds.size, color: color, heightScale: heightScale)
+    }
+  }
+
+  /// Subtle 3-bar animated equalizer cursor displayed alongside active Live preview text.
+  @MainActor
+  final class MacEqualizerCursorView: NSView {
+    var barColor: CGColor = MacTheme.hudWaveformCG(dark: true) {
+      didSet { needsDisplay = true }
+    }
+    var isAnimating = false {
+      didSet {
+        guard isAnimating != oldValue else { return }
+        if isAnimating { startIfVisible() } else { stopLink() }
+        needsDisplay = true
+      }
+    }
+    private var phase: Double = 0
+    nonisolated(unsafe) private var link: CADisplayLink?
+
+    override var isOpaque: Bool { false }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window == nil { stopLink() } else if isAnimating { startIfVisible() }
+    }
+
+    override func viewDidHide() {
+      super.viewDidHide()
+      stopLink()
+    }
+
+    override func viewDidUnhide() {
+      super.viewDidUnhide()
+      if isAnimating { startIfVisible() }
+    }
+
+    private func startIfVisible() {
+      guard link == nil, window != nil, !isHiddenOrHasHiddenAncestor,
+        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      else { return }
+      let dl = displayLink(target: self, selector: #selector(tick(_:)))
+      dl.add(to: .main, forMode: .common)
+      link = dl
+    }
+
+    private func stopLink() {
+      link?.invalidate()
+      link = nil
+    }
+
+    @objc private func tick(_ sender: CADisplayLink) {
+      guard isAnimating, window != nil, !isHiddenOrHasHiddenAncestor else {
+        stopLink()
+        return
+      }
+      phase += 0.14
+      needsDisplay = true
+    }
+
+    deinit {
+      link?.invalidate()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+      guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+      let w = bounds.width
+      let h = bounds.height
+      guard w > 0, h > 0 else { return }
+      let barW: CGFloat = 2
+      let gap: CGFloat = 2
+      let totalW = barW * 3 + gap * 2
+      let startX = (w - totalW) * 0.5
+      let centerY = h * 0.5
+      let staticHeights: [CGFloat] = [0.45, 0.85, 0.55]
+      let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !isAnimating
+      ctx.saveGState()
+      ctx.setStrokeColor(barColor)
+      ctx.setLineWidth(barW)
+      ctx.setLineCap(.round)
+      for idx in 0..<3 {
+        let fraction: CGFloat =
+          reduce
+          ? staticHeights[idx]
+          : CGFloat(0.28 + 0.68 * (0.5 + 0.5 * sin(phase + Double(idx) * 1.45)))
+        let half = max(1, (h * fraction - barW) * 0.5)
+        let x = startX + CGFloat(idx) * (barW + gap) + barW * 0.5
+        ctx.move(to: CGPoint(x: x, y: centerY - half))
+        ctx.addLine(to: CGPoint(x: x, y: centerY + half))
+        ctx.strokePath()
+      }
+      ctx.restoreGState()
     }
   }
 
