@@ -95,7 +95,9 @@ actor ModelSpeech {
     var parts = [String]()
     do {
       let recognizer = try promptedModel()
-      for range in AudioSegments.ranges(in: pcm, seconds: 14) {
+      // The encoder takes fifteen seconds. A leftover under one second joins the window before
+      // it: on its own it could be too short for the model to measure.
+      for range in AudioSegments.ranges(in: pcm, seconds: 14, absorbingTailUnder: 1) {
         try Task.checkCancellation()
         let text = try recognizer.transcribe(Self.samples(pcm[range]), promptIndex: prompt)
         if !text.isEmpty { parts.append(text) }

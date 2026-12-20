@@ -175,3 +175,15 @@ import Testing
   #expect(options.modelLanguage(device: ["nn-NO", "en-US"]) == "nn-NO")
   #expect(options.modelLanguage(device: []) == "")
 }
+
+@Test func downloadedModelLanguageOnAutoPrefersALanguageTheModelWrites() {
+  var options = Options()
+  options.route = .apple
+  options.model = "klang-pianissimo-no"
+  options.languageChoices = []
+  // English first, Nynorsk second: the Norwegian model is asked for Nynorsk, not left on its default.
+  #expect(options.modelLanguage(device: ["en-US", "nn-NO"]) == "nn-NO")
+  #expect(options.modelLanguage(device: ["en-US", "nb-NO", "nn-NO"]) == "nb-NO")
+  // Nothing the model covers: the first language stands.
+  #expect(options.modelLanguage(device: ["en-US", "de-DE"]) == "en-US")
+}

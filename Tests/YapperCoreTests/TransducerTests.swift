@@ -74,3 +74,34 @@ private func decode(frames: Int, _ answers: [String: (token: Int, duration: Int)
   #expect(Transducer.text(of: [4, 5, 6, 99], vocabulary: vocabulary) == "kvar")
   #expect(Transducer.text(of: [], vocabulary: vocabulary) == "")
 }
+
+/// Frames that a duration jumps over are never asked, whatever they would have answered.
+@Test func transducerNeverReadsFramesItSkips() throws {
+  let tokens = try decode(frames: 7, [
+    "0/0": (token: 3, duration: 3),
+    "1/1": (token: 7, duration: 1),
+    "2/1": (token: 7, duration: 1),
+    "3/1": (token: blank, duration: 2),
+    "4/1": (token: 7, duration: 1),
+    "5/1": (token: 4, duration: 1),
+  ])
+  #expect(tokens == [3, 4])
+}
+
+/// A duration that points past the last frame ends the walk.
+@Test func transducerStopsWhenADurationLeavesTheAudio() throws {
+  #expect(try decode(frames: 3, ["0/0": (token: 1, duration: 4)]) == [1])
+  #expect(try decode(frames: 3, ["0/0": (token: blank, duration: 4)]) == [])
+}
+
+@Test func transducerStopsWhenCancelled() async {
+  let task = Task {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      continuation.resume()
+    }
+    while !Task.isCancelled { await Task.yield() }
+    return try decode(frames: 1_000, [:])
+  }
+  task.cancel()
+  await #expect(throws: CancellationError.self) { try await task.value }
+}

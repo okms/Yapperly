@@ -10,9 +10,14 @@ extension Options {
   /// The model as menus and the dictation panel name it: a downloaded model's title, otherwise the model id.
   public var modelTitle: String { localModel?.title ?? model }
   /// The language a downloaded model is asked to write: the on-device dictation language, or on
-  /// Auto the first of the device's preferred languages. Empty when neither is known.
+  /// Auto the first of the device's preferred languages that the model covers, else the first of
+  /// them. Empty when neither is known.
   public func modelLanguage(device preferred: [String]) -> String {
-    localLanguage.isEmpty ? (preferred.first ?? "") : localLanguage
+    guard localLanguage.isEmpty else { return localLanguage }
+    if let localModel, let covered = preferred.first(where: localModel.supports(language:)) {
+      return covered
+    }
+    return preferred.first ?? ""
   }
   /// Longest stretch of audio, in seconds, sent to the recognizer in one request after recording: 45 for Apple Speech, 300 otherwise.
   public var segmentSeconds: Int { usesAppleSpeech ? 45 : 300 }

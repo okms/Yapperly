@@ -142,7 +142,13 @@ private struct ModelRow: View {
           Button("Remove", role: .destructive) { showingRemoveConfirmation = true }
         }
         if case .failed = status {
-          Button("Remove", role: .destructive) { removeFiles() }
+          Button("Remove", role: .destructive) {
+            if OnDeviceSpeech.store.wasInstalled(model) {
+              showingRemoveConfirmation = true
+            } else {
+              removeFiles()
+            }
+          }
         }
       }
       statusContent
@@ -219,8 +225,14 @@ private struct ModelRow: View {
           .buttonStyle(.borderless)
           .accessibilityLabel("Try downloading \(model.title) again")
           // Deletes what an unfinished download left on disk. Nothing usable is lost, so no
-          // confirmation.
-          Button("Remove", role: .destructive) { removeFiles() }
+          // confirmation, unless this was a complete model that an update added files to.
+          Button("Remove", role: .destructive) {
+            if OnDeviceSpeech.store.wasInstalled(model) {
+              showingRemoveConfirmation = true
+            } else {
+              removeFiles()
+            }
+          }
             .buttonStyle(.borderless)
             .accessibilityLabel("Remove \(model.title)")
         }

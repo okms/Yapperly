@@ -394,3 +394,65 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
   options.languageChoices = ["sv-SE"]
   #expect(options.localModelLanguageNote != nil)
 }
+
+// Windows for a model that takes at most fifteen seconds: a leftover too short to recognize joins
+// the window before it.
+@Test func audioWindowsAbsorbAShortTail() {
+  func pcm(seconds: Double) -> Data {
+    var data = Data()
+    for index in 0..<Int(seconds * 16_000) {
+      let value = Int16(index % 2 == 0 ? 3_000 : -3_000)
+      withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+    }
+    return data
+  }
+  let plain = AudioSegments.ranges(in: pcm(seconds: 14.5), seconds: 14)
+  #expect(plain.count == 2)
+  #expect(plain.last?.count == 16_000)
+
+  let whole = pcm(seconds: 14.5)
+  #expect(AudioSegments.ranges(in: whole, seconds: 14, absorbingTailUnder: 1) == [0..<whole.count])
+
+  let longer = pcm(seconds: 16)
+  #expect(
+    AudioSegments.ranges(in: longer, seconds: 14, absorbingTailUnder: 1)
+      == AudioSegments.ranges(in: longer, seconds: 14))
+  let short = pcm(seconds: 0.5)
+  #expect(AudioSegments.ranges(in: short, seconds: 14, absorbingTailUnder: 1) == [0..<short.count])
+  #expect(AudioSegments.ranges(in: Data(), seconds: 14, absorbingTailUnder: 1).isEmpty)
+}
+
+// What dictation says when the selected model cannot be used.
+@Test func localModelStoreSaysWhyAModelCannotBeUsed() throws {
+  let base = FileManager.default.temporaryDirectory
+    .appendingPathComponent("yapperly-model-note-\(UUID().uuidString)", isDirectory: true)
+  defer { try? FileManager.default.removeItem(at: base) }
+  let store = LocalModelStore(root: base.appendingPathComponent("models"))
+  let abc = LocalModel.File(
+    path: "one.bin", bytes: 3,
+    sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+  let hello = LocalModel.File(
+    path: "two.bin", bytes: 5,
+    sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+  func model(_ files: [LocalModel.File]) -> LocalModel {
+    LocalModel(
+      id: "fixture", title: "Fixture", shortTitle: "Fixture", languages: ["nb"],
+      runtime: .parakeetV3, repository: "example/fixture", revision: "r1", files: files,
+      creator: "Test", license: "MIT", licenseURL: URL(string: "https://example.com/l")!,
+      sourceURL: URL(string: "https://example.com/s")!, summary: "Fixture model.")
+  }
+  let earlier = model([abc])
+  let current = model([abc, hello])
+  #expect(store.unusableNote(for: earlier) == "Download Fixture in Settings to dictate with it.")
+
+  try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+  let temporary = base.appendingPathComponent("download")
+  try Data("abc".utf8).write(to: temporary)
+  try store.place(temporary, as: abc, of: earlier)
+  try store.markInstalled(earlier)
+  #expect(store.unusableNote(for: earlier) == nil)
+  // The same install after the catalog entry gained a file.
+  #expect(
+    store.unusableNote(for: current)
+      == "Part of Fixture is missing. Download the rest in Settings to dictate with it.")
+}

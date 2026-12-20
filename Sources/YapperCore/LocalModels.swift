@@ -73,6 +73,7 @@ public struct LocalModel: Sendable, Equatable, Identifiable {
   public func promptIndex(for language: String) -> Int? {
     prompts[Self.primarySubtag(of: language)]
   }
+
   /// The attribution line the settings screens show.
   public var credit: String { "\(title) by \(creator), licensed \(license)." }
   /// Sum of `files` sizes.
@@ -202,6 +203,15 @@ public struct LocalModelStore: Sendable {
   public func wasInstalled(_ model: LocalModel) -> Bool {
     FileManager.default.fileExists(
       atPath: directory(for: model).appendingPathComponent(".installed").path)
+  }
+
+  /// What to tell someone who dictates with this model while it cannot be used. Nil when it is
+  /// installed.
+  public func unusableNote(for model: LocalModel) -> String? {
+    if state(of: model) == .installed { return nil }
+    return wasInstalled(model)
+      ? "Part of \(model.title) is missing. Download the rest in Settings to dictate with it."
+      : "Download \(model.title) in Settings to dictate with it."
   }
 
   /// Files that are absent or have the wrong size, in catalog order.

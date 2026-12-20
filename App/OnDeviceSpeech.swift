@@ -116,9 +116,7 @@ enum OnDeviceSpeech {
   }
 
   private static func requireInstalled(_ model: LocalModel) throws {
-    guard store.state(of: model) == .installed else {
-      throw Problem("Download \(model.title) in Settings to dictate with it.")
-    }
+    if let note = store.unusableNote(for: model) { throw Problem(note) }
   }
 
   private static func prepare(_ model: LocalModel) async throws {
