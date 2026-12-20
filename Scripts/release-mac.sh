@@ -10,7 +10,7 @@ version=${1:?Usage: Scripts/release-mac.sh 0.4.0}
 tag="v$version"
 commit=$(git rev-parse HEAD)
 git fetch origin main --tags
-[[ "$commit" == "$(git rev-parse origin/main)" ]] || { echo "Push main before releasing."; exit 1; }
+[[ "$commit" == "$(git rev-parse origin/main)" ]] || { echo "Release from the merged origin/main commit."; exit 1; }
 if git rev-parse --verify --quiet "refs/tags/$tag"; then echo "Tag already exists."; exit 1; fi
 team=${DEVELOPMENT_TEAM:-$(security find-identity -v -p codesigning | sed -nE 's/.*Developer ID Application: .*\(([A-Z0-9]{10})\)".*/\1/p' | sort -u)}
 [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "Set DEVELOPMENT_TEAM to your signing team."; exit 1; }

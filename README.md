@@ -116,4 +116,4 @@ Tested with Xcode 27.2. Run `Scripts/test-onboarding.sh` to test setup and micro
 
 ## Contributing
 
-Read the [contributor guide](AGENTS.md), [app specification](docs/spec.md) and [protocol notes](docs/findings.md). Yapperly is [MIT licensed](LICENSE). Provider services have their own terms.
+Read the [contributor guide](AGENTS.md), [app specification](docs/spec.md) and [protocol notes](docs/findings.md). Changes land through pull requests. Yapperly is [MIT licensed](LICENSE). Provider services have their own terms.
