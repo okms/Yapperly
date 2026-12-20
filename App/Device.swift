@@ -173,7 +173,7 @@ enum Vault {
 
   @MainActor
   final class Microphone {
-    private static let bufferCount = 3
+    private nonisolated static let bufferCount = 3
     fileprivate nonisolated static let bufferByteSize: UInt32 = 640  // 20 ms at 16 kHz mono Int16
     private nonisolated static let audioQueue = DispatchQueue(
       label: "yapperly.mac.audio", qos: .userInteractive)
