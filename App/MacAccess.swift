@@ -1421,15 +1421,20 @@
       return "\(Int(screen.frame.width))x\(Int(screen.frame.height))"
     }
 
-    static func savedAnchor(for screen: NSScreen) -> MacSnapAnchor? {
-      let key = MacPanelSnap.storageKeyPrefix + screenID(for: screen)
+    private static func anchorKey(_ screenID: String, style: MacPanelStyle) -> String {
+      // Classic starts centered even when Mini is pinned to a display edge.
+      MacPanelSnap.storageKeyPrefix + (style == .bottomPanel ? "classic." : "") + screenID
+    }
+
+    static func savedAnchor(for screen: NSScreen, style: MacPanelStyle) -> MacSnapAnchor? {
+      let key = anchorKey(screenID(for: screen), style: style)
       guard let raw = UserDefaults.standard.string(forKey: key) else { return nil }
       return MacSnapAnchor(rawValue: raw)
     }
 
     static func saveAnchor(_ anchor: MacSnapAnchor?, for screenID: String?) {
       guard let screenID else { return }
-      let key = MacPanelSnap.storageKeyPrefix + screenID
+      let key = anchorKey(screenID, style: currentStyle)
       if let anchor {
         UserDefaults.standard.set(anchor.rawValue, forKey: key)
       } else {
@@ -1508,7 +1513,7 @@
       let sid = screenID(for: screen)
       let hardwareNotch =
         !idleMini && MacPanelGeometry.usesHardwareNotch(style: effectiveStyle, metrics: screenMetrics)
-      let saved = hardwareNotch ? nil : savedAnchor(for: screen)
+      let saved = hardwareNotch ? nil : savedAnchor(for: screen, style: effectiveStyle)
       let usesNotch = hardwareNotch && saved == nil
       let width = CGFloat(
         idleMini
@@ -1755,6 +1760,8 @@
       dismiss = nil
       removeEscapeMonitor()
       let recorder = activeRecorder
+      // Completion immediately publishes idle state. Freeze the last frame during the fade.
+      if immediately { (panel.contentView as? CaptureStripView)?.detach() }
       dismiss = Task {
         if !immediately {
           do { try await Task.sleep(for: .seconds(4)) } catch { return }
@@ -1828,12 +1835,10 @@
     // Interaction & presentation state
     private var isHovered = false
     private var hoverCollapseTask: Task<Void, Never>?
-    private var miniIsExpanded = false
     private var confirmingCancel = false
     private var dragStartScreen: NSPoint?
     private var dragStartOrigin: NSPoint?
     private var dragDetached = false
-    private var trackingArea: NSTrackingArea?
 
     // Geometry
     private let horizontalPadding: CGFloat
@@ -1987,42 +1992,32 @@
 
     // MARK: Hover & Drag
 
-    override func updateTrackingAreas() {
-      super.updateTrackingAreas()
-      if let trackingArea { removeTrackingArea(trackingArea) }
-      let area = NSTrackingArea(
-        rect: bounds,
-        options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-        owner: self, userInfo: nil)
-      addTrackingArea(area)
-      trackingArea = area
-    }
-
     override func mouseEntered(with event: NSEvent) {
       hoverCollapseTask?.cancel()
       hoverCollapseTask = nil
-      guard layoutKind == .capsule else {
-        if !isHovered {
-          isHovered = true
-          refresh()
-        }
-        return
+      guard !isHovered else { return }
+      isHovered = true
+      refresh()
+      guard layoutKind == .capsule, let row = capsuleControlRow,
+        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+      layoutSubtreeIfNeeded()
+      for control in row.arrangedSubviews where !control.isHidden &&
+        (control is MacClickButton || control === keycapContainer) {
+        control.wantsLayer = true
+        let offset = control.frame.midX - row.bounds.midX
+        let transform = CABasicAnimation(keyPath: "transform")
+        transform.fromValue = miniTransform(
+          scale: 0.36, translationX: min(44, max(-44, -offset)), for: control)
+        transform.toValue = CATransform3DIdentity
+        let opacity = CABasicAnimation(keyPath: "opacity")
+        opacity.fromValue = 0
+        opacity.toValue = 1
+        let group = CAAnimationGroup()
+        group.animations = [transform, opacity]
+        group.duration = Self.miniHoverRevealDuration
+        group.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.85, 0.25, 1)
+        control.layer?.add(group, forKey: "mini.hover.control")
       }
-      if isHovered && miniIsExpanded { return }
-      let wasCollapsing = isHovered && !miniIsExpanded
-      let previouslyVisible = Set(miniVisibleControls().map { ObjectIdentifier($0) })
-      if !isHovered {
-        isHovered = true
-        refresh()
-      } else if wasCollapsing {
-        refresh()
-      }
-      let visible = miniVisibleControls()
-      let revealed =
-        wasCollapsing
-        ? visible
-        : visible.filter { !previouslyVisible.contains(ObjectIdentifier($0)) }
-      animateMiniHover(expanded: true, controls: revealed)
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -2030,52 +2025,8 @@
       hoverCollapseTask = Task { @MainActor [weak self] in
         do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
         guard let self else { return }
-        guard self.layoutKind == .capsule else {
-          self.isHovered = false
-          self.refresh()
-          return
-        }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-          self.finishMiniCollapse()
-          return
-        }
-        let targets = self.miniCollapseControls()
-        self.animateMiniHover(expanded: false, controls: targets)
-        do {
-          try await Task.sleep(
-            for: .milliseconds(Int(CaptureStripView.miniHoverCollapseDuration * 1000)))
-        } catch { return }
-        guard !Task.isCancelled else { return }
-        self.finishMiniCollapse()
-      }
-    }
-
-    // MARK: Mini hover motion
-
-    private func miniVisibleControls() -> [NSView] {
-      guard let row = capsuleControlRow else { return [] }
-      return [resizeButton, recordMiniButton, swapButton, sendButton, translateButton, finishButton, cancelButton]
-        .compactMap { $0 }
-        .filter { !$0.isHidden && $0.superview === row }
-    }
-
-    private func miniCollapseControls() -> [NSView] {
-      // The swap action is a persistent idle control, not a hover-only reveal.
-      miniVisibleControls().filter { $0 !== swapButton }
-    }
-
-    private func finishMiniCollapse() {
-      guard layoutKind == .capsule else { return }
-      isHovered = false
-      refresh()
-      clearMiniHoverAnimations()
-    }
-
-    private func clearMiniHoverAnimations() {
-      guard layoutKind == .capsule, let row = capsuleControlRow else { return }
-      row.layer?.removeAnimation(forKey: "mini.hover.row")
-      for subview in row.arrangedSubviews {
-        subview.layer?.removeAnimation(forKey: "mini.hover.control")
+        self.isHovered = false
+        self.refresh()
       }
     }
 
@@ -2095,65 +2046,9 @@
       return transform
     }
 
-    private func animateMiniHover(expanded: Bool, controls: [NSView]) {
-      guard layoutKind == .capsule, let row = capsuleControlRow else { return }
-      clearMiniHoverAnimations()
-      miniIsExpanded = expanded
-      guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-      layoutSubtreeIfNeeded()
-      let duration = expanded
-        ? CaptureStripView.miniHoverRevealDuration
-        : CaptureStripView.miniHoverCollapseDuration
-      let timing = CAMediaTimingFunction(controlPoints: 0.2, 0.85, 0.25, 1.0)
-      let rowCenter = row.bounds.midX
-
-      let rowAnimation = CABasicAnimation(keyPath: "transform")
-      rowAnimation.fromValue =
-        expanded
-        ? miniTransform(scale: 0.96, translationX: 0, for: row)
-        : CATransform3DIdentity
-      rowAnimation.toValue =
-        expanded
-        ? CATransform3DIdentity
-        : miniTransform(scale: 0.96, translationX: 0, for: row)
-      rowAnimation.duration = duration
-      rowAnimation.timingFunction = timing
-      if !expanded {
-        rowAnimation.fillMode = .forwards
-        rowAnimation.isRemovedOnCompletion = false
-      }
-      row.wantsLayer = true
-      row.layer?.add(rowAnimation, forKey: "mini.hover.row")
-
-      for control in controls where !control.isHidden {
-        control.wantsLayer = true
-        let midX = control.convert(
-          NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: row
-        ).x
-        let offset = midX - rowCenter
-        let direction: CGFloat = abs(offset) < 1 ? 0 : (offset > 0 ? 1 : -1)
-        let inward = miniTransform(scale: 0.36, translationX: -direction * min(abs(offset), 44), for: control)
-
-        let transform = CABasicAnimation(keyPath: "transform")
-        transform.fromValue = expanded ? inward : CATransform3DIdentity
-        transform.toValue = expanded ? CATransform3DIdentity : inward
-        let opacity = CABasicAnimation(keyPath: "opacity")
-        opacity.fromValue = expanded ? 0 : 1
-        opacity.toValue = expanded ? 1 : 0
-        let group = CAAnimationGroup()
-        group.animations = [transform, opacity]
-        group.duration = duration
-        group.timingFunction = timing
-        if !expanded {
-          group.fillMode = .forwards
-          group.isRemovedOnCompletion = false
-        }
-        control.layer?.add(group, forKey: "mini.hover.control")
-      }
-    }
-
     override func mouseDown(with event: NSEvent) {
       let local = convert(event.locationInWindow, from: nil)
+      guard surfaceView.frame.contains(local) else { return }
       if let hit = hitTest(local), hit is MacClickButton || hit.superview is MacClickButton {
         super.mouseDown(with: event)
         return
@@ -2178,6 +2073,7 @@
     }
 
     override func mouseUp(with event: NSEvent) {
+      guard dragStartScreen != nil else { return }
       let wasDragged = dragDetached
       dragStartScreen = nil
       dragStartOrigin = nil
@@ -2458,6 +2354,9 @@
       }
       surfaceView.translatesAutoresizingMaskIntoConstraints = false
       addSubview(surfaceView)
+      surfaceView.addTrackingArea(NSTrackingArea(
+        rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+        owner: self, userInfo: nil))
       if layoutKind == .capsule {
         let width = surfaceView.widthAnchor.constraint(equalToConstant: stripWidth)
         miniWidth = width
@@ -2869,7 +2768,7 @@
         classicStage.widthAnchor.constraint(equalToConstant: contentWidth),
         classicStage.heightAnchor.constraint(equalToConstant: 62),
         waveform.heightAnchor.constraint(equalToConstant: 36),
-        waveform.widthAnchor.constraint(equalToConstant: contentWidth - 18),
+        waveform.widthAnchor.constraint(equalToConstant: contentWidth - 44),
       ])
 
       songbirdBadge.wantsLayer = true
@@ -3157,7 +3056,7 @@
         currentPhase == .translating && livePreview.isEmpty && !recorder.original.isEmpty
         ? String(recorder.original.suffix(256))
         : livePreview
-      let showPreview = !idleMini && currentPhase != .idle && !preview.isEmpty
+      let showPreview = !idleMini && !confirmingCancel && currentPhase != .idle && !preview.isEmpty
       previewContainer.isHidden = !showPreview
       previewLabel.alphaValue = currentPhase == .translating ? 0.5 : 1.0
       equalizerCursor.isHidden = !(showPreview && (recording || currentPhase == .finishing))
@@ -3271,14 +3170,22 @@
         let wide = showPreview || confirmingCancel || showSilentMic || (!recording && !idleMini)
         let width = wide || isHovered ? stripWidth : (idleMini ? 44 : 112)
         if let miniWidth, miniWidth.constant != width {
-          if window == nil || wide || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            miniWidth.constant = width
-          } else {
-            NSAnimationContext.runAnimationGroup { context in
-              context.duration = isHovered ? Self.miniHoverRevealDuration : Self.miniHoverCollapseDuration
-              context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-              miniWidth.animator().constant = width
-            }
+          // Commit the final geometry before laying out fixed-width buttons.
+          // Only the presentation layer interpolates between the two sizes.
+          let previous = miniWidth.constant
+          miniWidth.constant = width
+          if let window, !wide, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            layoutSubtreeIfNeeded()
+            let animation = CABasicAnimation(keyPath: "transform")
+            let anchor = surfaceView.layer?.anchorPoint.x ?? 0.5
+            var start = CATransform3DMakeScale(previous / width, 1, 1)
+            start.m41 = (width - previous) * (0.5 - anchor)
+            animation.fromValue = start
+            animation.toValue = CATransform3DIdentity
+            animation.duration = isHovered ? Self.miniHoverRevealDuration : Self.miniHoverCollapseDuration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            surfaceView.layer?.add(animation, forKey: "mini.width")
+            window.invalidateShadow()
           }
         }
         statusLabel.stringValue = recording ? "" : statusText
