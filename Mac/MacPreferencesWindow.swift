@@ -31,6 +31,15 @@
     private var message = ""
     private var failed = false
     private var checking = false
+    private var textCatalog: TextCatalog?
+    private var textCatalogChoices: [String] = []
+    private var textCatalogLoading = false
+    private var textCatalogProblem: String?
+    private var textCatalogEmpty = false
+    private var textModelManual = false
+    private var textCatalogShowAll = false
+    private var textCatalogLoadedSource: String?
+    private var textCatalogTask: Task<Void, Never>?
 
     private weak var hostWindow: NSWindow?
     private var onDismiss: (() -> Void)?
@@ -110,7 +119,22 @@
     private let translationTargetPopup = NSPopUpButton()
     private let textProviderContainer = NSStackView()
     private let editorPopup = NSPopUpButton()
+    private let textModelPickerRow = NSStackView()
+    private let textModelPopup = NSPopUpButton()
+    private let textModelUnknownLabel = makeMacLabel(
+      "This model ID isn’t in the provider’s catalog.",
+      font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
+    private let textModelManualRow = NSStackView()
+    private let textModelManualLabel = makeMacLabel("Text model")
     private let textModelField = NSTextField()
+    private let textCatalogActionsRow = NSStackView()
+    private let textCatalogShowAllCheck = NSButton(
+      checkboxWithTitle: "Show all models", target: nil, action: nil)
+    private let textCatalogSpinner = NSProgressIndicator()
+    private let textModelsRefreshButton = NSButton(
+      title: "Load models", target: nil, action: nil)
+    private let textCatalogStatusLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
     private let instructionScroll: NSScrollView
     private let instructionView: NSTextView
     private let cleanupModelHintScroll: NSScrollView
@@ -189,15 +213,26 @@
       buildUI()
       refreshKeychainPresence()
       refreshUI()
+      syncTextCatalogIfNeeded()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private var textCatalogAccount: String? { try? options.editorAccount }
+
+    private var hasTextCatalogKey: Bool {
+      guard let account = textCatalogAccount else { return false }
+      let typed = keys[account]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      return !typed.isEmpty || stored.contains(account)
+    }
 
     func present(on parent: NSWindow, onDismiss: @escaping () -> Void) {
       guard let sheet = window else { return }
       hostWindow = parent
       self.onDismiss = onDismiss
       parent.beginSheet(sheet) { [weak self] _ in
+        self?.textCatalogTask?.cancel()
+        self?.textCatalogTask = nil
         self?.recorder.refreshAccess()
         self?.onDismiss?()
         self?.onDismiss = nil
@@ -446,11 +481,64 @@
       editorPopup.action = #selector(editorChanged)
       addLabeledRow("Text provider", control: editorPopup, to: textProviderContainer)
 
+      textModelPopup.target = self
+      textModelPopup.action = #selector(textModelPopupChanged)
+      textModelPopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      textModelPickerRow.orientation = .horizontal
+      textModelPickerRow.alignment = .centerY
+      textModelPickerRow.spacing = 10
+      textModelPickerRow.translatesAutoresizingMaskIntoConstraints = false
+      textModelPickerRow.addArrangedSubview(makeMacLabel("Text model"))
+      let pickerSpacer = NSView()
+      pickerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+      textModelPickerRow.addArrangedSubview(pickerSpacer)
+      textModelPickerRow.addArrangedSubview(textModelPopup)
+      textProviderContainer.addArrangedSubview(textModelPickerRow)
+      textModelPickerRow.widthAnchor.constraint(equalTo: textProviderContainer.widthAnchor).isActive =
+        true
+
+      textProviderContainer.addArrangedSubview(textModelUnknownLabel)
+
       textModelField.placeholderString = "Text model"
       textModelField.delegate = self
       textModelField.translatesAutoresizingMaskIntoConstraints = false
       textModelField.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
-      addLabeledRow("Text model", control: textModelField, to: textProviderContainer)
+      textModelManualRow.orientation = .horizontal
+      textModelManualRow.alignment = .centerY
+      textModelManualRow.spacing = 10
+      textModelManualRow.translatesAutoresizingMaskIntoConstraints = false
+      textModelManualRow.addArrangedSubview(textModelManualLabel)
+      let manualSpacer = NSView()
+      manualSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+      textModelManualRow.addArrangedSubview(manualSpacer)
+      textModelManualRow.addArrangedSubview(textModelField)
+      textProviderContainer.addArrangedSubview(textModelManualRow)
+      textModelManualRow.widthAnchor.constraint(equalTo: textProviderContainer.widthAnchor).isActive =
+        true
+
+      textCatalogShowAllCheck.target = self
+      textCatalogShowAllCheck.action = #selector(textCatalogShowAllChanged)
+      textCatalogSpinner.style = .spinning
+      textCatalogSpinner.controlSize = .small
+      textCatalogSpinner.isDisplayedWhenStopped = false
+      textModelsRefreshButton.controlSize = .small
+      textModelsRefreshButton.target = self
+      textModelsRefreshButton.action = #selector(refreshTextModelsTapped)
+      textCatalogActionsRow.orientation = .horizontal
+      textCatalogActionsRow.alignment = .centerY
+      textCatalogActionsRow.spacing = 8
+      textCatalogActionsRow.translatesAutoresizingMaskIntoConstraints = false
+      textCatalogActionsRow.addArrangedSubview(textCatalogShowAllCheck)
+      let catalogSpacer = NSView()
+      catalogSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+      textCatalogActionsRow.addArrangedSubview(catalogSpacer)
+      textCatalogActionsRow.addArrangedSubview(textCatalogSpinner)
+      textCatalogActionsRow.addArrangedSubview(textModelsRefreshButton)
+      textProviderContainer.addArrangedSubview(textCatalogActionsRow)
+      textCatalogActionsRow.widthAnchor.constraint(equalTo: textProviderContainer.widthAnchor)
+        .isActive = true
+
+      textProviderContainer.addArrangedSubview(textCatalogStatusLabel)
 
       textProviderContainer.addArrangedSubview(writingRulesLabel)
       textProviderContainer.addArrangedSubview(writingRulesScroll)
@@ -756,6 +844,7 @@
       if textModelField.stringValue != options.textModel {
         textModelField.stringValue = options.textModel
       }
+      refreshTextModelPickerUI()
       if options.polish && options.translate {
         textRecipientLabel.stringValue =
           "The text provider receives your transcript for cleanup and when you choose translation."
@@ -833,11 +922,15 @@
       } else if field === baseField {
         options.base = field.stringValue
         refreshKeychainPresence()
+        resetTextCatalogIfSourceChanged()
       } else if field === textModelField {
         options.textModel = field.stringValue
       } else {
         for (account, keyField) in keyFieldsByAccount where keyField === field {
           keys[account] = field.stringValue
+          if account == textCatalogAccount && !hasTextCatalogKey {
+            clearTextCatalogState()
+          }
           break
         }
       }
@@ -921,6 +1014,9 @@
         recorder.refreshAccess()
         keys[account] = nil
         refreshKeychainPresence()
+        if account == textCatalogAccount && !hasTextCatalogKey {
+          clearTextCatalogState()
+        }
         refreshUI()
       } catch {
         failed = true
@@ -934,6 +1030,7 @@
       message = ""
       refreshKeychainPresence()
       refreshUI()
+      syncTextCatalogIfNeeded()
     }
 
     @objc private func translateChanged() {
@@ -941,6 +1038,7 @@
       message = ""
       refreshKeychainPresence()
       refreshUI()
+      syncTextCatalogIfNeeded()
     }
 
     @objc private func translationTargetChanged() {
@@ -1005,7 +1103,196 @@
       options.editor = editorPopup.indexOfSelectedItem == 0 ? .google : .compatible
       message = ""
       refreshKeychainPresence()
+      resetTextCatalogIfSourceChanged()
       refreshUI()
+      syncTextCatalogIfNeeded()
+    }
+
+    private func clearTextCatalogState() {
+      textCatalogTask?.cancel()
+      textCatalogTask = nil
+      textCatalog = nil
+      textCatalogChoices = []
+      textCatalogLoading = false
+      textCatalogProblem = nil
+      textCatalogEmpty = false
+      textModelManual = false
+      textCatalogShowAll = false
+      textCatalogLoadedSource = nil
+    }
+
+    private func resetTextCatalogIfSourceChanged() {
+      guard textCatalogLoadedSource != nil, textCatalogLoadedSource != options.textCatalogSource
+      else { return }
+      clearTextCatalogState()
+    }
+
+    private func syncTextCatalogIfNeeded(force: Bool = false) {
+      guard options.usesTextProvider else {
+        textCatalogTask?.cancel()
+        textCatalogTask = nil
+        textCatalogLoading = false
+        return
+      }
+      resetTextCatalogIfSourceChanged()
+      guard hasTextCatalogKey else {
+        clearTextCatalogState()
+        refreshUI()
+        return
+      }
+      let source = options.textCatalogSource
+      if !force, textCatalogLoadedSource == source,
+        textCatalog != nil || textCatalogLoading || textCatalogEmpty || textCatalogProblem != nil
+      {
+        return
+      }
+      loadTextCatalog()
+    }
+
+    private func loadTextCatalog() {
+      textCatalogTask?.cancel()
+      textCatalogTask = nil
+      guard options.usesTextProvider, let account = textCatalogAccount,
+        let secret = try? key(for: account).trimmingCharacters(in: .whitespacesAndNewlines),
+        !secret.isEmpty
+      else {
+        clearTextCatalogState()
+        refreshUI()
+        return
+      }
+      let snapshot = options
+      let source = snapshot.textCatalogSource
+      textCatalogLoadedSource = source
+      textCatalogLoading = true
+      textCatalogProblem = nil
+      textCatalogEmpty = false
+      refreshUI()
+
+      textCatalogTask = Task { @MainActor [weak self] in
+        do {
+          let loaded = try await Client.textCatalog(snapshot, key: secret)
+          guard !Task.isCancelled, let self,
+            self.options.usesTextProvider, self.options.textCatalogSource == source
+          else { return }
+          self.textCatalogLoading = false
+          self.textCatalog = loaded.all.isEmpty ? nil : loaded
+          self.textCatalogEmpty = loaded.all.isEmpty
+          self.textModelManual = false
+          self.refreshUI()
+        } catch is CancellationError {
+          return
+        } catch {
+          guard let self, self.options.usesTextProvider, self.options.textCatalogSource == source
+          else { return }
+          self.textCatalogLoading = false
+          self.textCatalog = nil
+          self.textCatalogProblem =
+            (error as? Problem)?.localizedDescription
+            ?? "Couldn’t load models. Check your connection or type a model ID."
+          self.refreshUI()
+        }
+      }
+    }
+
+    private func refreshTextModelPickerUI() {
+      let hasCatalog = textCatalog != nil
+      textModelPickerRow.isHidden = !hasCatalog
+      textModelManualRow.isHidden = hasCatalog && !textModelManual
+      textModelManualLabel.stringValue = hasCatalog ? "Other model ID" : "Text model"
+
+      if let catalog = textCatalog {
+        let choices = catalog.choices(
+          current: textModelManual ? "" : options.textModel, showAll: textCatalogShowAll)
+        if choices != textCatalogChoices || textModelPopup.numberOfItems == 0 {
+          textCatalogChoices = choices
+          textModelPopup.removeAllItems()
+          for id in choices {
+            textModelPopup.menu?.addItem(
+              NSMenuItem(title: id, action: nil, keyEquivalent: ""))
+          }
+          textModelPopup.menu?.addItem(.separator())
+          textModelPopup.menu?.addItem(
+            NSMenuItem(title: "Other…", action: nil, keyEquivalent: ""))
+        }
+        if textModelManual {
+          textModelPopup.selectItem(at: textModelPopup.numberOfItems - 1)
+        } else if let idx = choices.firstIndex(of: options.textModel) {
+          textModelPopup.selectItem(at: idx)
+        } else {
+          textModelPopup.selectItem(at: textModelPopup.numberOfItems - 1)
+        }
+        let trimmed = options.textModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        textModelUnknownLabel.isHidden =
+          textModelManual || trimmed.isEmpty || catalog.containsModel(options.textModel)
+        textCatalogShowAllCheck.isHidden = !catalog.hasExtraModels
+        textCatalogShowAllCheck.state = textCatalogShowAll ? .on : .off
+      } else {
+        textCatalogChoices = []
+        textModelUnknownLabel.isHidden = true
+        textCatalogShowAllCheck.isHidden = true
+      }
+
+      let hasKey = hasTextCatalogKey
+      textModelsRefreshButton.isHidden = !hasKey
+      textModelsRefreshButton.title = hasCatalog ? "Refresh models" : "Load models"
+      textModelsRefreshButton.isEnabled = !textCatalogLoading
+      if textCatalogLoading {
+        textCatalogSpinner.startAnimation(nil)
+      } else {
+        textCatalogSpinner.stopAnimation(nil)
+      }
+      textCatalogActionsRow.isHidden =
+        textCatalogShowAllCheck.isHidden && textModelsRefreshButton.isHidden && !textCatalogLoading
+
+      if let problem = textCatalogProblem {
+        textCatalogStatusLabel.stringValue = problem
+        textCatalogStatusLabel.textColor = .systemRed
+      } else if textCatalogLoading {
+        textCatalogStatusLabel.stringValue = "Loading models…"
+        textCatalogStatusLabel.textColor = .secondaryLabelColor
+      } else if hasCatalog {
+        textCatalogStatusLabel.stringValue =
+          "The list is your provider’s catalog. Access and suitability for text can vary."
+        textCatalogStatusLabel.textColor = .secondaryLabelColor
+      } else if textCatalogAccount == nil {
+        textCatalogStatusLabel.stringValue =
+          "Enter a valid HTTPS endpoint above to add its API key. You can also type a model ID."
+        textCatalogStatusLabel.textColor = .secondaryLabelColor
+      } else if !hasKey {
+        textCatalogStatusLabel.stringValue =
+          "Add the key above to browse your provider’s catalog. You can also type a model ID."
+        textCatalogStatusLabel.textColor = .secondaryLabelColor
+      } else if textCatalogEmpty {
+        textCatalogStatusLabel.stringValue = "The provider returned no models. Type a model ID."
+        textCatalogStatusLabel.textColor = .secondaryLabelColor
+      } else {
+        textCatalogStatusLabel.stringValue =
+          "Click Load models to browse your provider’s catalog, or type a model ID."
+        textCatalogStatusLabel.textColor = .secondaryLabelColor
+      }
+    }
+
+    @objc private func textModelPopupChanged() {
+      let idx = textModelPopup.indexOfSelectedItem
+      if idx >= 0 && idx < textCatalogChoices.count {
+        textModelManual = false
+        options.textModel = textCatalogChoices[idx]
+        message = ""
+        refreshUI()
+      } else {
+        textModelManual = true
+        refreshUI()
+        window?.makeFirstResponder(textModelField)
+      }
+    }
+
+    @objc private func textCatalogShowAllChanged() {
+      textCatalogShowAll = textCatalogShowAllCheck.state == .on
+      refreshUI()
+    }
+
+    @objc private func refreshTextModelsTapped() {
+      syncTextCatalogIfNeeded(force: true)
     }
 
     @objc private func resetInstructions() {
@@ -1084,6 +1371,8 @@
     }
 
     @objc private func cancelTapped() {
+      textCatalogTask?.cancel()
+      textCatalogTask = nil
       contextPopover?.close()
       guard let sheet = window else { return }
       hostWindow?.endSheet(sheet)
@@ -1188,6 +1477,8 @@
         MacMeetingSession.shared.applyOfferSetting()
         recorder.notice = ""
         recorder.refreshAccess()
+        textCatalogTask?.cancel()
+        textCatalogTask = nil
         contextPopover?.close()
         guard let sheet = window else { return }
         hostWindow?.endSheet(sheet)
