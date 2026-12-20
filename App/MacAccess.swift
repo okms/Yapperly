@@ -1468,7 +1468,7 @@
       if !forceIdle {
         // Never overwrite an active take strip or a pending 4-second result/swap/error strip.
         guard !recorder.busy, !recorder.showingSetup, dismiss == nil,
-          isShowingIdleMini || panel.contentView == nil
+          isShowingIdleMini || !(panel.contentView is CaptureStripView)
         else { return }
         if isShowingIdleMini && panel.isVisible {
           (panel.contentView as? CaptureStripView)?.refreshIdleKeycap()
