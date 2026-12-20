@@ -354,6 +354,7 @@ private func response(_ status: Int) -> HTTPURLResponse {
   #expect(Client.speechPreconnectURL(options)?.host() == "api.x.ai")
 
   options.route = .compatible
+  options.editor = .compatible
   options.base = "https://text.example/v1"
   #expect(Client.speechPreconnectURL(options)?.host() == "text.example")
   #expect(Client.speechPreconnectURL(options)?.scheme == "https")
