@@ -263,3 +263,98 @@ private let badgeCases: [BadgeCase] = [
   #expect(pad.move(to: .infinity).characterOffset == 0)
   #expect(pad.move(to: 20).characterOffset == 1)
 }
+
+@Test func spacebarHoldModes() {
+  #expect(SpacebarHoldMode.allCases.count == 2)
+  #expect(KeyboardTrackpad().holdMode == .cursorTrackpad)
+
+  // cursorTrackpad: stationary hold activates trackpad, drag also activates.
+  var pad = KeyboardTrackpad(holdMode: .cursorTrackpad)
+  pad.beginTouch(at: 100)
+  #expect(pad.activateFromHold())
+  #expect(pad.isActive)
+  #expect(pad.endTouch(inside: true) == .none)
+  pad.beginTouch(at: 100)
+  #expect(pad.move(to: 114).activated)
+  #expect(pad.isActive)
+
+  // holdToDictate: stationary hold does not activate trackpad.
+  var holdPad = KeyboardTrackpad(holdMode: .holdToDictate)
+  holdPad.beginTouch(at: 100)
+  #expect(!holdPad.activateFromHold())
+  #expect(!holdPad.isActive)
+  #expect(holdPad.activateHoldDictation())
+  #expect(holdPad.isHoldDictating)
+  #expect(!holdPad.activateHoldDictation())
+  // Moves while dictating do not activate trackpad, even far drags.
+  #expect(holdPad.move(to: 130) == .init(activated: false, characterOffset: 0))
+  #expect(!holdPad.isActive)
+  #expect(holdPad.endTouch(inside: true) == .none)
+  #expect(!holdPad.isHoldDictating)
+
+  // activateHoldDictation fails in cursorTrackpad mode and without a touch.
+  var defaultPad = KeyboardTrackpad()
+  #expect(!defaultPad.activateHoldDictation())
+  defaultPad.beginTouch(at: 0)
+  #expect(!defaultPad.activateHoldDictation())
+
+  // holdToDictate: horizontal drag before hold still activates trackpad.
+  var dragPad = KeyboardTrackpad(holdMode: .holdToDictate)
+  dragPad.beginTouch(at: 100)
+  #expect(dragPad.move(to: 114).activated)
+  #expect(dragPad.isActive)
+  #expect(!dragPad.activateHoldDictation())
+  #expect(dragPad.endTouch(inside: true) == .none)
+}
+
+@Test func holdDictationPhases() {
+  let base = ContinuousClock().instant
+  let at: (Duration) -> ContinuousClock.Instant = { base.advanced(by: $0) }
+
+  #expect(KeyboardHoldDictation.defaultThreshold == .milliseconds(400))
+
+  // Quick tap inside.
+  var d = KeyboardHoldDictation()
+  d.pressDown(at: at(.milliseconds(0)))
+  #expect(d.phase == .pressing)
+  #expect(d.release(inside: true, at: at(.milliseconds(100))) == .tap)
+  #expect(d.phase == .idle)
+
+  // Quick release outside.
+  d.pressDown(at: at(.milliseconds(0)))
+  #expect(d.release(inside: false, at: at(.milliseconds(100))) == .none)
+  #expect(d.phase == .idle)
+
+  // Hold timer fired, then release inside or outside.
+  for inside in [true, false] {
+    var hold = KeyboardHoldDictation()
+    hold.pressDown(at: at(.milliseconds(0)))
+    #expect(hold.holdTimerFired(at: at(.milliseconds(400))))
+    #expect(hold.phase == .held)
+    #expect(!hold.holdTimerFired(at: at(.milliseconds(450))))
+    #expect(hold.release(inside: inside, at: at(.milliseconds(500))) == .finishHold)
+    #expect(hold.phase == .idle)
+  }
+
+  // Release past threshold before timer fired.
+  var late = KeyboardHoldDictation()
+  late.pressDown(at: at(.milliseconds(0)))
+  #expect(late.release(inside: true, at: at(.milliseconds(400))) == .finishHold)
+  #expect(late.phase == .idle)
+  late.pressDown(at: at(.milliseconds(0)))
+  #expect(late.release(inside: false, at: at(.milliseconds(401))) == .finishHold)
+
+  // Just under threshold is a tap.
+  var quick = KeyboardHoldDictation()
+  quick.pressDown(at: at(.milliseconds(0)))
+  #expect(quick.release(inside: true, at: at(.milliseconds(399))) == .tap)
+
+  // Release with no press, and cancel resets cleanly.
+  var idle = KeyboardHoldDictation()
+  #expect(idle.release(inside: true, at: at(.milliseconds(0))) == .none)
+  #expect(!idle.holdTimerFired(at: at(.milliseconds(0))))
+  idle.pressDown(at: at(.milliseconds(0)))
+  idle.cancel()
+  #expect(idle.phase == .idle)
+  #expect(idle.release(inside: true, at: at(.milliseconds(1000))) == .none)
+}

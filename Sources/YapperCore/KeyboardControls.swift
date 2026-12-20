@@ -50,6 +50,11 @@ public struct KeyboardBadge: Sendable, Equatable {
   }
 }
 
+public enum SpacebarHoldMode: String, Codable, Sendable, Equatable, CaseIterable {
+  case cursorTrackpad
+  case holdToDictate
+}
+
 /// Space-bar trackpad: a hold or a drag turns the key into a cursor mover.
 public struct KeyboardTrackpad: Sendable, Equatable {
   public enum Outcome: Sendable, Equatable { case insertSpace, none }
@@ -67,14 +72,23 @@ public struct KeyboardTrackpad: Sendable, Equatable {
   public private(set) var isActive = false
   public let pointsPerCharacter: Double
   public let activationDragDistance: Double
+  public var holdMode: SpacebarHoldMode
   private var isTracking = false
+  private var dictatingFromHold = false
   private var originX = 0.0
   private var lastX = 0.0
   private var residual = 0.0
 
-  public init(pointsPerCharacter: Double = 10, activationDragDistance: Double = 14) {
+  public var isHoldDictating: Bool { dictatingFromHold }
+
+  public init(
+    pointsPerCharacter: Double = 10,
+    activationDragDistance: Double = 14,
+    holdMode: SpacebarHoldMode = .cursorTrackpad
+  ) {
     self.pointsPerCharacter = pointsPerCharacter.isFinite && pointsPerCharacter >= 1 ? pointsPerCharacter : 10
     self.activationDragDistance = activationDragDistance.isFinite && activationDragDistance > 0 ? activationDragDistance : 14
+    self.holdMode = holdMode
   }
 
   public mutating func beginTouch(at x: Double) {
@@ -84,20 +98,31 @@ public struct KeyboardTrackpad: Sendable, Equatable {
     }
     isTracking = true
     isActive = false
+    dictatingFromHold = false
     originX = x
     lastX = x
     residual = 0
   }
 
   public mutating func activateFromHold() -> Bool {
-    guard isTracking, !isActive else { return false }
+    guard holdMode != .holdToDictate, isTracking, !isActive else { return false }
     isActive = true
     residual = 0
     return true
   }
 
+  public mutating func activateHoldDictation() -> Bool {
+    guard holdMode == .holdToDictate, isTracking, !isActive, !dictatingFromHold else { return false }
+    dictatingFromHold = true
+    return true
+  }
+
   public mutating func move(to x: Double, velocity: Double = 0) -> Step {
     guard isTracking, x.isFinite else { return Step(activated: false, characterOffset: 0) }
+    if dictatingFromHold {
+      lastX = x
+      return Step(activated: false, characterOffset: 0)
+    }
     let safeVelocity = velocity.isFinite ? velocity : 0
     let delta = x - lastX
     lastX = x
@@ -127,6 +152,10 @@ public struct KeyboardTrackpad: Sendable, Equatable {
   }
 
   public mutating func endTouch(inside: Bool) -> Outcome {
+    if dictatingFromHold {
+      reset()
+      return .none
+    }
     let shouldInsert = isTracking && !isActive && inside
     reset()
     return shouldInsert ? .insertSpace : .none
@@ -139,9 +168,62 @@ public struct KeyboardTrackpad: Sendable, Equatable {
   private mutating func reset() {
     isTracking = false
     isActive = false
+    dictatingFromHold = false
     originX = 0
     lastX = 0
     residual = 0
+  }
+}
+
+public struct KeyboardHoldDictation: Sendable, Equatable {
+  public static let defaultThreshold: Duration = .milliseconds(400)
+
+  public enum Phase: Sendable, Equatable { case idle, pressing, held }
+  public enum ReleaseAction: Sendable, Equatable { case none, tap, finishHold }
+
+  public private(set) var phase = Phase.idle
+  public let threshold: Duration
+  private var pressedAt: ContinuousClock.Instant?
+
+  public init(threshold: Duration = KeyboardHoldDictation.defaultThreshold) {
+    self.threshold = threshold
+  }
+
+  public mutating func pressDown(at now: ContinuousClock.Instant = .now) {
+    phase = .pressing
+    pressedAt = now
+  }
+
+  public mutating func holdTimerFired(at now: ContinuousClock.Instant = .now) -> Bool {
+    guard phase == .pressing else { return false }
+    phase = .held
+    return true
+  }
+
+  public mutating func release(inside: Bool, at now: ContinuousClock.Instant = .now) -> ReleaseAction {
+    let action: ReleaseAction
+    if phase == .held {
+      action = .finishHold
+    } else if phase == .pressing {
+      if let pressedAt, now - pressedAt >= threshold {
+        action = .finishHold
+      } else {
+        action = inside ? .tap : .none
+      }
+    } else {
+      action = .none
+    }
+    reset()
+    return action
+  }
+
+  public mutating func cancel() {
+    reset()
+  }
+
+  private mutating func reset() {
+    phase = .idle
+    pressedAt = nil
   }
 }
 
