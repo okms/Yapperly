@@ -2679,9 +2679,14 @@
       silentMicRow.alignment = .centerY
       silentMicRow.spacing = 6
       silentMicRow.translatesAutoresizingMaskIntoConstraints = false
+      if layoutKind == .capsule {
+        silentMicLabel.toolTip = silentMicLabel.stringValue
+        silentMicLabel.setAccessibilityLabel(silentMicLabel.stringValue)
+        silentMicLabel.stringValue = "Quiet"
+      }
       silentMicLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
       let micBtn = MacClickButton(
-        title: "Switch mic ▾",
+        title: layoutKind == .capsule ? "Mic ▾" : "Switch mic ▾",
         font: .systemFont(ofSize: 11, weight: .semibold),
         textColor: { dark, _ in MacTheme.hudPrimary(dark: dark || forced) },
         fill: { dark, active in MacTheme.hudControlFillCG(dark: dark || forced, active: active) },
@@ -3103,7 +3108,7 @@
       // Cancel guard & silent mic banners
       cancelGuardRow.isHidden = !confirmingCancel
       if confirmingCancel {
-        cancelGuardLabel.stringValue = "Discard \(Self.clock(recorder.seconds)) recording?"
+        cancelGuardLabel.stringValue = layoutKind == .capsule ? "Discard?" : "Discard \(Self.clock(recorder.seconds)) recording?"
       }
       let showSilentMic =
         !idleMini && !confirmingCancel
@@ -3178,7 +3183,8 @@
         recordingDot.isHidden = true
         songbird.isHidden = recording && !confirmingCancel
         statusLabel.isHidden = recording || idleMini
-        let wide = showPreview || confirmingCancel || showSilentMic || (!recording && !idleMini)
+        let wide = showPreview || confirmingCancel || showSilentMic || swapTitle != nil ||
+          (!recording && showsCancel)
         let width = wide || isHovered ? stripWidth : (idleMini ? 44 : 112)
         if let miniWidth, miniWidth.constant != width {
           // Commit the final geometry before laying out fixed-width buttons.
@@ -3201,7 +3207,10 @@
             surfaceView.layer?.add(animation, forKey: "mini.width")
           }
         }
-        statusLabel.stringValue = recording ? "" : statusText
+        let cue = currentPhase == .idle ? MiniStatus.result(result) : "…"
+        statusLabel.stringValue = cue
+        statusLabel.toolTip = statusText
+        statusLabel.setAccessibilityLabel(statusText)
         setCornerRadius(showPreview || confirmingCancel || showSilentMic ? 18 : 22)
       case .notch:
         waveform.isHidden = !recording

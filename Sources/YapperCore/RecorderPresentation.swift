@@ -83,3 +83,19 @@ public enum RecorderEnvelope {
     }
   }
 }
+
+/// Compact visual cues only. The original result remains available to assistive technology.
+public enum MiniStatus {
+  public static func result(_ message: String) -> String {
+    switch message {
+    case "", "No speech detected", "Cancelled": return ""
+    case "Copied to clipboard · Check before pasting": return "Check"
+    case "No transcript received · Retry in Yapperly": return "Retry"
+    case "Inserted and copied to clipboard", "Restored original": return "✓"
+    default:
+      if message.hasPrefix("Copied "), message.hasSuffix("⌘V to paste") { return "⌘V" }
+      if message.hasPrefix("Translated to ") { return "✓" }
+      return "!"
+    }
+  }
+}

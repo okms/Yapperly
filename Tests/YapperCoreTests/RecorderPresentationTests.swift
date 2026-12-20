@@ -188,3 +188,12 @@ import YapperCore
     #expect(!s4.isSettled(against: [1])) // count mismatch
   }
 }
+
+@Test func miniUsesQuietResultsAndShortActions() {
+  #expect(MiniStatus.result("No speech detected") == "")
+  #expect(MiniStatus.result("Cancelled") == "")
+  #expect(MiniStatus.result("Copied to clipboard · ⌘V to paste") == "⌘V")
+  #expect(MiniStatus.result("Copied to clipboard · Check before pasting") == "Check")
+  #expect(MiniStatus.result("No transcript received · Retry in Yapperly") == "Retry")
+  #expect(MiniStatus.result("Couldn’t finish. Open Yapperly.") == "!")
+}

@@ -1557,6 +1557,11 @@ final class Recorder {
       cursorSwap = nil
       swappingCursor = false
     #endif
+    #if os(macOS)
+      let quietMini = destination != nil && MacAccess.panelStyle.isCompact
+        && MiniStatus.result(shortcutResult).isEmpty
+      if quietMini { CapturePanel.finish(immediately: true) }
+    #endif
     let cancelledID = flow.id
     flow.cancel()
     signalStartWaiters(for: cancelledID)
@@ -1578,7 +1583,7 @@ final class Recorder {
       if keyboard { Bridge.clear() }
       endBackground()
     #else
-      if destination != nil { CapturePanel.finish() }
+      if destination != nil && !quietMini { CapturePanel.finish() }
       destination = nil
       MacMemory.relievePressure()
     #endif
