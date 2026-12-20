@@ -694,10 +694,8 @@
       micTestStatusLabel.textColor = .secondaryLabelColor
       micTestTask = Task { @MainActor [weak self] in
         guard let self else { return }
-        let access =
-          AccessGuide.microphone == .allowed
-          ? Consent.Microphone.allowed
-          : await AccessGuide.requestMicrophone()
+        let prior = AccessGuide.microphone
+        let access = prior == .allowed ? .allowed : await AccessGuide.requestMicrophone()
         guard !Task.isCancelled else { return }
         guard access == .allowed else {
           self.micTestStatusLabel.stringValue =

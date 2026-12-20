@@ -1867,8 +1867,8 @@
       // Speech model switcher (idle only)
       let modelMenuItem = NSMenuItem(title: "Speech model", action: nil, keyEquivalent: "")
       let modelSubmenu = NSMenu()
-      let choices = MacDictationMenu.availableChoices(
-        for: recorder.options, hasKey: { Vault.cachedContains($0) ?? Vault.contains($0) })
+      let choices = recorder.options.macDictationChoices(
+        hasKey: { Vault.cachedContains($0) ?? Vault.contains($0) })
       for choice in choices {
         let item = NSMenuItem(
           title: choice.menuTitle, action: #selector(contextSelectModel(_:)), keyEquivalent: "")
@@ -1975,7 +1975,9 @@
     @objc private func contextSelectModel(_ sender: NSMenuItem) {
       guard !recorder.busy, let choice = sender.representedObject as? Options else { return }
       do {
-        try recorder.save(choice)
+        let validated = try recorder.options.selectingMacDictation(
+          choice, phase: recorder.flow.phase, hasKey: Vault.contains)
+        try recorder.save(validated)
       } catch {
         recorder.notice = error.localizedDescription
       }
