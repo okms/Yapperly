@@ -60,6 +60,7 @@ public final class VoiceIsolator: @unchecked Sendable {
   private var finished = false
   private var heard = 0
   private var spent: UInt64 = 0
+  private var degraded = false
 
   /// Nil when the unit is missing or refuses this format. Loading its model can take tens of
   /// milliseconds, so create it away from the main thread and from audio callbacks.
@@ -139,6 +140,31 @@ public final class VoiceIsolator: @unchecked Sendable {
     scratch.deallocate()
   }
 
+  /// False once a render failed or the device could not keep up in real time. A degraded unit
+  /// is never reused, so the pool discards it instead of handing out a worse take.
+  public var isHealthy: Bool {
+    lock.withLock { !degraded }
+  }
+
+  /// Returns the unit to the start of a take so the next one reuses the loaded model. Only a
+  /// healthy unit can be reset; a reset that fails marks the unit degraded and returns false.
+  public func reset() -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !degraded else { return false }
+    guard AudioUnitReset(unit, kAudioUnitScope_Global, 0) == noErr else {
+      degraded = true
+      return false
+    }
+    skip = latency
+    position = 0
+    finished = false
+    heard = 0
+    spent = 0
+    feed.pointee.count = 0
+    return true
+  }
+
   /// Returns the isolated audio that is ready, aligned with the audio passed in so far. The
   /// first frames of a take return less than they were given, because the voice is still
   /// inside the unit; `drain` returns that remainder. A frame is returned unchanged once the
@@ -163,6 +189,7 @@ public final class VoiceIsolator: @unchecked Sendable {
       guard render(count, supplied: count, into: &output) else {
         // Keep the rest of the take unprocessed. Only what the unit still held is lost.
         finished = true
+        degraded = true
         output.append(frame.suffix((total - offset) * 2))
         return output
       }
@@ -172,7 +199,10 @@ public final class VoiceIsolator: @unchecked Sendable {
     spent += DispatchTime.now().uptimeNanoseconds - began
     // Slower than the microphone would back capture up, so the take continues unprocessed.
     let allowed = Double(heard) / Double(Self.sampleRate) * 0.8 * 1_000_000_000
-    if heard >= 2 * Self.sampleRate, Double(spent) > allowed { output.append(flush()) }
+    if heard >= 2 * Self.sampleRate, Double(spent) > allowed {
+      degraded = true
+      output.append(flush())
+    }
     return output
   }
 
@@ -192,7 +222,10 @@ public final class VoiceIsolator: @unchecked Sendable {
     var remaining = latency
     while remaining > 0 {
       let count = min(Self.slice, remaining)
-      guard render(count, supplied: 0, into: &output) else { break }
+      guard render(count, supplied: 0, into: &output) else {
+        degraded = true
+        break
+      }
       remaining -= count
     }
     return output
@@ -229,6 +262,94 @@ public final class VoiceIsolator: @unchecked Sendable {
   }
 }
 
+/// A single-slot warm cache of isolators. Loading the unit can take tens of milliseconds, so a
+/// finished healthy take is kept around briefly for the next one to start with.
+public final class VoiceIsolatorPool: @unchecked Sendable {
+  public static let shared = VoiceIsolatorPool()
+
+  private let lock = NSLock()
+  private let idleTimeout: Duration
+  private var cached: VoiceIsolator?
+  private var expiry = DispatchTime.distantFuture
+  private var generation = 0
+  private var prewarming = false
+
+  public init(idleTimeout: Duration = .seconds(60)) {
+    self.idleTimeout = idleTimeout
+  }
+
+  /// Takes the warm unit out of the cache, or nil when the cache is empty or its unit expired.
+  public func acquire() -> VoiceIsolator? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let cached else { return nil }
+    let warm = DispatchTime.now() <= expiry
+    self.cached = nil
+    generation += 1
+    expiry = .distantFuture
+    return warm ? cached : nil
+  }
+
+  /// Puts a finished unit back for the next take, but only when it ended cleanly and resets.
+  public func release(_ isolator: VoiceIsolator) {
+    guard isolator.isHealthy, isolator.reset() else { return }
+    lock.lock()
+    defer { lock.unlock() }
+    storeLocked(isolator)
+  }
+
+  /// Loads a unit in the background when the cache is empty, so the next take starts hot.
+  public func prewarm() {
+    lock.lock()
+    guard cached == nil, !prewarming else {
+      lock.unlock()
+      return
+    }
+    prewarming = true
+    lock.unlock()
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      guard let self else { return }
+      let isolator = VoiceIsolator()
+      self.lock.lock()
+      self.prewarming = false
+      let empty = self.cached == nil
+      self.lock.unlock()
+      if empty, let isolator { self.release(isolator) }
+    }
+  }
+
+  /// Drops the cached unit immediately.
+  public func clear() {
+    lock.lock()
+    defer { lock.unlock() }
+    generation += 1
+    cached = nil
+    expiry = .distantFuture
+  }
+
+  private func storeLocked(_ isolator: VoiceIsolator) {
+    generation += 1
+    cached = isolator
+    expiry = deadline(from: .now())
+    let token = generation
+    // A generation check retires stale eviction work without retaining the pool.
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: expiry) { [weak self] in
+      guard let self else { return }
+      self.lock.lock()
+      defer { self.lock.unlock() }
+      guard self.generation == token else { return }
+      self.cached = nil
+      self.expiry = .distantFuture
+    }
+  }
+
+  private func deadline(from now: DispatchTime) -> DispatchTime {
+    let parts = idleTimeout.components
+    let nanos = parts.seconds * 1_000_000_000 + parts.attoseconds / 1_000_000_000
+    return now + .nanoseconds(Int(clamping: nanos))
+  }
+}
+
 /// One take's way through the isolator. The microphone starts at once: frames captured while
 /// the unit loads wait here and are isolated when it is ready. If it does not load in time,
 /// or not at all, they leave unprocessed and the take continues as a plain recording.
@@ -241,26 +362,43 @@ public final class VoiceIsolationPipe: @unchecked Sendable {
 
   private let lock = NSLock()
   private let patienceBytes: Int
+  private let pool: VoiceIsolatorPool?
   private var stage = Stage.waiting
   private var backlog = Data()
 
   /// Waits for `resolve`. Half a second of audio is 16,000 bytes.
   public init(patienceBytes: Int = 16_000) {
     self.patienceBytes = patienceBytes
+    pool = nil
   }
 
-  /// A pipe whose isolator loads in the background.
-  public static func loading() -> VoiceIsolationPipe {
-    let pipe = VoiceIsolationPipe()
+  private init(patienceBytes: Int, pool: VoiceIsolatorPool?) {
+    self.patienceBytes = patienceBytes
+    self.pool = pool
+  }
+
+  /// A pipe that starts hot from the pool's warm cache when one is ready, and otherwise loads
+  /// a unit in the background.
+  public static func loading(pool: VoiceIsolatorPool = .shared) -> VoiceIsolationPipe {
+    if let warm = pool.acquire() {
+      let pipe = VoiceIsolationPipe(patienceBytes: 16_000, pool: pool)
+      pipe.resolve(warm)
+      return pipe
+    }
+    let pipe = VoiceIsolationPipe(patienceBytes: 16_000, pool: pool)
     DispatchQueue.global(qos: .userInitiated).async { pipe.resolve(VoiceIsolator()) }
     return pipe
   }
 
-  /// Supplies the loaded isolator, or nil when there is none. Ignored once the wait is over.
+  /// Supplies the loaded isolator, or nil when there is none. Ignored once the wait is over;
+  /// a unit that arrives after the wait ended goes back to the pool instead of being wasted.
   public func resolve(_ isolator: VoiceIsolator?) {
     lock.lock()
     defer { lock.unlock() }
-    guard case .waiting = stage else { return }
+    guard case .waiting = stage else {
+      if let isolator, let pool { pool.release(isolator) }
+      return
+    }
     stage = isolator.map(Stage.isolating) ?? .plain
   }
 
@@ -289,6 +427,9 @@ public final class VoiceIsolationPipe: @unchecked Sendable {
     guard case .isolating(let isolator) = stage else { return release(Data()) }
     var output = isolator.process(release(Data()))
     output.append(isolator.drain())
+    // The pool never calls back into the pipe, so handing the reset unit back here cannot
+    // deadlock; the next take that loads from this pool starts hot.
+    if let pool { pool.release(isolator) }
     return output
   }
 
