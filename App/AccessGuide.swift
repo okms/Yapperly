@@ -164,7 +164,7 @@ enum AccessGuide {
           switch speechStatus {
           case .denied:
             Button("Settings") { AccessGuide.openAppSettings() }
-              .buttonStyle(.bordered).controlSize(.small)
+              .buttonStyle(.bordered).controlSize(.small).fixedSize()
               .accessibilityLabel("Open the Settings app for Speech Recognition")
           case .restricted:
             EmptyView()
@@ -222,6 +222,8 @@ enum AccessGuide {
           Button("Settings") { AccessGuide.openMicrophoneSettings() }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            // A narrow column would break the word in two at the largest text sizes.
+            .fixedSize()
         }
       }
     }
@@ -254,6 +256,12 @@ enum AccessGuide {
               .foregroundStyle(.secondary)
           }
         }
+        // On its own page the microphone row is elsewhere, and the keyboard records only
+        // once the app has been allowed to.
+        if part == .keyboard, let microphoneNeed {
+          Label(microphoneNeed, systemImage: "exclamationmark.triangle.fill")
+            .font(.footnote)
+        }
         Text("In the Settings app, tap Keyboards. Turn on Yapperly, then Allow Full Access.")
           .font(.subheadline)
         Text(fullAccessNote)
@@ -279,6 +287,19 @@ enum AccessGuide {
           Text(notice.localizedDescription).font(.footnote).textSelection(.enabled)
         }
       }.fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var microphoneNeed: String? {
+      guard #available(iOS 26.0, *) else { return nil }
+      return switch microphone {
+      case .allowed: nil
+      case .unknown:
+        "The keyboard records only after Yapperly has microphone access. Allow Microphone under Access on the first Settings page."
+      case .denied:
+        "Microphone access is off, so the keyboard can’t record. Turn it on under Access on the first Settings page."
+      case .restricted:
+        "Microphone access is restricted on this device, so the keyboard can’t record."
+      }
     }
 
     private var microphoneDescription: String {

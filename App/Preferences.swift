@@ -286,6 +286,8 @@ struct Preferences: View {
   /// Whether a model the keyboard can switch to treats cursor context differently.
   private var keyboardCursorUseVaries: Bool {
     guard !options.route.isLocal else { return false }
+    // Without a usable speech model the keyboard is given no models to switch between.
+    guard speechMissing == nil || speechMissing == .replacement else { return false }
     return Route.allCases.contains { route in
       guard route != options.route, !route.isLocal else { return false }
       var candidate = options
@@ -1007,6 +1009,13 @@ private struct ProviderAccess: View {
       Section {
         TextField("API base (include /v1)", text: $options.base)
           .keyboardType(.URL)
+        // The key belongs to the address, so its field is only there for a valid one.
+        if account == nil, !options.base.isBlank {
+          Attention(
+            text:
+              "This address can’t be used. Enter an HTTPS address without credentials, a query or a fragment. The API key field appears once the address is valid."
+          )
+        }
       } header: {
         Text("Endpoint")
       } footer: {
@@ -1087,7 +1096,7 @@ private struct KeyboardModelsPage: View {
         Text("Current speech provider")
       } footer: {
         Text(
-          "Tap the model on the keyboard to switch before recording. Your current provider includes Live and batch where available."
+          "When the keyboard has two or more models, tap the model name there before recording to switch. Your current provider includes Live and batch where available."
         )
       }
       Section {
