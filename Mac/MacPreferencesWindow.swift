@@ -886,8 +886,7 @@
           testHintLabel.stringValue =
             "Checks on-device speech and sends a sample sentence to your translation provider. Charges may apply."
         } else {
-          testHintLabel.stringValue =
-            "Checks Speech Recognition access and on-device language support."
+          testHintLabel.stringValue = options.localCheckNote
         }
       } else {
         if options.polish && options.translate {

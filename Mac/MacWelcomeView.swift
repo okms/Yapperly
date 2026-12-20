@@ -27,7 +27,7 @@
     private let keyField = NSSecureTextField()
     private let savedCheckLabel = makeMacLabel("✓", font: .systemFont(ofSize: 14, weight: .bold), color: .systemGreen)
     private let localInfoLabel = makeMacLabel(
-      "No API key is needed. Speech Recognition permission is requested when you start. Audio stays on this device.",
+      "",
       font: .systemFont(ofSize: 13), color: .labelColor, wrapping: true)
     private let errorLabel = makeMacLabel("", font: .systemFont(ofSize: 13), color: .systemRed, wrapping: true)
     private let googleLinkButton = NSButton(title: "Get a Gemini key ↗", target: nil, action: nil)
@@ -322,6 +322,7 @@
       if modelField.stringValue != draft.model { modelField.stringValue = draft.model }
 
       keyRow.isHidden = local
+      localInfoLabel.stringValue = draft.options.localSetupNote
       localInfoLabel.isHidden = !local
       keyField.placeholderString =
         stored ? "Saved in Keychain" : "\(draft.route.provider) API key"
@@ -333,10 +334,7 @@
       googleLinkButton.isHidden = !usesGoogle
       disclosureLabel.stringValue = draft.options.disclosure
       keyDisclosureLabel.isHidden = local
-      micCaptionLabel.stringValue =
-        local
-          ? "We’ll ask for microphone and Speech Recognition access when you start."
-          : "We’ll ask for microphone access when you start dictating."
+      micCaptionLabel.stringValue = draft.options.accessPromptNote
     }
 
     private func checkKeychain() {

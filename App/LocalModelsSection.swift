@@ -16,17 +16,18 @@ struct LocalModelsSection: View {
   }
 
   private var footerSentences: [String] {
-    var sentences: [String] = []
+    // Said before the first request, so the size, the host and the connection are known up front.
+    var sentences = [
+      "Models download from Hugging Face over your current connection, including mobile data."
+    ]
     if orderedModels.contains(where: isDownloading) {
-      sentences.append("Keep Yapperly open until the download finishes. Downloads use your current connection, including mobile data.")
+      sentences.append("Keep Yapperly open until the download finishes.")
     }
     if let note = options.localModelLanguageNote { sentences.append(note) }
     if options.keyboardUsesAppleSpeechInstead, let selected = options.localModel {
       sentences.append("The Yapperly keyboard's own Dictate button still uses Apple speech. Dictation started in the app uses \(selected.shortTitle).")
     }
-    if options.localModel != nil {
-      sentences.append("Audio and text stay on this device. The model was downloaded once from Hugging Face.")
-    }
+    if let note = options.localAudioNote { sentences.append(note) }
     return sentences
   }
 
@@ -65,9 +66,7 @@ struct LocalModelsSection: View {
     } header: {
       Text("Recognizer")
     } footer: {
-      if !footerSentences.isEmpty {
-        Text(footerSentences.joined(separator: " "))
-      }
+      Text(footerSentences.joined(separator: " "))
     }
     .onAppear { library.refresh() }
 
@@ -75,7 +74,7 @@ struct LocalModelsSection: View {
       Section {
         ForEach(LocalModels.all) { model in
           VStack(alignment: .leading, spacing: 4) {
-            Text("\(model.title) by \(model.creator), licensed \(model.license).")
+            Text(model.credit)
             HStack(spacing: 16) {
               Link("License", destination: model.licenseURL)
               Link("Source", destination: model.sourceURL)
@@ -116,7 +115,7 @@ private struct ModelRow: View {
       return "\(model.title), downloading, \(Int((fraction * 100).rounded())) percent"
     case .installed:
       return isSelected ? "\(model.title), installed, selected" : "\(model.title), installed"
-    case .failed(let message): return "\(model.title), download failed: \(message)"
+    case .failed(let message): return "\(model.title), \(message)"
     }
   }
 
@@ -141,6 +140,9 @@ private struct ModelRow: View {
       .accessibilityActions {
         if status == .installed {
           Button("Remove", role: .destructive) { showingRemoveConfirmation = true }
+        }
+        if case .failed = status {
+          Button("Remove", role: .destructive) { library.remove(model) }
         }
       }
       statusContent
@@ -169,6 +171,8 @@ private struct ModelRow: View {
       // chose something else never takes the selection back.
       if newValue == .installed, pendingAutoSelect.remove(model.id) != nil {
         options.model = model.id
+        // Load it now, while the app is in front, so the first dictation does not wait for it.
+        OnDeviceSpeech.warm(model)
       }
     }
   }
@@ -188,23 +192,35 @@ private struct ModelRow: View {
         library.download(model)
       }
       .buttonStyle(.borderless)
+      .accessibilityLabel("Download \(model.title), \(formattedSize)")
     case .downloading(let fraction):
       HStack(spacing: 8) {
         ProgressView(value: fraction)
         Text("\(Int((fraction * 100).rounded()))%").font(.footnote).foregroundStyle(.secondary)
         Button("Cancel") { library.cancel(model) }
           .buttonStyle(.borderless)
+          .accessibilityLabel("Cancel downloading \(model.title)")
       }
     case .installed:
-      EmptyView()
+      Button("Remove", role: .destructive) { showingRemoveConfirmation = true }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Remove \(model.title)")
     case .failed(let message):
-      HStack(spacing: 8) {
-        Text(message).foregroundStyle(.red)
-        Button("Try again") {
-          pendingAutoSelect.insert(model.id)
-          library.download(model)
-        }
+      VStack(alignment: .leading, spacing: 4) {
+        Text(message).font(.footnote).foregroundStyle(.red)
+        HStack(spacing: 16) {
+          Button("Try again") {
+            pendingAutoSelect.insert(model.id)
+            library.download(model)
+          }
           .buttonStyle(.borderless)
+          .accessibilityLabel("Try downloading \(model.title) again")
+          // Deletes what an unfinished download left on disk. Nothing usable is lost, so no
+          // confirmation.
+          Button("Remove", role: .destructive) { library.remove(model) }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Remove \(model.title)")
+        }
       }
     }
   }

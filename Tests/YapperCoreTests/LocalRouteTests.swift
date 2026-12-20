@@ -135,3 +135,30 @@ import Testing
   options.route = .openAIBatch
   #expect(options.cursorContextSupport == Route.openAIBatch.cursorContextSupport)
 }
+
+/// Setup and the settings check must describe the recognizer that will run. A downloaded model
+/// needs no Speech Recognition permission, and its privacy note speaks only for the audio:
+/// cleanup, translation and summaries can still send the text.
+@Test func onDeviceSetupAndCheckNotesFollowTheSelectedRecognizer() {
+  var options = Options()
+  options.route = .apple
+  #expect(options.localCheckNote == "Checks Speech Recognition access and on-device language support.")
+  #expect(
+    options.localSetupNote
+      == "No API key is needed. Speech Recognition permission is requested when you start. Audio stays on this device.")
+  #expect(options.accessPromptNote == "We’ll ask for microphone and Speech Recognition access when you start.")
+  #expect(options.localAudioNote == nil)
+
+  options.model = "klang-pianissimo-no"
+  #expect(options.localCheckNote == "Loads Pianissimo Norwegian to check that it runs on this device.")
+  #expect(
+    options.localSetupNote
+      == "No API key is needed. Pianissimo Norwegian recognizes speech on this device. Audio stays on this device.")
+  #expect(options.accessPromptNote == "We’ll ask for microphone access when you start dictating.")
+  #expect(
+    options.localAudioNote == "Pianissimo Norwegian recognizes speech on this device. Audio is not uploaded.")
+
+  options.route = .openAIBatch
+  #expect(options.accessPromptNote == "We’ll ask for microphone access when you start dictating.")
+  #expect(options.localAudioNote == nil)
+}

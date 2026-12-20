@@ -67,3 +67,33 @@ extension Options {
       summary: "A downloaded model takes no hints, so cursor context changes nothing for speech.")
   }
 }
+
+extension Options {
+  /// What the settings check does for the On-device route, as the note beside its button says.
+  public var localCheckNote: String {
+    guard let localModel else {
+      return "Checks Speech Recognition access and on-device language support."
+    }
+    return "Loads \(localModel.title) to check that it runs on this device."
+  }
+  /// What setup says about the On-device route.
+  public var localSetupNote: String {
+    guard let localModel else {
+      return
+        "No API key is needed. Speech Recognition permission is requested when you start. Audio stays on this device."
+    }
+    return
+      "No API key is needed. \(localModel.title) recognizes speech on this device. Audio stays on this device."
+  }
+  /// The permissions setup says it will ask for.
+  public var accessPromptNote: String {
+    usesAppleSpeech
+      ? "We’ll ask for microphone and Speech Recognition access when you start."
+      : "We’ll ask for microphone access when you start dictating."
+  }
+  /// The privacy sentence under the model chooser while a downloaded model is selected. It speaks
+  /// only for the audio: cleanup, translation and summaries can still send the text.
+  public var localAudioNote: String? {
+    localModel.map { "\($0.title) recognizes speech on this device. Audio is not uploaded." }
+  }
+}

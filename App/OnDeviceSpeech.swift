@@ -96,6 +96,13 @@ enum OnDeviceSpeech {
     #endif
   }
 
+  /// Loads a model that just finished downloading, in the background. The first load is the slow
+  /// one, and here the app is in front and nothing is waiting for it.
+  static func warm(_ model: LocalModel) {
+    guard store.state(of: model) == .installed else { return }
+    Task { try? await prepare(model) }
+  }
+
   /// Frees the loaded model, for example before its files are deleted.
   static func unload() async {
     #if os(macOS)

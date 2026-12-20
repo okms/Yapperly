@@ -527,7 +527,7 @@ struct Preferences: View {
   private var connectionNote: String {
     var note =
       options.route.isLocal
-      ? "Checks Speech Recognition access and on-device language support."
+      ? options.localCheckNote
       : options.route.isLive ? "Tests Live setup." : "Uploads one second of silence."
     if options.polish && options.translate {
       note +=

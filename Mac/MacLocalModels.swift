@@ -143,6 +143,8 @@
           row.tryAgainButton.isHidden = true
           if wasDownloading, pendingAutoSelect.contains(model.id), selected != model.id {
             pendingAutoSelect.remove(model.id)
+            // Load it now so the first dictation does not wait for it.
+            OnDeviceSpeech.warm(model)
             onSelect?(model.id)
             return
           }
@@ -152,7 +154,8 @@
           row.secondary.textColor = .systemRed
           row.downloadButton.isHidden = true
           row.downloadControls.isHidden = true
-          row.removeButton.isHidden = true
+          // Deletes what an unfinished download left on disk.
+          row.removeButton.isHidden = false
           row.tryAgainButton.isHidden = false
         }
       }
@@ -160,7 +163,8 @@
     }
 
     private func updateNote(anyDownloading: Bool) {
-      var sentences: [String] = []
+      // Said before the first request, so the size and the host are known up front.
+      var sentences = ["Models download from Hugging Face."]
       if anyDownloading {
         sentences.append("Keep Yapperly running until the download finishes.")
       }
@@ -169,8 +173,8 @@
         if !chosen.isEmpty, !chosen.contains(where: { model.supports(language: $0) }) {
           sentences.append("\(model.title) does not cover the selected dictation language.")
         }
-        sentences.append(
-          "Audio and text stay on this Mac. The model was downloaded once from Hugging Face.")
+        // Only the audio: cleanup, translation and summaries can still send the text.
+        sentences.append("\(model.title) recognizes speech on this Mac. Audio is not uploaded.")
       }
       let text = sentences.joined(separator: " ")
       noteLabel.stringValue = text
@@ -180,7 +184,7 @@
     private func buildCredits() {
       for model in LocalModels.all {
         let line = makeMacLabel(
-          "\(model.title) by \(model.creator), licensed \(model.license).",
+          model.credit,
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
         creditsStack.addArrangedSubview(line)
         let links = NSStackView()
@@ -225,8 +229,7 @@
       render()
     }
 
-    @objc private func removePicked(_ sender: NSButton) {
-      guard let model = (sender as? RowButton)?.row?.model else { return }
+    private func confirmRemoval(of model: LocalModel) {
       let alert = NSAlert()
       alert.messageText = "Remove \(model.title)?"
       alert.informativeText = "Its files are deleted from this Mac. You can download it again."
@@ -239,6 +242,16 @@
       } else if alert.runModal() == .alertFirstButtonReturn {
         remove(model)
       }
+    }
+
+    @objc private func removePicked(_ sender: NSButton) {
+      guard let model = (sender as? RowButton)?.row?.model else { return }
+      // Nothing usable is lost when the download never finished, so no confirmation.
+      if case .failed = OnDeviceSpeech.library.status(of: model) {
+        remove(model)
+        return
+      }
+      confirmRemoval(of: model)
     }
 
     private func remove(_ model: LocalModel) {
@@ -358,6 +371,11 @@
           button.row = self
           if button !== radio { button.controlSize = .small }
         }
+        // Every row has the same buttons, so VoiceOver needs the model's name on each.
+        downloadButton.setAccessibilityLabel("Download \(title), \(size)")
+        cancelButton.setAccessibilityLabel("Cancel downloading \(title)")
+        removeButton.setAccessibilityLabel("Remove \(title)")
+        tryAgainButton.setAccessibilityLabel("Try downloading \(title) again")
       }
     }
   }

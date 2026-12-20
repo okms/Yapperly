@@ -2,7 +2,7 @@ FluidAudio 0.18.7 by Fluid Inference · https://github.com/FluidInference/FluidA
 Apache License 2.0, reproduced below. FluidAudio includes VBx (Apache License 2.0) and fastcluster (BSD 2-Clause, notice at the end of this file).
 
 Speech models are downloaded only when you choose one in Settings, and are used as published, without changes:
-Pianissimo Norwegian and Pianissimo Danish by Klang. CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ · https://huggingface.co/KlangAI
+Pianissimo Norwegian and Pianissimo Danish by Klang, fine-tuned from Parakeet TDT 0.6b v3 by NVIDIA. CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ · https://huggingface.co/KlangAI
 Parakeet TDT 0.6b v3 by NVIDIA, converted to Core ML by Fluid Inference. CC BY 4.0 · https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml
 
 Mac meeting mode:
