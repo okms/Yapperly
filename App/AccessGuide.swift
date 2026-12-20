@@ -121,6 +121,9 @@ enum AccessGuide {
     /// Once refused, the system does not ask again, so Allow would do nothing.
     @State private var speechStatus = SFSpeechRecognizer.authorizationStatus()
     @State private var notice: KeyboardNotice?
+    /// Whether the keyboard has been given a translation setup. The guide describes the
+    /// keyboard as it is, and stays short while it has none.
+    @State private var translates = false
 
     var body: some View {
       VStack(alignment: .leading, spacing: 12) {
@@ -228,7 +231,11 @@ enum AccessGuide {
     private var fullAccessNote: String {
       if #available(iOS 26.0, *) {
         return
-          "Full Access lets the keyboard use the network and share results with Yapperly. With a cloud provider, the keyboard uses the saved Keychain key to send your audio to that provider. With keyboard translation on, choosing a translation also sends your transcript and any writing rules to your text provider. Usage may cost money."
+          "Full Access lets the keyboard use the network and share results with Yapperly. With a cloud provider, the keyboard uses the saved Keychain key to send your audio to that provider."
+          + (translates
+            ? " Keyboard translation is on, so choosing a translation also sends your transcript and any writing rules to your text provider."
+            : "")
+          + " Usage may cost money."
       }
       return
         "Full Access lets the keyboard share results with Yapperly. On this iOS version the keyboard doesn’t record or hold your key. Dictation starts in Yapperly or Shortcuts, and with a cloud provider the app sends your audio. Usage may cost money."
@@ -290,6 +297,7 @@ enum AccessGuide {
         speechStatus = SFSpeechRecognizer.authorizationStatus()
       }
       notice = Bridge.keyboardNotice
+      translates = Bridge.keyboardMenu?.translation != nil
     }
   }
 
