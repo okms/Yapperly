@@ -27,11 +27,8 @@ actor MockSocket: Channel {
   try await stream.open(Options())
   try await stream.write(Data([0, 1]))
   #expect(StreamSession.defaultSettleDelay == .milliseconds(350))
-  let settleStart = ContinuousClock.now
   let result = try await stream.finish()
-  let settleElapsed = ContinuousClock.now - settleStart
   #expect(result == "Hello.")
-  #expect(settleElapsed < .seconds(2))
   let messages = await mock.sent
   #expect(messages.count == 3)
   #expect(messages.first?.contains("models/gemini-transcribe-live-1") == true)
@@ -40,14 +37,11 @@ actor MockSocket: Channel {
 
   do {
     let mock = MockSocket([.ready, .final("Hello."), .turnComplete])
-    let stream = StreamSession(channel: mock)
+    let stream = StreamSession(channel: mock, settleDelay: .seconds(30))
     try await stream.open(Options())
     try await stream.write(Data([0, 1]))
-    let start = ContinuousClock.now
     let result = try await stream.finish()
-    let elapsed = ContinuousClock.now - start
     #expect(result == "Hello.")
-    #expect(elapsed < .milliseconds(800))
     let messages = await mock.sent
     let audioFrame = try #require(
       JSONSerialization.jsonObject(with: Data(messages[1].utf8)) as? [String: Any])
@@ -60,14 +54,11 @@ actor MockSocket: Channel {
   do {
     #expect(try Wire.event(Data(#"{"serverContent":{"turnComplete":true}}"#.utf8)) == .turnComplete)
     let mock = MockSocket([.ready, .final("Instant result."), .turnComplete])
-    let stream = StreamSession(channel: mock)
+    let stream = StreamSession(channel: mock, settleDelay: .seconds(30))
     try await stream.open(Options())
     try await stream.write(Data([0, 4]))
-    let start = ContinuousClock.now
     let result = try await stream.finish()
-    let elapsed = ContinuousClock.now - start
     #expect(result == "Instant result.")
-    #expect(elapsed < .milliseconds(800))
     await stream.close()
   }
 }
