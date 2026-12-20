@@ -20,6 +20,8 @@ codesign --verify --strict --deep "$mac"
 test -s "$mac/Contents/Resources/AppIcon.icns"
 test "$(plutil -extract YapperBuildChannel raw "$mac/Contents/Info.plist")" = development
 test "$(cat "$mac/Contents/Resources/Revision.txt")" = "$revision"
+# The privacy manifests belong to the iOS bundles only.
+test -z "$(find "$mac" -name PrivacyInfo.xcprivacy)"
 build YapperlyPhone Debug 'iOS Simulator' Phone CODE_SIGNING_ALLOWED=NO
 build YapperlyPhone Release iOS ReleasePhone CODE_SIGNING_ALLOWED=NO
 
@@ -45,6 +47,7 @@ for folder in .build/Phone/Build/Products/Debug-iphonesimulator .build/ReleasePh
     plutil -lint "$manifest" >/dev/null
     test "$(plutil -extract NSPrivacyTracking raw "$manifest")" = false
     plutil -extract NSPrivacyAccessedAPITypes json -o /dev/null "$manifest"
+    plutil -extract NSPrivacyCollectedDataTypes json -o /dev/null "$manifest"
   done
 done
 echo 'Core tests, Mac signature, Apple builds, keyboard embedding and privacy manifests passed.'
