@@ -24,6 +24,7 @@
 		1F7F308B4A2E6CF5318BF55B /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C0C17BB7F59630BEDF6156 /* Preferences.swift */; };
 		206ED245E29577486F4D8CB2 /* YapperCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5D46F33D7A47C646B7C885EC /* YapperCore */; };
 		2707369141C85BD1EE4D75AA /* MacExtrasBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C687A9235DCF82B892C590A /* MacExtrasBridge.swift */; };
+		2C962525031CE4021B883BD0 /* ModelSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E0766A960FFF3DAA7D6873 /* ModelSpeech.swift */; };
 		2FDABF1081B10D2225D2497B /* MacPreferencesWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C7F69A1A8F09A4BFE4DA671 /* MacPreferencesWindow.swift */; };
 		34400E7A2ADA6EB438E806E8 /* Nearby.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F5FC175B3095A1E4092CD69 /* Nearby.swift */; };
 		3914B71742755E21B95C9AAD /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 795838AE87AD67D46C576007 /* Recorder.swift */; };
@@ -44,6 +45,7 @@
 		6300D2F144473C3D17718638 /* KeyboardSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 987B473BB7EB78332C8BA8D4 /* KeyboardSpeech.swift */; };
 		63F044B5585665BA0F938961 /* Welcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56525A2D744DB5576B75DAE8 /* Welcome.swift */; };
 		65DB643FD8B58176407D0E3E /* YapperlyActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8A6D9DE8762398AB98F2C180 /* YapperlyActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		6AC6822094F0BB6B7EF7FCB2 /* ModelSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E0766A960FFF3DAA7D6873 /* ModelSpeech.swift */; };
 		6C39D494706926BD14C35C48 /* MacMeetingVoices.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE2109494914CA17AA7B0409 /* MacMeetingVoices.swift */; };
 		720458718637E7D8A4F43078 /* MacMeeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61FB3F16EB347668B7B0C49B /* MacMeeting.swift */; };
 		73E4D625BDF1F0BFC5C02CB4 /* WaveformRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C577453745C9677D861BDB /* WaveformRenderer.swift */; };
@@ -55,6 +57,7 @@
 		7FBA77B96E9BBC10E7054EFA /* WaveformRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C577453745C9677D861BDB /* WaveformRenderer.swift */; };
 		86517BB53EB9E965B590BADF /* KeyboardKeyRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF1ED6688D11E7088A1F2F4E /* KeyboardKeyRow.swift */; };
 		8F1EFFCDE8AA9F0ED07FBAC8 /* MacDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = E138260520C94E0F8BE64E6D /* MacDesign.swift */; };
+		95D951E7FE16E6838A572B8B /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = 15B157A553838CEAF9C65AFB /* FluidAudio */; };
 		960010F9466B00A53A9C0AEA /* YapperlyMacExtras.bundle in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = BD81AD3A49B7BC21E828F477 /* YapperlyMacExtras.bundle */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		969542F5C520A8568EC9A079 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB4594B8F996C6E5E8BAAD17 /* Library.swift */; };
 		970242FD4A5D26DCCE65F5ED /* ModelBadgeButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4204A679C620531D4E48E36 /* ModelBadgeButton.swift */; };
@@ -140,6 +143,7 @@
 
 /* Begin PBXFileReference section */
 		03951BAE6E41F91CA55ABDD2 /* KeyboardController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardController.swift; sourceTree = "<group>"; };
+		08E0766A960FFF3DAA7D6873 /* ModelSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelSpeech.swift; sourceTree = "<group>"; };
 		0C7F69A1A8F09A4BFE4DA671 /* MacPreferencesWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPreferencesWindow.swift; sourceTree = "<group>"; };
 		0F5FC175B3095A1E4092CD69 /* Nearby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nearby.swift; sourceTree = "<group>"; };
 		0FB4E77B7A6439B6C8B2116C /* Yapperly.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Yapperly.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -211,6 +215,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				97F81971ABA387A1BB413745 /* YapperCore in Frameworks */,
+				95D951E7FE16E6838A572B8B /* FluidAudio in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -252,6 +257,7 @@
 				1FCB0BE58FB42F46DC931DCA /* Packages */,
 				499F48931555CBC826E498D9 /* Shared */,
 				CC0A2E56245C4E54D5BDB79B /* SmokeTests */,
+				C60B3D5AE84C8F4422ACA282 /* Speech */,
 				387EF3D199783920E3376C12 /* Widget */,
 				E79119CACCFF3C69E9082EDA /* Products */,
 			);
@@ -341,6 +347,14 @@
 			path = App;
 			sourceTree = "<group>";
 		};
+		C60B3D5AE84C8F4422ACA282 /* Speech */ = {
+			isa = PBXGroup;
+			children = (
+				08E0766A960FFF3DAA7D6873 /* ModelSpeech.swift */,
+			);
+			path = Speech;
+			sourceTree = "<group>";
+		};
 		CC0A2E56245C4E54D5BDB79B /* SmokeTests */ = {
 			isa = PBXGroup;
 			children = (
@@ -427,6 +441,7 @@
 			name = YapperlyPhone;
 			packageProductDependencies = (
 				3A8DC3A8A09D7BA297CDB9C1 /* YapperCore */,
+				15B157A553838CEAF9C65AFB /* FluidAudio */,
 			);
 			productName = YapperlyPhone;
 			productReference = 4196119DB63534E0600A7A5E /* Yapperly.app */;
@@ -690,6 +705,7 @@
 				3E9B0D724BC35F87DF10EA1D /* LocalSpeech.swift in Sources */,
 				3D4F685D035639D1CFE4D2FB /* MacAccess.swift in Sources */,
 				EFB485ED4CCD30E6B753E541 /* MicrophoneWaveform.swift in Sources */,
+				2C962525031CE4021B883BD0 /* ModelSpeech.swift in Sources */,
 				34400E7A2ADA6EB438E806E8 /* Nearby.swift in Sources */,
 				1F7F308B4A2E6CF5318BF55B /* Preferences.swift in Sources */,
 				3914B71742755E21B95C9AAD /* Recorder.swift in Sources */,
@@ -718,6 +734,7 @@
 				720458718637E7D8A4F43078 /* MacMeeting.swift in Sources */,
 				6C39D494706926BD14C35C48 /* MacMeetingVoices.swift in Sources */,
 				F37D3D0B22E96D7EB2A3B6FE /* MacNearby.swift in Sources */,
+				6AC6822094F0BB6B7EF7FCB2 /* ModelSpeech.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1231,12 +1248,20 @@
 			repositoryURL = "https://github.com/FluidInference/FluidAudio.git";
 			requirement = {
 				kind = exactVersion;
-				version = 0.15.5;
+				version = 0.18.7;
 			};
+			traits = (
+				Diarizer,
+			);
 		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		15B157A553838CEAF9C65AFB /* FluidAudio */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B3B0CE6AF0462D9F85C7BD22 /* XCRemoteSwiftPackageReference "FluidAudio" */;
+			productName = FluidAudio;
+		};
 		1C7935AD6B1CDF791056B74B /* FluidAudio */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = B3B0CE6AF0462D9F85C7BD22 /* XCRemoteSwiftPackageReference "FluidAudio" */;

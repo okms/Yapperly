@@ -1,4 +1,4 @@
-FluidAudio 0.15.5 by Fluid Inference · https://github.com/FluidInference/FluidAudio
+FluidAudio 0.18.7 by Fluid Inference · https://github.com/FluidInference/FluidAudio
 Offline speaker models by pyannote, WeSpeaker and BUT Speech@FIT, converted to Core ML by Fluid Inference. CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
 Model credits and citations https://huggingface.co/FluidInference/speaker-diarization-coreml
 https://huggingface.co/FluidInference/speaker-diarization-coreml/blob/main/NOTICE.md
