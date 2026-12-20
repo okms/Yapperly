@@ -33,3 +33,18 @@ extension Options {
     return "\(localModel.title) does not cover \(joined)."
   }
 }
+
+extension Options {
+  /// True when the keyboard cannot run the selected on-device model and uses Apple speech instead.
+  /// The keyboard extension does not link the model runtime, so only dictation that runs in the
+  /// app uses a downloaded model.
+  public var keyboardUsesAppleSpeechInstead: Bool { localModel != nil }
+
+  /// These settings as the keyboard runs them.
+  var forKeyboard: Options {
+    guard keyboardUsesAppleSpeechInstead else { return self }
+    var settings = self
+    settings.model = LocalModels.appleSpeech
+    return settings
+  }
+}

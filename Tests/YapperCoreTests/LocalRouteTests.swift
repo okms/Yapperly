@@ -75,3 +75,24 @@ import Testing
   swedish.languageChoices = ["sv-SE"]
   #expect(swedish.localModelLanguageNote != nil)
 }
+/// The keyboard extension does not link the model runtime. Until it does, the profile the app
+/// publishes for it says Apple speech, so the keyboard's badge and its recognizer agree.
+@Test func keyboardProfileFallsBackToAppleSpeech() throws {
+  var options = Options()
+  options.route = .apple
+  options.model = "klang-pianissimo-no"
+  let profiles = try options.keyboardProfiles { _ in "" }
+  #expect(profiles.count == 1)
+  #expect(profiles[0].options.route == .apple)
+  #expect(profiles[0].options.model == LocalModels.appleSpeech)
+  #expect(profiles[0].choice == KeyboardChoice(route: .apple, model: LocalModels.appleSpeech))
+  #expect(profiles[0].requiresSpeechAssets)
+  // The app's own setting is untouched.
+  #expect(options.model == "klang-pianissimo-no")
+  #expect(options.keyboardUsesAppleSpeechInstead)
+
+  options.model = LocalModels.appleSpeech
+  #expect(!options.keyboardUsesAppleSpeechInstead)
+  options.route = .batch
+  #expect(!options.keyboardUsesAppleSpeechInstead)
+}
