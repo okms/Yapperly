@@ -133,10 +133,10 @@ struct Preferences: View {
   /// Where audio and text go for a take as it would run now. A writing preset without
   /// instructions turns cleanup off for the take, so the text model receives nothing for it.
   private var effectiveDisclosure: String {
-    guard let preset = skippingPreset else { return options.disclosure }
+    guard let preset = skippingPreset else { return options.deviceDisclosure }
     var effective = options
     effective.polish = false
-    return effective.disclosure + " The " + preset.name
+    return effective.deviceDisclosure + " The " + preset.name
       + " writing preset skips cleanup, so your transcript isn’t sent to the text model for cleanup."
   }
 
@@ -186,7 +186,14 @@ struct Preferences: View {
     return gaps
   }
   private var speechMissing: Missing? { speechGaps.first }
-  private var speechWarning: String? { speechMissing?.warning }
+  private var speechWarning: String? { warning(speechMissing) }
+  /// An address that was typed but is not accepted is not missing, so it is named as invalid.
+  private func warning(_ gap: Missing?) -> String? {
+    gap == .endpoint && !options.base.isBlank ? "Valid HTTPS endpoint address needed" : gap?.warning
+  }
+  private var endpointNeed: String {
+    options.base.isBlank ? "endpoint address" : "corrected endpoint address"
+  }
   private var textSummary: String {
     summary(
       options.editor.label, custom: options.editor == .compatible, model: options.textModel)
@@ -202,7 +209,7 @@ struct Preferences: View {
     return gaps
   }
   private var textMissing: Missing? { textGaps.first }
-  private var textWarning: String? { textMissing?.warning }
+  private var textWarning: String? { warning(textMissing) }
   private var textIdle: String {
     if #available(iOS 26.0, *) {
       return "Not in use until cleanup or keyboard translation is on."
@@ -250,7 +257,7 @@ struct Preferences: View {
     } footer: {
       if #available(iOS 26.0, *) {
         Text(
-          "When this is on and you dictate on the Yapperly keyboard, the speech model in use gets a small window of the text around the cursor, where it supports that. Password fields are always skipped."
+          "When this is on and you dictate on the Yapperly keyboard, the speech model in use gets a short snippet from before the cursor or a few terms from around it, where it supports that. Password fields are always skipped."
         )
       } else {
         Text(
@@ -283,6 +290,8 @@ struct Preferences: View {
       guard route != options.route, !route.isLocal else { return false }
       var candidate = options
       candidate.route = route
+      // The keyboard only offers a route whose model resolves.
+      guard (try? route.resolve(candidate.model)) != nil else { return false }
       if route.provider != options.route.provider {
         guard let account = try? candidate.account, stored.contains(account),
           options.hasKeyboardShortcut(route)
@@ -331,7 +340,7 @@ struct Preferences: View {
     let keyboard = " Direct keyboard dictation skips cleanup."
     guard options.polish else {
       return
-        "A text model edits each finished transcript, for example to fix punctuation and spoken corrections."
+        "When this is on, a text model edits each finished transcript, for example to fix punctuation and spoken corrections."
         + keyboard
     }
     guard let preset = activePreset else {
@@ -387,11 +396,11 @@ struct Preferences: View {
     var needs = [String]()
     // Custom speech and custom text use one endpoint address, and one account can serve both.
     if text.contains(.endpoint), speech.contains(.endpoint) {
-      needs.append("the endpoint address that both models use")
+      needs.append("the " + endpointNeed + " that both models use")
     } else if text.contains(.endpoint) {
-      needs.append("your text provider’s endpoint address")
+      needs.append("your text provider’s " + endpointNeed)
     } else if speech.contains(.endpoint) {
-      needs.append("your speech provider’s endpoint address")
+      needs.append("your speech provider’s " + endpointNeed)
     }
     let sameAccount = (try? options.account) == (try? options.editorAccount)
     if text.contains(.key), speech.contains(.key), sameAccount {
@@ -424,25 +433,32 @@ struct Preferences: View {
           ? "The keyboard can still translate until you save. It keeps this key for speech."
           : "The keyboard still has your text provider’s key for translation. Save to stop sharing it."
       }
-      var note = "Turning this on and saving shares your text provider’s key with the keyboard through Keychain."
+      let needs = translationNeeds(text: textGaps, speech: speechGaps)
       // The keyboard may hold the same key already, for speech.
       if keyboardPublished, let account = try? options.editorAccount,
         keyboardSpeechAccounts(recorder.options).contains(account)
       {
-        note =
+        let note =
           (keys[account] ?? "").isBlank
           ? "Your text model uses a key that the keyboard already holds for speech, through Keychain. Turning this on and saving also lets the keyboard translate with it."
           : "The keyboard still has your previous key for speech. Turning this on and saving shares the replacement for translation through Keychain."
+        return needs.map { note + " Keyboard translation also needs " + $0 + "." } ?? note
       }
-      // While this is off the text model is not looked at, so only speech gaps are known.
-      if let needs = translationNeeds(text: [], speech: speechGaps) {
-        note += " Keyboard translation also needs " + needs + "."
+      // Nothing is shared while something is missing, so that comes before the promise.
+      if let needs {
+        return "Keyboard translation needs " + needs
+          + ". With that in place, turning this on and saving shares your text provider’s key with the keyboard through Keychain."
       }
-      return note
+      return "Turning this on and saving shares your text provider’s key with the keyboard through Keychain."
     }
     if let needs = translationNeeds(text: textGaps, speech: speechGaps) {
-      return "Add " + needs
-        + " and save to enable keyboard translation. Saving then shares your text provider’s key with the keyboard through Keychain."
+      // Already translating: the keyboard keeps its last saved setup while the draft has gaps.
+      return translationPublished
+        ? "The keyboard still translates with the setup you last saved. To change it, add "
+          + needs
+          + " and save. Saving shares your text provider’s key with the keyboard through Keychain."
+        : "Add " + needs
+          + " and save to enable keyboard translation. Saving then shares your text provider’s key with the keyboard through Keychain."
     }
     // Present tense only for what the keyboard already holds: translation is published and
     // this draft would publish the same text provider with the same key.
@@ -531,7 +547,8 @@ struct Preferences: View {
           NavigationLink {
             KeyboardModelsPage(
               options: $options, stored: $stored,
-              warning: speechMissing == .replacement ? nil : speechWarning)
+              warning: speechMissing == .replacement ? nil : speechWarning,
+              clears: speechGapClearsKeyboard)
           } label: {
             SettingSummary(title: "Models on the keyboard", detail: keyboardModelsSummary)
           }
@@ -555,6 +572,12 @@ struct Preferences: View {
     }
   }
 
+  /// Only a speech key that was never entered lets Save through, and that save leaves the
+  /// keyboard with nothing. A field typed in and emptied, or any other gap, stops Save.
+  private var speechGapClearsKeyboard: Bool {
+    guard speechGaps == [.key], let account = try? options.account else { return false }
+    return keys[account] == nil
+  }
   private var keyboardModelsSummary: String {
     // Without a usable speech model the keyboard is given nothing, extra providers included.
     // An emptied replacement only stops Save and leaves the keyboard as it is.
@@ -577,6 +600,8 @@ struct Preferences: View {
   private func refresh() {
     var candidates = Set(accounts)
     candidates.formUnion(options.keyboardCandidates.compactMap { try? $0.account })
+    // Also while the text model is idle, so the translation note can say what it would need.
+    if let editor = try? options.editorAccount { candidates.insert(editor) }
     stored = candidates.filter { Vault.contains($0) }
     checkedKeys = true
     keyboardNotice = Bridge.keyboardNotice
@@ -729,7 +754,19 @@ extension Options {
     var speech = self
     speech.polish = false
     speech.translate = false
-    return speech.disclosure
+    return speech.deviceDisclosure
+  }
+  /// The shared disclosure says cursor context is included where supported, which holds for
+  /// Mac cursor dictation. On iPhone and iPad only dictation on the keyboard reads the
+  /// cursor, from iOS 26, and only the speech model gets it, so the sentence is replaced.
+  fileprivate var deviceDisclosure: String {
+    var plain = self
+    plain.cursorContext = false
+    guard cursorContext, #available(iOS 26.0, *) else { return plain.disclosure }
+    return plain.disclosure
+      + (route.isLocal
+        ? " When you dictate on the Yapperly keyboard, cursor context stays on this device."
+        : " When you dictate on the Yapperly keyboard, text from around your cursor is included where the speech model supports it.")
   }
   /// The disclosure without its audio sentence, for the text model page.
   /// The root shows the complete text. On iPhone and iPad the text model never receives
@@ -1019,6 +1056,9 @@ private struct KeyboardModelsPage: View {
   @Binding var stored: Set<String>
   /// What the current speech model still lacks. It cannot change while this page is open.
   let warning: String?
+  /// Whether Save still goes through with that gap. It then leaves the keyboard with nothing.
+  /// Any other gap stops Save, and the keyboard keeps what it was last given.
+  let clears: Bool
 
   private var saved: [Options] {
     options.keyboardCandidates.filter { candidate in
@@ -1036,7 +1076,12 @@ private struct KeyboardModelsPage: View {
       Section {
         Text(included)
         if let warning {
-          Attention(text: warning + ". Saving like this leaves the keyboard with no models.")
+          Attention(
+            text: warning
+              + (clears
+                ? ". Saving like this leaves the keyboard with no models."
+                : ". Settings can’t be saved until this is fixed, so the keyboard keeps the models it has now."
+              ))
         }
       } header: {
         Text("Current speech provider")
@@ -1056,7 +1101,9 @@ private struct KeyboardModelsPage: View {
           Text(
             (warning == nil
               ? "When you save, each switch that is on shares that provider’s saved key with the keyboard through Keychain."
-              : "Saving without a usable speech model leaves the keyboard with no models, including the ones below. Once it is set up, saving shares each enabled provider’s saved key with the keyboard through Keychain.")
+              : clears
+                ? "Saving without a usable speech model leaves the keyboard with no models, including the ones below. Once it is set up, saving shares each enabled provider’s saved key with the keyboard through Keychain."
+                : "Settings can’t be saved until the speech model is complete. After that, saving shares each enabled provider’s saved key with the keyboard through Keychain.")
               + " Only the provider selected on the keyboard receives your recording."
           )
           .font(.footnote).foregroundStyle(.secondary)
@@ -1248,11 +1295,16 @@ struct TextModelPicker: View {
   @State private var manual = false
   @State private var showAll = false
   @State private var refresh = 0
+  /// The provider answered with an empty list. There is nothing to pick from, so the field
+  /// stays, with a note that says why.
+  @State private var empty = false
   private static let other = "\u{1}other"
 
-  private var loadID: String {
-    "\(options.editor.rawValue)|\(options.editor == .compatible ? options.base : "")|\(refresh)"
+  /// The provider and address a loaded list belongs to.
+  private var source: String {
+    "\(options.editor.rawValue)|\(options.editor == .compatible ? options.base : "")"
   }
+  private var loadID: String { "\(source)|\(refresh)" }
   private var choices: [String] {
     guard let catalog else { return [] }
     var list = showAll ? catalog.all : catalog.preferred
@@ -1277,7 +1329,9 @@ struct TextModelPicker: View {
         .accessibilityIdentifier("textModelPicker")
         // A saved ID stays selectable even when the provider's list does not have it. The
         // note is a line of its own because a suffix in the picker is cut off at large sizes.
-        if let catalog, !manual, !model.isBlank, !catalog.all.contains(model) {
+        if let catalog, !manual, !model.isBlank,
+          !catalog.all.contains(model.trimmingCharacters(in: .whitespacesAndNewlines))
+        {
           Text("This model ID isn’t in the provider’s catalog.")
             .font(.footnote).foregroundStyle(.secondary)
         }
@@ -1305,21 +1359,26 @@ struct TextModelPicker: View {
         Text(
           needsEndpoint
             ? "Enter a valid HTTPS endpoint above to add its API key. You can also type a model ID."
-            : hasKey
-              ? "Tap Load models to browse your provider’s catalog, or type a model ID."
-              : "Add the key to browse your provider’s catalog. You can also type a model ID."
+            : !hasKey
+              ? "Add the key to browse your provider’s catalog. You can also type a model ID."
+              : empty
+                ? "The provider returned no models. Type a model ID."
+                : "Tap Load models to browse your provider’s catalog, or type a model ID."
         )
         .font(.footnote).foregroundStyle(.secondary)
-      } else if let catalog, !loading {
-        Text(
-          catalog.all.isEmpty
-            ? "The provider returned no models. Type a model ID."
-            : "The list is your provider’s catalog. Access and suitability for text can vary."
-        )
-        .font(.footnote).foregroundStyle(.secondary)
+      } else if catalog != nil, !loading {
+        Text("The list is your provider’s catalog. Access and suitability for text can vary.")
+          .font(.footnote).foregroundStyle(.secondary)
       }
     }
     .task(id: loadID) { await load() }
+    .onChange(of: source) {
+      // A list from another provider or address says nothing about this one.
+      catalog = nil
+      manual = false
+      showAll = false
+      empty = false
+    }
     .onChange(of: hasKey) {
       // A list fetched with a key that is gone no longer describes what can be used.
       guard !hasKey else { return }
@@ -1327,11 +1386,13 @@ struct TextModelPicker: View {
       manual = false
       showAll = false
       problem = nil
+      empty = false
     }
   }
 
   private func load() async {
     problem = nil
+    empty = false
     guard let secret = try? key(), !secret.isEmpty else {
       catalog = nil
       return
@@ -1342,6 +1403,7 @@ struct TextModelPicker: View {
       let loaded = try await Client.textCatalog(options, key: secret)
       guard !Task.isCancelled else { return }
       catalog = loaded.all.isEmpty ? nil : loaded
+      empty = loaded.all.isEmpty
       manual = false
     } catch is CancellationError {
       return
@@ -1443,6 +1505,11 @@ private struct Catalog: View {
         defer { loading = false }
         do {
           let secret = options.route.provider == "Deepgram" ? "" : try key()
+          // Also reached from first-run setup, where the key field is behind this sheet.
+          guard options.route.provider == "Deepgram" || !secret.isBlank else {
+            problem = "Enter your API key first, then discover models."
+            return
+          }
           results = try await Client.catalog(options, key: secret)
         } catch {
           problem =
