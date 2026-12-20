@@ -98,7 +98,7 @@ struct YapperlyApp: App {
 
 #if os(macOS)
   private extension Options {
-    var menuTitle: String { route.dictationTitle + "  —  " + model }
+    var menuTitle: String { route.dictationTitle + "  —  " + modelTitle }
   }
 
   struct MenuControls: View {

@@ -17,13 +17,13 @@ import Testing
   #expect(options.localModel == nil)
   #expect(options.usesAppleSpeech)
   #expect(options.segmentSeconds == 45)
-  #expect(options.dictationTitle == "On-device")
+  #expect(options.modelTitle == "apple-speech")
 
   options.model = "klang-pianissimo-no"
   #expect(options.localModel?.id == "klang-pianissimo-no")
   #expect(!options.usesAppleSpeech)
   #expect(options.segmentSeconds == 300)
-  #expect(options.dictationTitle == "On-device · Pianissimo Norwegian")
+  #expect(options.modelTitle == "Pianissimo Norwegian")
   try options.validate()
 }
 
@@ -108,4 +108,11 @@ import Testing
   #expect(options.speechHintSupport == "A downloaded model does not use dictionary terms as hints.")
   options.route = .batch
   #expect(options.speechHintSupport == Route.batch.speechHintSupport)
+}
+
+@Test func cloudModelTitleIsItsIdentifier() {
+  var options = Options()
+  options.route = .batch
+  options.model = "gemini-transcribe-1"
+  #expect(options.modelTitle == "gemini-transcribe-1")
 }

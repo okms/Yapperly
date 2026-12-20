@@ -1789,7 +1789,7 @@
         modelLabel.isHidden = currentPhase == .idle
         if currentPhase != .idle {
           badgeLabel.stringValue = recorder.options.route.dictationTitle
-          modelLabel.stringValue = recorder.options.model
+          modelLabel.stringValue = recorder.options.modelTitle
         }
         var available = contentWidth - 30 - 10
         if showsTranslate, let tw = translateWidthConstraint?.constant { available -= tw + 6 }

@@ -7,11 +7,8 @@ extension Options {
   }
   /// True when the on-device route uses Apple's recognizer rather than a downloaded model.
   public var usesAppleSpeech: Bool { route == .apple && localModel == nil }
-  /// Menu title for the selected speech route: the route's `dictationTitle`, with the model title appended for a downloaded model, e.g. "On-device · Pianissimo Norwegian".
-  public var dictationTitle: String {
-    guard let localModel else { return route.dictationTitle }
-    return route.dictationTitle + " · " + localModel.title
-  }
+  /// The model as menus and the dictation panel name it: a downloaded model's title, otherwise the model id.
+  public var modelTitle: String { localModel?.title ?? model }
   /// Longest stretch of audio, in seconds, sent to the recognizer in one request after recording: 45 for Apple Speech, 300 otherwise.
   public var segmentSeconds: Int { usesAppleSpeech ? 45 : 300 }
   /// A sentence for settings when a downloaded model is selected and it covers none of `languageChoices`, e.g. "Pianissimo Danish does not cover Norwegian Bokmål or English." Nil otherwise, and nil when `languageChoices` is empty (Auto).
