@@ -207,3 +207,19 @@ func saveWithMetadataAndUpdateTextPersistsFields() throws {
   #expect(stats.currentStreakDays == 2)
   #expect(stats.totalTakes == 4)
 }
+
+@Test func streakCrossesDaylightSavingTransition() throws {
+  // Europe/Oslo springs forward on 2026-03-29; verify consecutive days across the boundary.
+  var oslo = Calendar(identifier: .gregorian)
+  oslo.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+  let d1 = try #require(oslo.date(from: DateComponents(year: 2026, month: 3, day: 28, hour: 15)))
+  let d2 = try #require(oslo.date(from: DateComponents(year: 2026, month: 3, day: 29, hour: 15)))
+  let d3 = try #require(oslo.date(from: DateComponents(year: 2026, month: 3, day: 30, hour: 15)))
+  let takes = [
+    Take(id: UUID(), date: d3, text: "one two", hasAudio: false),
+    Take(id: UUID(), date: d2, text: "one two", hasAudio: false),
+    Take(id: UUID(), date: d1, text: "one two", hasAudio: false),
+  ]
+  let stats = DictationStats.compute(from: takes, now: d3, calendar: oslo)
+  #expect(stats.currentStreakDays == 3)
+}

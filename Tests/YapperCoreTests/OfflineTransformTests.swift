@@ -58,6 +58,7 @@ import Testing
         #expect(OfflineTransform.apply("Wrong thing scratch that hello period world", config: config) == "Hello. World")
         #expect(OfflineTransform.apply("first new line bullet point apple", config: config) == "First\n- Apple")
         #expect(OfflineTransform.apply("That's what I mean. Meet at three, I mean four.", config: config) == "That's what I mean. Meet at four.")
+        #expect(OfflineTransform.apply("That's what I mean\nNext line.", config: config) == "That's what I mean\nNext line.")
         #expect(OfflineTransform.apply("iPhone is ready", config: config) == "iPhone is ready")
         #expect(OfflineTransform.apply("  - indented item", config: config) == "  - Indented item")
     }

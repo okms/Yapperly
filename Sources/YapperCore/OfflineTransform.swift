@@ -101,13 +101,17 @@ public enum OfflineTransform: Sendable {
         return nil
     }
 
-    /// Steps backward past whitespace and a single immediately-preceding separator (`,`, `.`, `;`, `—`)
+    private static func isHorizontalWhitespace(_ c: Character) -> Bool {
+        c.isWhitespace && !c.isNewline
+    }
+
+    /// Steps backward past whitespace and a single immediately-preceding separator (`,`, `.`, `?`, `!`, `;`, `—`)
     /// so markers like `Wrong thing, scratch that` or `Bob. Actually make that Alice` target the preceding clause.
     private static func clauseEndBeforeMarker(_ text: String, _ markerStart: String.Index) -> String.Index {
         var i = markerStart
         while i > text.startIndex {
             let prev = text.index(before: i)
-            if text[prev].isWhitespace && text[prev] != "\n" { i = prev } else { break }
+            if isHorizontalWhitespace(text[prev]) { i = prev } else { break }
         }
         if i > text.startIndex {
             let prev = text.index(before: i)
@@ -116,7 +120,7 @@ public enum OfflineTransform: Sendable {
                 i = prev
                 while i > text.startIndex {
                     let p = text.index(before: i)
-                    if text[p].isWhitespace && text[p] != "\n" { i = p } else { break }
+                    if isHorizontalWhitespace(text[p]) { i = p } else { break }
                 }
             }
         }
@@ -158,8 +162,8 @@ public enum OfflineTransform: Sendable {
                 if replStart < text.endIndex, text[replStart] == "," {
                     replStart = text.index(after: replStart)
                 }
-                guard replStart < text.endIndex, text[replStart].isWhitespace else { continue }
-                while replStart < text.endIndex, text[replStart].isWhitespace { replStart = text.index(after: replStart) }
+                guard replStart < text.endIndex, isHorizontalWhitespace(text[replStart]) else { continue }
+                while replStart < text.endIndex, isHorizontalWhitespace(text[replStart]) { replStart = text.index(after: replStart) }
                 var replEnd = replStart
                 while replEnd < text.endIndex {
                     let c = text[replEnd]
@@ -277,10 +281,10 @@ public enum OfflineTransform: Sendable {
                     var checkStart = range.lowerBound
                     while checkStart > text.startIndex {
                         let prev = text.index(before: checkStart)
-                        if text[prev].isWhitespace && text[prev] != "\n" { checkStart = prev } else { break }
+                        if isHorizontalWhitespace(text[prev]) { checkStart = prev } else { break }
                     }
                     let before = checkStart > text.startIndex ? text[text.index(before: checkStart)] : nil
-                    if checkStart == text.startIndex || before == "\n" {
+                    if checkStart == text.startIndex || before?.isNewline == true {
                         replacement = "- "; deleteBeforeSpace = true
                     } else {
                         replacement = "\n- "; deleteBeforeSpace = true
@@ -300,12 +304,12 @@ public enum OfflineTransform: Sendable {
                 if deleteBeforeSpace {
                     while start > text.startIndex {
                         let prev = text.index(before: start)
-                        if text[prev].isWhitespace && text[prev] != "\n" { start = prev } else { break }
+                        if isHorizontalWhitespace(text[prev]) { start = prev } else { break }
                     }
                 }
                 var end = range.upperBound
                 if deleteAfterSpace {
-                    while end < text.endIndex, text[end].isWhitespace, text[end] != "\n" { end = text.index(after: end) }
+                    while end < text.endIndex, isHorizontalWhitespace(text[end]) { end = text.index(after: end) }
                 }
                 let startOffset = text.distance(from: text.startIndex, to: start)
                 text.replaceSubrange(start..<end, with: replacement)
