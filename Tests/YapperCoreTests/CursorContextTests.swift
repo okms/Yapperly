@@ -234,7 +234,7 @@ import Testing
   let geminiNoCtx = try Wire.setup("gemini-transcribe-live-1", languages: ["en-US"])
   #expect(!geminiNoCtx.contains("customVocabulary"))
   let geminiWithCtx = try Wire.setup(
-    "gemini-transcribe-live-1", languages: ["en-US"], customVocabulary: ctx.keyterms())
+    "gemini-transcribe-live-1", languages: ["en-US"], vocabulary: ctx.keyterms())
   #expect(geminiWithCtx.contains("customVocabulary"))
   #expect(geminiWithCtx.contains("YapperCore"))
 

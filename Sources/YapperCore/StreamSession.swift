@@ -66,9 +66,9 @@ public actor StreamSession {
   ) async throws {
     guard options.route == .live else { throw Problem("Select a Live route.") }
     let activeContext = options.cursorContext ? context : nil
-    let vocabulary = CursorContext.speechKeyterms(for: activeContext)
     let setup = try Wire.setup(
-      options.model, languages: options.languageChoices, customVocabulary: vocabulary)
+      options.model, languages: options.languageChoices,
+      vocabulary: Wire.hintTerms(options.vocabularyHints, activeContext))
     guard phase == .new else { throw Problem("Create a new Live session.") }
     phase = .connecting
     let deadline = Task { [channel] in

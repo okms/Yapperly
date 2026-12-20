@@ -256,20 +256,26 @@ public struct KeyboardTranslator: Codable, Sendable, Equatable {
 public struct KeyboardProvider: Codable, Sendable, Equatable {
   public let options: Options
   public let key: String
+  private var storedRules: String?
+  public var rules: String { storedRules ?? "" }
   public var requiresSpeechAssets: Bool { options.route.isLocal }
 
-  public init(_ settings: Options, key: String) throws {
+  public init(_ settings: Options, key: String, rules: String = "") throws {
     var speech = Options()
     speech.route = settings.route
     speech.model = settings.model
     speech.languageChoices = settings.languageChoices
     speech.cursorContext = settings.cursorContext
     speech.voiceIsolation = settings.voiceIsolation
+    speech.vocabularyHints = settings.vocabularyHints
+    speech.speechPrompt = settings.speechPrompt
     if speech.route == .compatible { speech.base = try settings.compatibleAccount }
     try speech.validate()
     self.key = speech.route.isLocal ? "" : key.trimmingCharacters(in: .whitespacesAndNewlines)
     guard speech.route.isLocal || !self.key.isEmpty else { throw KeyboardNotice.setup }
     options = speech
+    let trimmedRules = rules.trimmingCharacters(in: .whitespacesAndNewlines)
+    storedRules = trimmedRules.isEmpty ? nil : rules
   }
 
   public func stream(

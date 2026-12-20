@@ -113,7 +113,7 @@ actor OtherLive: LiveTransport {
       let activeContext = options.cursorContext ? context : nil
       let request = try Self.request(
         provider: selected, key: key, model: model, languages: options.languageChoices,
-        context: activeContext)
+        context: activeContext, vocabulary: options.vocabularyHints)
       let task = Client.session.webSocketTask(with: request)
       connection = OtherSocket(task)
     }
@@ -305,10 +305,10 @@ actor OtherLive: LiveTransport {
 
   static func request(
     provider: Provider, key: String, model: String, languages: [String],
-    context: CursorContext? = nil
+    context: CursorContext? = nil, vocabulary: [String] = []
   ) throws -> URLRequest {
     var components: URLComponents
-    let keyterms = context?.keyterms() ?? []
+    let terms = Wire.hintTerms(vocabulary, context)
     switch provider {
     case .xai:
       components = URLComponents(string: "wss://api.x.ai/v1/stt")!
@@ -322,7 +322,8 @@ actor OtherLive: LiveTransport {
       if languages.count == 1, let code = languages[0].split(separator: "-").first {
         components.queryItems?.append(URLQueryItem(name: "language", value: String(code)))
       }
-      components.queryItems?.append(contentsOf: keyterms.map { URLQueryItem(name: "keyterm", value: $0) })
+      components.queryItems?.append(
+        contentsOf: Wire.xaiKeyterms(terms).map { URLQueryItem(name: "keyterm", value: $0) })
     case .deepgram:
       components = URLComponents(string: "wss://api.deepgram.com/v1/listen")!
       components.queryItems = [
@@ -336,9 +337,8 @@ actor OtherLive: LiveTransport {
         URLQueryItem(name: "smart_format", value: "true"),
       ]
       components.queryItems?.append(contentsOf: Wire.deepgramLanguages(model: model, languages: languages))
-      if Wire.supportsDeepgramKeyterms(model: model) {
-        components.queryItems?.append(contentsOf: keyterms.map { URLQueryItem(name: "keyterm", value: $0) })
-      }
+      components.queryItems?.append(
+        contentsOf: Wire.deepgramVocabulary(model: model, vocabulary: vocabulary, context: context))
     }
     guard let url = components.url else {
       throw Problem("Could not create the provider connection.")

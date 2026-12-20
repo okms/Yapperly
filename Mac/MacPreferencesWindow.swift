@@ -14,6 +14,9 @@
   {
     private let recorder: Recorder
     private var options: Options
+    private var style: StudioStyle
+    private var activeSpeechModelForHint: String
+    private var activeCleanupModelForHint: String
     private var keys: [String: String] = [:]
     private var stored: Set<String> = []
     private var shortcutKey: DictationKey
@@ -77,6 +80,11 @@
     private let modelRow = NSStackView()
     private let modelField = NSTextField()
     private let browseButton = NSButton(title: "Browse models", target: nil, action: nil)
+    private let speechHintContainer = NSStackView()
+    private let speechHintScroll: NSScrollView
+    private let speechHintView: NSTextView
+    private let speechHintSupportLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
     private let disclosureLabel = makeMacLabel(
       "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
 
@@ -97,6 +105,8 @@
     private let textModelField = NSTextField()
     private let instructionScroll: NSScrollView
     private let instructionView: NSTextView
+    private let cleanupModelHintScroll: NSScrollView
+    private let cleanupModelHintView: NSTextView
 
     // Cursor context controls
     private let contextCheck = NSButton(
@@ -128,6 +138,9 @@
     init(recorder: Recorder) {
       self.recorder = recorder
       self.options = recorder.options
+      self.style = recorder.style
+      self.activeSpeechModelForHint = recorder.options.model
+      self.activeCleanupModelForHint = recorder.options.textModel
       self.shortcutKey =
         DictationKey(rawValue: UserDefaults.standard.string(forKey: "dictationKey") ?? "")
         ?? .command
@@ -141,7 +154,9 @@
       self.launchAtLogin = MacAccess.launchAtLogin
       self.meetingMode = MacMeetingSession.mode
       self.meetingSummary = UserDefaults.standard.bool(forKey: MacMeetingSession.summaryKey)
+      (speechHintScroll, speechHintView) = makeLeanTextView(font: .systemFont(ofSize: 12))
       (instructionScroll, instructionView) = makeLeanTextView(font: .systemFont(ofSize: 12))
+      (cleanupModelHintScroll, cleanupModelHintView) = makeLeanTextView(font: .systemFont(ofSize: 12))
 
       let sheet = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 530, height: 640),
@@ -285,6 +300,23 @@
       modelRow.addArrangedSubview(browseButton)
       stack.addArrangedSubview(modelRow)
       modelRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+      speechHintContainer.orientation = .vertical
+      speechHintContainer.alignment = .leading
+      speechHintContainer.spacing = 4
+      speechHintContainer.translatesAutoresizingMaskIntoConstraints = false
+      speechHintContainer.addArrangedSubview(
+        makeMacLabel("Model-specific speech hint (optional)", font: .systemFont(ofSize: 12)))
+      speechHintView.string = style.modelInstruction(for: options.model, role: .speech) ?? ""
+      speechHintContainer.addArrangedSubview(speechHintScroll)
+      NSLayoutConstraint.activate([
+        speechHintScroll.heightAnchor.constraint(equalToConstant: 56),
+        speechHintScroll.widthAnchor.constraint(equalTo: speechHintContainer.widthAnchor),
+      ])
+      stack.addArrangedSubview(speechHintContainer)
+      speechHintContainer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+      stack.addArrangedSubview(speechHintSupportLabel)
       stack.addArrangedSubview(disclosureLabel)
 
       isolationCheck.target = self
@@ -351,6 +383,16 @@
       NSLayoutConstraint.activate([
         instructionScroll.heightAnchor.constraint(equalToConstant: 80),
         instructionScroll.widthAnchor.constraint(equalTo: polishContainer.widthAnchor),
+      ])
+
+      polishContainer.addArrangedSubview(
+        makeMacLabel("Model-specific cleanup guidance (optional)", font: .systemFont(ofSize: 12)))
+      cleanupModelHintView.string =
+        style.modelInstruction(for: options.textModel, role: .cleanup) ?? ""
+      polishContainer.addArrangedSubview(cleanupModelHintScroll)
+      NSLayoutConstraint.activate([
+        cleanupModelHintScroll.heightAnchor.constraint(equalToConstant: 56),
+        cleanupModelHintScroll.widthAnchor.constraint(equalTo: polishContainer.widthAnchor),
       ])
 
       let resetBtn = NSButton(
@@ -603,6 +645,14 @@
       localVoiceNote.isHidden = !options.route.isLocal
       modelRow.isHidden = options.route.isLocal
       if modelField.stringValue != options.model { modelField.stringValue = options.model }
+      let hideSpeechHint = options.route.isLocal || !options.route.acceptsSpeechPrompt
+      if activeSpeechModelForHint != options.model || speechHintContainer.isHidden != hideSpeechHint {
+        syncModelHintViews()
+        activeSpeechModelForHint = options.model
+        speechHintView.string = style.modelInstruction(for: options.model, role: .speech) ?? ""
+      }
+      speechHintContainer.isHidden = hideSpeechHint
+      speechHintSupportLabel.stringValue = options.route.speechHintSupport
       disclosureLabel.stringValue = options.disclosure
       let contextSupport = options.route.cursorContextSupport
       contextBadgeLabel.stringValue = contextSupport.badge
@@ -614,7 +664,14 @@
       if baseField.stringValue != options.base { baseField.stringValue = options.base }
 
       polishCheck.state = options.polish ? .on : .off
-      polishContainer.isHidden = !options.polish
+      let hidePolish = !options.polish
+      if activeCleanupModelForHint != options.textModel || polishContainer.isHidden != hidePolish {
+        syncModelHintViews()
+        activeCleanupModelForHint = options.textModel
+        cleanupModelHintView.string =
+          style.modelInstruction(for: options.textModel, role: .cleanup) ?? ""
+      }
+      polishContainer.isHidden = hidePolish
       editorPopup.selectItem(at: options.editor == .google ? 0 : 1)
       if textModelField.stringValue != options.textModel {
         textModelField.stringValue = options.textModel
@@ -898,11 +955,25 @@
       hostWindow?.endSheet(sheet)
     }
 
+    private func syncModelHintViews() {
+      if !speechHintContainer.isHidden {
+        style.setModelInstruction(
+          speechHintView.string, for: activeSpeechModelForHint, role: .speech)
+      }
+      if !polishContainer.isHidden {
+        style.setModelInstruction(
+          cleanupModelHintView.string, for: activeCleanupModelForHint, role: .cleanup)
+      }
+    }
+
     @objc private func saveTapped() {
       options.instruction = instructionView.string
+      syncModelHintViews()
       do {
         if !usesOther { options.base = recorder.options.base }
         try options.validate()
+        let styleChanged = style != recorder.style
+        if styleChanged { _ = try style.validated() }
         for account in accounts {
           if let value = keys[account] {
             guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -917,6 +988,7 @@
           DictationMode(rawValue: UserDefaults.standard.string(forKey: "dictationMode") ?? "")
           ?? .both
         let oldOptions = recorder.options
+        let oldStyle = recorder.style
         let oldKeys = try Dictionary(uniqueKeysWithValues: accounts.map { ($0, try Vault.read($0)) })
         let oldLaunch = MacAccess.launchAtLogin
         let oldPaste = UserDefaults.standard.object(forKey: "pasteFallback") as? Bool
@@ -946,6 +1018,10 @@
           },
           { try self.recorder.save(oldOptions) },
         ]
+        if styleChanged {
+          operations.append { try self.recorder.saveStyle(self.style) }
+          rollback.append { try self.recorder.saveStyle(oldStyle) }
+        }
         for account in accounts {
           guard let value = keys[account], !value.isEmpty else { continue }
           let previous = oldKeys[account] ?? ""

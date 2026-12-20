@@ -112,7 +112,8 @@ public enum Client {
     let activeContext = (!check && options.cursorContext) ? context : nil
     let request = try Wire.recording(
       options.route, model: options.model, base: options.base, languages: options.languageChoices,
-      pcm: pcm, context: activeContext, smart: smart)
+      pcm: pcm, context: activeContext, smart: smart,
+      vocabulary: options.vocabularyHints, prompt: options.speechPrompt)
     let data = try await response(
       authorize(
         request, key: key, google: options.route == .batch,

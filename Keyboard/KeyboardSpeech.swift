@@ -38,11 +38,12 @@ enum KeyboardSpeech {
   }
 
   static func transcribe(
-    _ pcm: Data, locale: Locale, context: CursorContext? = nil
+    _ pcm: Data, locale: Locale, context: CursorContext? = nil, terms: [String] = []
   ) async throws -> String {
     try Task.checkCancellation()
     guard !pcm.isEmpty, pcm.count.isMultiple(of: 2) else { throw Problem("No audio captured.") }
-    let terms = CursorContext.speechKeyterms(for: context, limit: 100)
+    // Dictionary hints first, then opted-in cursor terms.
+    let hints = CursorContext.speechKeyterms(for: context, extra: terms, limit: 100)
     let module = try await select(locale: locale, allowMissing: false)
     if let speech = module as? SpeechTranscriber {
       return try await analyze(pcm, with: speech) { $0.text }
@@ -50,7 +51,7 @@ enum KeyboardSpeech {
     guard let dictation = module as? DictationTranscriber else {
       throw Problem("On-device dictation is unavailable.")
     }
-    return try await analyze(pcm, with: dictation, contextualStrings: terms) { $0.text }
+    return try await analyze(pcm, with: dictation, contextualStrings: hints) { $0.text }
   }
 
   private static func analyze<M: SpeechModule>(

@@ -1085,9 +1085,10 @@ import YapperCore
       let context = takeContext
       let local = provider.requiresSpeechAssets
       let locale = Self.locale(provider)
+      let hints = provider.options.vocabularyHints
       // The audio stays in this closure, in memory, so an interrupted request can run again.
       let run: @Sendable () async throws -> String = {
-        if local { return try await KeyboardSpeech.transcribe(pcm, locale: locale, context: context) }
+        if local { return try await KeyboardSpeech.transcribe(pcm, locale: locale, context: context, terms: hints) }
         return try await provider.batch(pcm, trimSilence: false, context: context)
       }
       transcribe = run
@@ -1151,6 +1152,7 @@ import YapperCore
       refresh()
       return
     }
+    let rulesSource = provider?.rules ?? ""
     batchFilter = PauseFilter()
     takeContext = nil
     provider = nil
@@ -1160,8 +1162,16 @@ import YapperCore
     self.spoken = nil
     liveText = ""
     Bridge.keyboardNotice = nil
+    let finalText: String
+    if !rulesSource.isEmpty, let applied = try? WritingRules(rulesSource).apply(result),
+      !applied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    {
+      finalText = applied
+    } else {
+      finalText = result
+    }
     let before = textDocumentProxy.documentContextBeforeInput
-    let inserted = KeyboardText.dictation(result, before: before)
+    let inserted = KeyboardText.dictation(finalText, before: before)
     textDocumentProxy.insertText(inserted)
     if let spoken, let target {
       revert = KeyboardRevert(

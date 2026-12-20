@@ -201,14 +201,54 @@ import YapperCore
             }
           }
           Section("Word replacements") {
-            Text("One phrase = replacement per line. Applied locally after cleanup, ignoring case.")
-              .font(.footnote).foregroundStyle(.secondary)
+            Text(
+              "One phrase = replacement per line. Applied locally after cleanup, ignoring case. Concise targets also act as spelling hints."
+            )
+            .font(.footnote).foregroundStyle(.secondary)
             TextEditor(text: $style.rules).frame(minHeight: 80)
           }
-          Section("On-device dictionary") {
-            Text("One name or term per line. Apple Speech uses the first 100 as hints.").font(
-              .footnote)
+          Section("Vocabulary dictionary") {
+            Text(
+              "One name, product or term per line. Sent as spelling hints to supported speech providers and to cleanup when enabled. Apple Speech uses the first 100 on this device."
+            )
+            .font(.footnote).foregroundStyle(.secondary)
             TextEditor(text: $style.vocabulary).frame(minHeight: 80)
+          }
+          Section("Model instructions") {
+            Text(
+              "Optional guidance for a specific speech model (OpenAI and compatible endpoints) or cleanup model (when cleanup is enabled in Settings). Never enables cleanup on its own."
+            )
+            .font(.footnote).foregroundStyle(.secondary)
+            ForEach($style.modelInstructions) { $entry in
+              DisclosureGroup(
+                entry.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  ? "\(entry.role.label) model"
+                  : "\(entry.role.label): \(entry.model)"
+              ) {
+                Picker("Role", selection: $entry.role) {
+                  ForEach(ModelInstruction.Role.allCases, id: \.self) { role in
+                    Text(role.label).tag(role)
+                  }
+                }
+                TextField("Model ID", text: $entry.model)
+                  .autocorrectionDisabled()
+                  .textInputAutocapitalization(.never)
+                TextField("Custom instructions", text: $entry.instruction, axis: .vertical)
+                  .lineLimit(2...6)
+                Button("Remove", role: .destructive) {
+                  let id = entry.id
+                  style.modelInstructions.removeAll { $0.id == id }
+                }
+              }
+            }
+            Button("Add model instruction") {
+              let defaultRole: ModelInstruction.Role =
+                recorder.options.route.acceptsSpeechPrompt ? .speech : .cleanup
+              let defaultModel =
+                defaultRole == .speech ? recorder.options.model : recorder.options.textModel
+              style.modelInstructions.append(
+                ModelInstruction(role: defaultRole, model: defaultModel, instruction: ""))
+            }
           }
           if !message.isEmpty { Text(message).foregroundStyle(.orange) }
         }

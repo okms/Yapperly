@@ -351,8 +351,8 @@ struct Preferences: View {
     let change = " Change the preset under Writing presets and dictionary on the main screen."
     if preset.instruction.isEmpty {
       return "While the " + preset.name
-        + " writing preset is active, your transcript isn’t sent to the text model for cleanup. Word replacements still apply in the app."
-        + change + " Direct keyboard dictation skips cleanup and word replacements."
+        + " writing preset is active, your transcript isn’t sent to the text model for cleanup. Word replacements still apply."
+        + change + keyboard
     }
     return "Your text model edits each finished transcript with the " + preset.name
       + " writing preset’s instructions instead of these." + change + keyboard
@@ -903,8 +903,11 @@ private struct SpeechModelPage: View {
       } footer: {
         Text(
           options.route.isLocal
-            ? "On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets."
-            : options.speechDisclosure)
+            ? "On-device speech keeps audio on this device. Availability depends on the selected language and installed speech assets. "
+              + options.route.speechHintSupport
+            // The dictionary is edited under Writing presets and dictionary; its terms go
+            // to the speech provider, so the page that names the provider says so.
+            : options.speechDisclosure + " " + options.route.speechHintSupport)
       }
       ProviderAccess(
         account: account, endpoint: options.route == .compatible,

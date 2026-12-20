@@ -434,7 +434,7 @@ struct NearbyView: View {
         if let style = link.pendingStyle {
           DisclosureGroup("Review incoming writing settings") {
             VStack(alignment: .leading, spacing: 8) {
-              Text("Saving replaces the presets, vocabulary and writing rules on this device.")
+              Text("Saving replaces the presets, vocabulary, replacement rules and model instructions on this device.")
               ForEach(style.presets) { preset in
                 DisclosureGroup {
                   if !preset.bundleID.isEmpty { Text("App identifier: \(preset.bundleID)") }
@@ -448,6 +448,15 @@ struct NearbyView: View {
               }
               if !style.rules.isEmpty {
                 DisclosureGroup("Replacement rules") { Text(verbatim: style.rules) }
+              }
+              if !style.modelInstructions.isEmpty {
+                DisclosureGroup("Model instructions") {
+                  VStack(alignment: .leading, spacing: 6) {
+                    ForEach(style.modelInstructions) { entry in
+                      Text(verbatim: "\(entry.role.label) · \(entry.model): \(entry.instruction)")
+                    }
+                  }
+                }
               }
               Button("Accept and save settings") { link.acceptStyle(using: recorder) }
                 .buttonStyle(.borderedProminent)

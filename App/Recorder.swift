@@ -145,7 +145,7 @@ final class Recorder {
   private var sendAfterFinish = false
   #if os(iOS)
     var activity: String?
-    private var publishedSettings: Options?
+    private var publishedSignature: KeyboardSignature?
     @ObservationIgnored private var publishTask: Task<Void, Never>?
     @ObservationIgnored private var handoffObserver: Bridge.HandoffObserver?
     @ObservationIgnored private var lastAccessRefresh: ContinuousClock.Instant?
@@ -160,6 +160,13 @@ final class Recorder {
     cachedRulesSource = value.rules
     cachedRules = compiled
     failed = nil
+    #if os(iOS)
+      publishedSignature = nil
+      UserDefaults.standard.removeObject(forKey: "publishedKeyboardSignature")
+      if #available(iOS 26.0, *) {
+        syncKeyboardProfiles(hasKey: consent.hasKey)
+      }
+    #endif
   }
 
   var options: Options {
@@ -258,8 +265,11 @@ final class Recorder {
       let writingRules: String
       // Nil while on, so the default signature matches the one saved before the option existed.
       let plainMicrophone: Bool?
+      let vocabulary: String
+      let rules: String
+      let speechInstructions: [ModelInstruction]
 
-      init(_ options: Options) {
+      init(_ options: Options, style: StudioStyle) {
         plainMicrophone = options.voiceIsolation ? nil : true
         route = options.route
         model = options.model
@@ -272,6 +282,9 @@ final class Recorder {
         textModel = options.translate ? options.textModel : ""
         textBase = options.translate && options.editor == .compatible ? options.base : ""
         writingRules = options.translate ? options.writingRules : ""
+        vocabulary = style.vocabulary
+        rules = style.rules
+        speechInstructions = style.modelInstructions.filter { $0.role == .speech }
       }
     }
 
@@ -280,7 +293,7 @@ final class Recorder {
       if !hasKey {
         publishTask?.cancel()
         publishTask = nil
-        publishedSettings = nil
+        publishedSignature = nil
         UserDefaults.standard.removeObject(forKey: "publishedKeyboardSignature")
         if Bridge.hasPublishedKeyboard {
           do { try Bridge.clearProvider() }
@@ -288,10 +301,9 @@ final class Recorder {
         }
         return
       }
-      let sigValue = KeyboardSignature(options)
-      if let publishedSettings, KeyboardSignature(publishedSettings) == sigValue,
-        Bridge.hasPublishedKeyboard
-      {
+      let styleSnapshot = style
+      let sigValue = KeyboardSignature(options, style: styleSnapshot)
+      if publishedSignature == sigValue, Bridge.hasPublishedKeyboard {
         return
       }
       let snapshot = options
@@ -300,19 +312,21 @@ final class Recorder {
         Bridge.hasPublishedKeyboard,
         UserDefaults.standard.data(forKey: "publishedKeyboardSignature") == signature
       {
-        publishedSettings = snapshot
+        publishedSignature = sigValue
         return
       }
       publishTask?.cancel()
       publishTask = Task.detached(priority: .utility) { [weak self] in
         do {
-          let profiles = try snapshot.keyboardProfiles(key: Vault.read)
+          let profiles = try snapshot.keyboardProfiles(style: styleSnapshot, key: Vault.read)
           let translator = snapshot.keyboardTranslator(key: Vault.read)
           try Task.checkCancellation()
           try Bridge.publish(profiles, translator: translator)
           await MainActor.run {
-            guard let self, KeyboardSignature(self.options) == sigValue else { return }
-            self.publishedSettings = snapshot
+            guard let self, KeyboardSignature(self.options, style: self.style) == sigValue else {
+              return
+            }
+            self.publishedSignature = sigValue
             if let signature {
               UserDefaults.standard.set(signature, forKey: "publishedKeyboardSignature")
             }
@@ -323,7 +337,7 @@ final class Recorder {
           try? Bridge.clearProvider()
           await MainActor.run {
             guard let self else { return }
-            self.publishedSettings = nil
+            self.publishedSignature = nil
             UserDefaults.standard.removeObject(forKey: "publishedKeyboardSignature")
             self.notice = "Keyboard setup unavailable. Unlock your phone and reopen Yapperly."
           }
@@ -444,7 +458,7 @@ final class Recorder {
     if value != options {
       failed = nil
       #if os(iOS)
-        publishedSettings = nil
+        publishedSignature = nil
         UserDefaults.standard.removeObject(forKey: "publishedKeyboardSignature")
       #endif
     }
@@ -727,10 +741,7 @@ final class Recorder {
         Task { await closing.close() }
       } else {
         let terms = config.route.isLocal
-          ? CursorContext.speechKeyterms(
-            for: activeContext,
-            extra: style.vocabulary.split(whereSeparator: \.isNewline).map(String.init),
-            limit: 100)
+          ? CursorContext.speechKeyterms(for: activeContext, extra: config.vocabularyHints, limit: 100)
           : []
         let ranges = AudioSegments.ranges(in: upload, seconds: config.route.isLocal ? 45 : 300)
         guard !ranges.isEmpty else { throw Problem("No audio captured.") }

@@ -24,14 +24,11 @@ public enum Wire {
     try setup(model, languages: language.isEmpty ? [] : [language])
   }
 
-  static func setup(
-    _ model: String, languages: [String], customVocabulary: [String] = []
-  ) throws -> String {
+  static func setup(_ model: String, languages: [String], vocabulary: [String] = []) throws -> String {
     let id = try Route.live.resolve(model)
     var settings: Object = ["mode": "SMART", "languageCodes": languages]
-    if !customVocabulary.isEmpty {
-      settings["customVocabulary"] = customVocabulary
-    }
+    let terms = geminiVocabulary(vocabulary)
+    if !terms.isEmpty { settings["customVocabulary"] = terms }
     return try json([
       "setup": [
         "model": "models/" + id, "generationConfig": ["responseModalities": ["TEXT"]],
@@ -196,16 +193,127 @@ public enum Wire {
     model == "nova-3" || model == "nova-3-general"
   }
 
+  static func cleanedVocabulary(_ terms: [String]) -> [String] {
+    var seen = Set<String>()
+    var result: [String] = []
+    for raw in terms {
+      let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !term.isEmpty else { continue }
+      if seen.insert(term.lowercased()).inserted { result.append(term) }
+    }
+    return result
+  }
+
+  static func geminiVocabulary(_ terms: [String]) -> [String] {
+    Array(cleanedVocabulary(terms).prefix(1000))
+  }
+
+  static func xaiKeyterms(_ terms: [String]) -> [String] {
+    var result: [String] = []
+    var totalChars = 0
+    for term in cleanedVocabulary(terms) {
+      guard result.count < 100 else { break }
+      guard term.count <= 50 else { continue }
+      guard totalChars + term.count <= 2500 else { break }
+      result.append(term)
+      totalChars += term.count
+    }
+    return result
+  }
+
+  /// User vocabulary first, then opted-in cursor terms, without duplicates.
+  static func hintTerms(_ vocabulary: [String], _ context: CursorContext?) -> [String] {
+    cleanedVocabulary(vocabulary + CursorContext.speechKeyterms(for: context))
+  }
+
+  /// Keyterms where the model takes them, with cursor terms added there only. Older models
+  /// take single-word `keywords` from the vocabulary and never see cursor terms.
+  static func deepgramVocabulary(
+    model: String, vocabulary: [String], context: CursorContext?
+  ) -> [URLQueryItem] {
+    deepgramVocabulary(
+      model: model,
+      terms: supportsDeepgramKeyterms(model: model) ? hintTerms(vocabulary, context) : vocabulary)
+  }
+
+  static func deepgramVocabulary(model: String, terms: [String]) -> [URLQueryItem] {
+    let lower = model.lowercased()
+    let cleaned = cleanedVocabulary(terms)
+    guard !cleaned.isEmpty else { return [] }
+    if supportsDeepgramKeyterms(model: model) {
+      var items: [URLQueryItem] = []
+      var estimatedTokens = 0
+      var totalChars = 0
+      for term in cleaned {
+        guard items.count < 100 else { break }
+        let tokens = term.split(whereSeparator: \.isWhitespace).reduce(0) {
+          $0 + max(1, ($1.count + 2) / 3)
+        }
+        guard estimatedTokens + tokens <= 400, totalChars + term.count <= 1500 else { break }
+        items.append(URLQueryItem(name: "keyterm", value: term))
+        estimatedTokens += tokens
+        totalChars += term.count
+      }
+      return items
+    }
+    // Other Nova-3 variants take neither parameter.
+    if !lower.hasPrefix("nova-3"),
+      lower.hasPrefix("nova") || lower.hasPrefix("enhanced") || lower.hasPrefix("base")
+    {
+      var items: [URLQueryItem] = []
+      var totalChars = 0
+      for term in cleaned {
+        guard items.count < 100 else { break }
+        guard !term.contains(where: { $0.isWhitespace || $0 == ":" }) else { continue }
+        guard totalChars + term.count <= 1500 else { break }
+        items.append(URLQueryItem(name: "keywords", value: term))
+        totalChars += term.count
+      }
+      return items
+    }
+    return []
+  }
+
+  /// Combines optional speech instructions and dictionary hints within model-safe bounds.
+  public static func speechPrompt(model: String, prompt: String, vocabulary: [String]) -> String {
+    let lower = model.lowercased()
+    guard !lower.contains("diarize") else { return "" }
+    let budget = lower.contains("whisper") ? 800 : 1600
+    let base = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    let terms = cleanedVocabulary(vocabulary)
+    if base.isEmpty {
+      return StudioStyle.joinTerms(terms, limit: 200, maxCharacters: budget)
+    }
+    let clippedBase = base.count <= budget ? base : String(base.prefix(budget))
+    guard !terms.isEmpty else { return clippedBase }
+    let prefix = "\nVocabulary: "
+    let remaining = budget - clippedBase.count - prefix.count
+    guard remaining > 0 else { return clippedBase }
+    let packed = StudioStyle.joinTerms(terms, limit: 200, maxCharacters: remaining)
+    guard !packed.isEmpty else { return clippedBase }
+    return clippedBase + prefix + packed
+  }
+
+  /// Speech instructions and dictionary hints, then the opted-in snippet from before the
+  /// cursor. The snippet comes last because the model weighs the end of the prompt most.
+  static func speechPrompt(
+    model: String, prompt: String, vocabulary: [String], context: CursorContext?
+  ) -> String {
+    let hints = speechPrompt(model: model, prompt: prompt, vocabulary: vocabulary)
+    let snippet = context?.speechPrompt ?? ""
+    return [hints, snippet].filter { !$0.isEmpty }.joined(separator: "\n")
+  }
+
   static func recording(
     _ route: Route, model: String, base: String, languages: [String], pcm: Data,
     context: CursorContext? = nil,
     smart: Bool = true,
+    vocabulary: [String] = [], prompt: String = "",
     encode: ((Data) -> EncodedAudio?)? = nil
   ) throws -> URLRequest {
     let id = try route.resolve(model)
     guard !route.isLocal else { throw Problem("Apple speech runs on this device.") }
-    let keyterms = context?.keyterms() ?? []
-    let promptText = context?.speechPrompt ?? ""
+    let terms = hintTerms(vocabulary, context)
     switch route {
     case .apple: throw Problem("Apple speech runs on this device.")
     case .live, .openAILive, .deepgramLive, .xaiLive: throw Problem("Live requires a WebSocket.")
@@ -220,7 +328,8 @@ public enum Wire {
       // asks for. Meetings stay verbatim so spoken words are never taken as editing commands.
       var config: Object = smart ? ["mode": "smart"] : [:]
       if !languages.isEmpty { config["language_codes"] = languages }
-      if !keyterms.isEmpty { config["custom_vocabulary"] = keyterms }
+      let geminiTerms = geminiVocabulary(terms)
+      if !geminiTerms.isEmpty { config["custom_vocabulary"] = geminiTerms }
       if !config.isEmpty {
         suffix.append(contentsOf: #","generation_config":{"transcription_config":"#.utf8)
         suffix.append(
@@ -279,9 +388,7 @@ public enum Wire {
       } else {
         items.append(URLQueryItem(name: "detect_language", value: "true"))
       }
-      if supportsDeepgramKeyterms(model: id) {
-        items += keyterms.map { URLQueryItem(name: "keyterm", value: $0) }
-      }
+      items += deepgramVocabulary(model: id, vocabulary: vocabulary, context: context)
       var request = URLRequest(
         url: URL(string: "https://api.deepgram.com/v1/listen")!.appending(queryItems: items))
       request.httpMethod = "POST"
@@ -327,9 +434,10 @@ public enum Wire {
         for hint in languageHints(languages) { field("languages[]", hint) }
       }
       if route == .xaiBatch {
-        for term in keyterms { field("keyterm", term) }
-      } else if !promptText.isEmpty {
-        field("prompt", promptText)
+        for term in xaiKeyterms(terms) { field("keyterm", term) }
+      } else {
+        let combined = speechPrompt(model: id, prompt: prompt, vocabulary: vocabulary, context: context)
+        if !combined.isEmpty { field("prompt", combined) }
       }
       preamble +=
         "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n"
