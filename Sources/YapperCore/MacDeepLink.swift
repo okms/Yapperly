@@ -13,6 +13,7 @@ public enum MacDeepLink: Sendable, Equatable {
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
     guard components.scheme?.lowercased() == "yapperly" else { return nil }
     guard components.user == nil, components.password == nil,
+      components.port == nil,
       components.query == nil, components.fragment == nil
     else { return nil }
     let segments = components.path.split(separator: "/").map { $0.lowercased() }

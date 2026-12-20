@@ -90,7 +90,9 @@
     private let shortcutRehearsalStatusLabel = makeMacLabel(
       "Press your dictation shortcut once to verify it works.",
       font: .systemFont(ofSize: 12), color: .secondaryLabelColor, wrapping: true)
-    private let practiceField = NSTextField()
+    private let nextStepHintLabel = makeMacLabel(
+      "After setup, switch to any text field (such as Notes or Mail) and press your shortcut to start dictating.",
+      font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor, wrapping: true)
 
     init(recorder: Recorder) {
       self.recorder = recorder
@@ -133,6 +135,7 @@
       permissionPollTask?.cancel()
       permissionPollTask = nil
       stopMicTest()
+      AccessibilityDragHelperPanel.dismiss()
       recorder.shortcutTesting = false
       if let stateToken {
         recorder.removeStateObserver(stateToken)
@@ -519,11 +522,7 @@
       keyRow.addArrangedSubview(capBox)
       pStack.addArrangedSubview(keyRow)
       pStack.addArrangedSubview(shortcutRehearsalStatusLabel)
-
-      practiceField.placeholderString = "Click here and try dictating a quick sentence…"
-      practiceField.translatesAutoresizingMaskIntoConstraints = false
-      pStack.addArrangedSubview(practiceField)
-      practiceField.widthAnchor.constraint(equalTo: pStack.widthAnchor).isActive = true
+      pStack.addArrangedSubview(nextStepHintLabel)
 
       rehearsalStepStack.addArrangedSubview(practiceCard)
       practiceCard.widthAnchor.constraint(equalTo: rehearsalStepStack.widthAnchor).isActive = true
@@ -663,10 +662,8 @@
       guard step == .rehearsal else { return }
       if recorder.shortcutDetected {
         shortcutRehearsalStatusLabel.stringValue =
-          "Shortcut detected ✓ You’re ready to dictate anywhere."
+          "Shortcut detected ✓ Click Finish setup, then press \(MacAccess.activeKeycapLabel) in any app to dictate."
         shortcutRehearsalStatusLabel.textColor = .systemGreen
-        // Allow actual practice dictation now that shortcut rehearsal succeeded.
-        recorder.shortcutTesting = false
       } else {
         shortcutRehearsalStatusLabel.stringValue =
           "Press \(MacAccess.activeKeycapLabel) once to verify it works."
@@ -718,6 +715,9 @@
           }
           for try await _ in stream {
             if Task.isCancelled { break }
+          }
+          if !Task.isCancelled && self.micTestRunning {
+            self.stopMicTest(keepStatus: self.micTestHistory.hasObservedSignal)
           }
         } catch {
           if !Task.isCancelled {

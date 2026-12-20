@@ -49,11 +49,12 @@ import Testing
   #expect(MacDeepLink(url: URL(string: "http://yapperly/keyboard")!) == nil)
 }
 
-@Test func macDeepLinkRejectsQueryFragmentAndCredentials() {
+@Test func macDeepLinkRejectsQueryFragmentPortAndCredentials() {
   #expect(MacDeepLink(url: URL(string: "yapperly://keyboard?x=1")!) == nil)
   #expect(MacDeepLink(url: URL(string: "yapperly://record/start?mode=fast")!) == nil)
   #expect(MacDeepLink(url: URL(string: "yapperly://record/stop#top")!) == nil)
   #expect(MacDeepLink(url: URL(string: "yapperly://settings#section")!) == nil)
+  #expect(MacDeepLink(url: URL(string: "yapperly://record:8080/start")!) == nil)
   #expect(MacDeepLink(url: URL(string: "yapperly://user@keyboard")!) == nil)
   #expect(MacDeepLink(url: URL(string: "yapperly://user:pass@record/start")!) == nil)
 }

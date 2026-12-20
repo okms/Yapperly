@@ -734,8 +734,11 @@
     }
 
     @objc private func tick(_ sender: CADisplayLink) {
-      guard isAnimating, window != nil, !isHiddenOrHasHiddenAncestor else {
+      guard isAnimating, window != nil, !isHiddenOrHasHiddenAncestor,
+        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      else {
         stopLink()
+        needsDisplay = true
         return
       }
       phase += 0.14

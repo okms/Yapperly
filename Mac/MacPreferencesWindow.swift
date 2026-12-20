@@ -813,7 +813,8 @@
       }
       tapHintLabel.isHidden = shortcutMode == .push
       holdHintLabel.isHidden = shortcutMode == .toggle
-      modifierHintLabel.isHidden = shortcutKey.modifier == nil
+      modifierHintLabel.isHidden =
+        shortcutKey.modifier == nil && shortcutKey.mouseButtonNumber == nil
       sendHintLabel.isHidden = shortcutKey != .command
       translateHintLabel.isHidden = shortcutKey != .command || !options.translate
       let conflict = ShortcutConflict.detect(keyRawValue: shortcutKey.rawValue)

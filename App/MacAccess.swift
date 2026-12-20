@@ -1048,6 +1048,8 @@
         styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow],
         backing: .buffered, defer: false)
       p.title = "Enable Accessibility"
+      p.isReleasedWhenClosed = false
+      p.delegate = HelperTarget.shared
       p.level = .floating
       p.isFloatingPanel = true
       p.hidesOnDeactivate = false
@@ -1104,6 +1106,7 @@
     static func dismiss() {
       pollTask?.cancel()
       pollTask = nil
+      panel?.delegate = nil
       panel?.orderOut(nil)
       panel = nil
     }
@@ -1123,9 +1126,10 @@
     }
 
     @MainActor
-    private final class HelperTarget: NSObject {
+    private final class HelperTarget: NSObject, NSWindowDelegate {
       static let shared = HelperTarget()
       @objc func closeClicked() { AccessibilityDragHelperPanel.dismiss() }
+      func windowWillClose(_ notification: Notification) { AccessibilityDragHelperPanel.dismiss() }
     }
   }
 
@@ -1139,7 +1143,7 @@
     nonisolated(unsafe) private var link: CADisplayLink?
     private let onComplete: () -> Void
 
-    init(window: NSWindow, target: CGPoint, onComplete: @escaping () -> Void) {
+    init?(window: NSWindow, target: CGPoint, onComplete: @escaping () -> Void) {
       self.window = window
       self.spring = MacSpring2D(x: Double(window.frame.origin.x), y: Double(window.frame.origin.y))
       self.target = target
@@ -1148,7 +1152,7 @@
       if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         window.setFrameOrigin(target)
         onComplete()
-        return
+        return nil
       }
       let dl = window.displayLink(target: self, selector: #selector(step(_:)))
       dl.add(to: .main, forMode: .common)
@@ -1283,7 +1287,7 @@
         notchWidth: notchW)
     }
 
-    static func syncPersistentMini(_ recorder: Recorder) {
+    static func syncPersistentMini(_ recorder: Recorder, forceIdle: Bool = false) {
       let style = MacAccess.panelStyle
       guard MacAccess.alwaysShowMiniCapsule, !style.isHidden else {
         if isShowingIdleMini {
@@ -1291,9 +1295,20 @@
         }
         return
       }
-      guard !recorder.busy, !recorder.showingSetup, dismiss == nil else { return }
+      if !forceIdle {
+        // Never overwrite an active take strip or a pending 4-second result/swap/error strip.
+        guard !recorder.busy, !recorder.showingSetup, dismiss == nil,
+          isShowingIdleMini || panel.contentView == nil
+        else { return }
+        if isShowingIdleMini && panel.isVisible {
+          (panel.contentView as? CaptureStripView)?.refreshIdleKeycap()
+          return
+        }
+      }
       let pointer = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
-      guard let screen = pointer ?? NSScreen.main else { return }
+      guard let screen = (forceIdle ? panel.screen : nil) ?? pointer ?? NSScreen.main else {
+        return
+      }
       showStrip(recorder, session: nil, on: screen, idleMini: true)
     }
 
@@ -1385,6 +1400,8 @@
     static func resize(height: CGFloat) {
       let rounded = ceil(height)
       guard rounded > 0, panel.frame.height != rounded else { return }
+      springDriver?.cancel()
+      springDriver = nil
       if let metrics = currentMetrics {
         let current = MacRect(
           x: Double(panel.frame.origin.x), y: Double(panel.frame.origin.y),
@@ -1408,6 +1425,7 @@
     }
 
     static func updateDrag(to origin: NSPoint) {
+      guard !((panel.contentView as? CaptureStripView)?.isHardwareNotch ?? false) else { return }
       springDriver?.cancel()
       springDriver = nil
       var frame = panel.frame
@@ -1436,6 +1454,7 @@
 
     static func endDrag() {
       snapIndicator.orderOut(nil)
+      guard !((panel.contentView as? CaptureStripView)?.isHardwareNotch ?? false) else { return }
       let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
         ?? NSScreen.main
       guard let screen else { return }
@@ -1452,6 +1471,7 @@
       guard let nearest = MacPanelSnap.nearestTarget(for: currentRect, in: targets) else { return }
       currentAnchor = nearest.anchor
       saveAnchor(nearest.anchor, for: sid)
+      (panel.contentView as? CaptureStripView)?.updateSnapAnchor(nearest.anchor)
       let targetOrigin = CGPoint(x: nearest.frame.x, y: nearest.frame.y)
       springDriver = PanelSpringDriver(window: panel, target: targetOrigin) {
         springDriver = nil
@@ -1461,9 +1481,11 @@
 
     static func snapToAnchor(_ anchor: MacSnapAnchor?) {
       snapIndicator.orderOut(nil)
+      guard !((panel.contentView as? CaptureStripView)?.isHardwareNotch ?? false) else { return }
       guard let metrics = currentMetrics else { return }
       currentAnchor = anchor
       saveAnchor(anchor, for: currentScreenID)
+      (panel.contentView as? CaptureStripView)?.updateSnapAnchor(anchor)
       let frame = panel.frame
       let target: MacRect
       if let anchor {
@@ -1495,23 +1517,28 @@
       }
     }
 
-    static func requestCancelFromKeyboard() {
-      guard let strip = panel.contentView as? CaptureStripView else { return }
-      strip.handleCancelRequest()
+    static func requestCancelFromKeyboard() -> Bool {
+      guard let strip = panel.contentView as? CaptureStripView else { return false }
+      return strip.handleCancelRequest()
+    }
+
+    private static func isPlainEscape(_ event: NSEvent) -> Bool {
+      event.keyCode == UInt16(kVK_Escape)
+        && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
     }
 
     private static func installEscapeMonitor() {
       guard escapeLocal == nil else { return }
       escapeLocal = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-        if event.keyCode == UInt16(kVK_Escape) {
-          MainActor.assumeIsolated { CapturePanel.requestCancelFromKeyboard() }
-          return nil
+        if isPlainEscape(event) {
+          let handled = MainActor.assumeIsolated { CapturePanel.requestCancelFromKeyboard() }
+          return handled ? nil : event
         }
         return event
       }
       escapeGlobal = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
-        if event.keyCode == UInt16(kVK_Escape) {
-          MainActor.assumeIsolated { CapturePanel.requestCancelFromKeyboard() }
+        if isPlainEscape(event) {
+          MainActor.assumeIsolated { _ = CapturePanel.requestCancelFromKeyboard() }
         }
       }
     }
@@ -1552,7 +1579,7 @@
       if immediately {
         if let recorder, MacAccess.alwaysShowMiniCapsule, !MacAccess.panelStyle.isHidden {
           activeRecorder?.clearCursorSwap()
-          syncPersistentMini(recorder)
+          syncPersistentMini(recorder, forceIdle: true)
           return
         }
         hideCompletely()
@@ -1564,7 +1591,7 @@
         dismiss = nil
         if let recorder, MacAccess.alwaysShowMiniCapsule, !MacAccess.panelStyle.isHidden {
           recorder.clearCursorSwap()
-          syncPersistentMini(recorder)
+          syncPersistentMini(recorder, forceIdle: true)
           return
         }
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -1595,10 +1622,13 @@
     private let stripWidth: CGFloat
     private let style: MacPanelStyle
     private let metrics: MacScreenMetrics
-    private let snapAnchor: MacSnapAnchor?
+    private var snapAnchor: MacSnapAnchor?
     private let idleMini: Bool
     private let usesHardwareNotch: Bool
+    var isHardwareNotch: Bool { usesHardwareNotch }
     private let layoutKind: Layout
+    private var panelControlRow: NSStackView?
+    private var capsuleControlRow: NSStackView?
     private var stateToken: UUID?
     private var waveformToken: UUID?
 
@@ -1803,6 +1833,7 @@
         super.mouseDown(with: event)
         return
       }
+      guard !usesHardwareNotch else { return }
       dragStartScreen = NSEvent.mouseLocation
       dragStartOrigin = window?.frame.origin
       dragDetached = false
@@ -1867,6 +1898,7 @@
       // Speech model switcher (idle only)
       let modelMenuItem = NSMenuItem(title: "Speech model", action: nil, keyEquivalent: "")
       let modelSubmenu = NSMenu()
+      modelSubmenu.autoenablesItems = false
       let choices = recorder.options.macDictationChoices(
         hasKey: { Vault.cachedContains($0) ?? Vault.contains($0) })
       for choice in choices {
@@ -1875,7 +1907,7 @@
         item.target = self
         item.representedObject = choice
         item.state = choice.route == recorder.options.route ? .on : .off
-        item.isEnabled = !recorder.busy
+        item.isEnabled = canConfigure
         modelSubmenu.addItem(item)
       }
       modelMenuItem.submenu = modelSubmenu
@@ -1894,24 +1926,26 @@
       toggleStyle.target = self
       menu.addItem(toggleStyle)
 
-      // Snap position submenu
-      let snapItem = NSMenuItem(title: "Snap Position", action: nil, keyEquivalent: "")
-      let snapMenu = NSMenu()
-      for anchor in MacSnapAnchor.allCases {
-        let item = NSMenuItem(
-          title: anchor.label, action: #selector(contextSnapAnchor(_:)), keyEquivalent: "")
-        item.target = self
-        item.representedObject = anchor.rawValue
-        item.state = snapAnchor == anchor ? .on : .off
-        snapMenu.addItem(item)
+      // Snap position submenu (disabled when locked to the hardware notch bezel)
+      if !usesHardwareNotch {
+        let snapItem = NSMenuItem(title: "Snap Position", action: nil, keyEquivalent: "")
+        let snapMenu = NSMenu()
+        for anchor in MacSnapAnchor.allCases {
+          let item = NSMenuItem(
+            title: anchor.label, action: #selector(contextSnapAnchor(_:)), keyEquivalent: "")
+          item.target = self
+          item.representedObject = anchor.rawValue
+          item.state = snapAnchor == anchor ? .on : .off
+          snapMenu.addItem(item)
+        }
+        snapMenu.addItem(.separator())
+        let resetSnap = NSMenuItem(
+          title: "Reset Default Position", action: #selector(contextResetSnap), keyEquivalent: "")
+        resetSnap.target = self
+        snapMenu.addItem(resetSnap)
+        snapItem.submenu = snapMenu
+        menu.addItem(snapItem)
       }
-      snapMenu.addItem(.separator())
-      let resetSnap = NSMenuItem(
-        title: "Reset Default Position", action: #selector(contextResetSnap), keyEquivalent: "")
-      resetSnap.target = self
-      snapMenu.addItem(resetSnap)
-      snapItem.submenu = snapMenu
-      menu.addItem(snapItem)
 
       menu.addItem(.separator())
       if MacAccess.alwaysShowMiniCapsule {
@@ -1972,8 +2006,12 @@
       CapturePanel.snapToAnchor(nil)
     }
 
+    private var canConfigure: Bool {
+      !recorder.busy && !recorder.modal && !recorder.showingSetup && !recorder.showingExtras
+    }
+
     @objc private func contextSelectModel(_ sender: NSMenuItem) {
-      guard !recorder.busy, let choice = sender.representedObject as? Options else { return }
+      guard canConfigure, let choice = sender.representedObject as? Options else { return }
       do {
         let validated = try recorder.options.selectingMacDictation(
           choice, phase: recorder.flow.phase, hasKey: Vault.contains)
@@ -2377,6 +2415,41 @@
       return !style.anchorsAtTop
     }
 
+    func refreshIdleKeycap() {
+      guard idleMini else { return }
+      keycapLabel.stringValue = MacAccess.activeKeycapLabel
+    }
+
+    func updateSnapAnchor(_ anchor: MacSnapAnchor?) {
+      guard !usesHardwareNotch else { return }
+      let wasUpward = growsUpward
+      snapAnchor = anchor
+      guard growsUpward != wasUpward else { return }
+      let sections: [NSView]
+      switch layoutKind {
+      case .panel:
+        guard let controlRow = panelControlRow else { return }
+        sections =
+          growsUpward
+          ? [previewContainer, divider, silentMicRow, cancelGuardRow, waveform, controlRow]
+          : [controlRow, waveform, cancelGuardRow, silentMicRow, divider, previewContainer]
+      case .capsule:
+        guard let capsuleRow = capsuleControlRow else { return }
+        sections =
+          growsUpward
+          ? [previewContainer, divider, silentMicRow, cancelGuardRow, capsuleRow]
+          : [capsuleRow, cancelGuardRow, silentMicRow, divider, previewContainer]
+      case .notch:
+        return
+      }
+      for subview in stack.arrangedSubviews {
+        stack.removeArrangedSubview(subview)
+        subview.removeFromSuperview()
+      }
+      for section in sections { stack.addArrangedSubview(section) }
+      layoutSubtreeIfNeeded()
+    }
+
     // MARK: A. Panel
 
     private func setupPanelLayout() {
@@ -2446,6 +2519,7 @@
         controlRow.setCustomSpacing(6, after: finishButton)
       }
       controlRow.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+      panelControlRow = controlRow
 
       let sections: [NSView] =
         growsUpward
@@ -2500,6 +2574,7 @@
         capsuleRow.heightAnchor.constraint(equalToConstant: 30),
         capsuleRow.widthAnchor.constraint(equalToConstant: contentWidth),
       ])
+      capsuleControlRow = capsuleRow
 
       let sections: [NSView] =
         growsUpward
@@ -2671,13 +2746,14 @@
       return "\(s / 60):" + (s % 60 < 10 ? "0" : "") + "\(s % 60)"
     }
 
-    func handleCancelRequest() {
+    @discardableResult
+    func handleCancelRequest() -> Bool {
       let currentPhase = phase
-      guard currentPhase != .idle, recorder.flow.canCancel else { return }
+      guard currentPhase != .idle, recorder.flow.canCancel else { return false }
       if confirmingCancel {
         confirmingCancel = false
         recorder.cancel()
-        return
+        return true
       }
       if CancelGuardPolicy.requiresConfirmation(elapsedSeconds: recorder.seconds, phase: currentPhase)
       {
@@ -2686,6 +2762,7 @@
       } else {
         recorder.cancel()
       }
+      return true
     }
 
     private func refresh(resizeWindow: Bool = true) {

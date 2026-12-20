@@ -82,6 +82,7 @@
     private var backgroundLaunch: Bool
     private var initialWindowPresented = false
     private var previousPhase: Flow.Phase = .idle
+    private var lastCompletedTakeCount = 0
     private var recentlyCompleted = false
     private var completionDotTask: Task<Void, Never>?
 
@@ -313,24 +314,23 @@
     private func updateStatusItem() {
       MacAccess.translationChordEnabled = recorder.options.translate
       let phase = recorder.flow.phase
+      if recorder.completedTakeCount != lastCompletedTakeCount {
+        lastCompletedTakeCount = recorder.completedTakeCount
+        recentlyCompleted = true
+        completionDotTask?.cancel()
+        completionDotTask = Task { @MainActor [weak self] in
+          do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+          guard let self else { return }
+          self.recentlyCompleted = false
+          self.updateStatusItem()
+        }
+      } else if phase != .idle, recentlyCompleted {
+        recentlyCompleted = false
+        completionDotTask?.cancel()
+        completionDotTask = nil
+      }
       if previousPhase != .idle && phase == .idle {
-        if recorder.notice.isEmpty && !recorder.text.isEmpty {
-          recentlyCompleted = true
-          completionDotTask?.cancel()
-          completionDotTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
-            guard let self else { return }
-            self.recentlyCompleted = false
-            self.updateStatusItem()
-          }
-        }
         CapturePanel.syncPersistentMini(recorder)
-      } else if phase != .idle {
-        if recentlyCompleted {
-          recentlyCompleted = false
-          completionDotTask?.cancel()
-          completionDotTask = nil
-        }
       }
       previousPhase = phase
 

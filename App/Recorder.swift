@@ -525,6 +525,9 @@ final class Recorder {
       didSet { if oldValue != shortcutResult { notifyState() } }
     }
   #endif
+  private(set) var completedTakeCount = 0 {
+    didSet { if oldValue != completedTakeCount { notifyState() } }
+  }
 
   func waitUntilStarted(_ id: UUID) async {
     guard flow.id == id && flow.phase == .preparing else { return }
@@ -1112,6 +1115,7 @@ final class Recorder {
         }
       #endif
       guard flow.complete(id) else { return }
+      completedTakeCount += 1
       waterfall.mark(.delivered)
       lastTimings = waterfall.timings()
       activeTranslationTarget = nil
