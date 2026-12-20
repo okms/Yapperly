@@ -1113,7 +1113,7 @@ import YapperCore
     note = nil
   }
 
-  private static func cleanupSoftTimeout(for text: String) -> Duration {
+  private nonisolated static func cleanupSoftTimeout(for text: String) -> Duration {
     let words = text.split(whereSeparator: \.isWhitespace).count
     let seconds = min(12.0, max(4.0, 4.0 + Double(words) * 0.04))
     return .milliseconds(Int((seconds * 1000).rounded()))
