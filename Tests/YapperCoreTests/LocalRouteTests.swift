@@ -1,0 +1,77 @@
+import Foundation
+import Testing
+@testable import YapperCore
+
+@Test func appleRouteResolvesCatalogModels() throws {
+  #expect(try Route.apple.resolve(" klang-pianissimo-no ") == "klang-pianissimo-no")
+  #expect(try Route.apple.resolve("apple-speech") == "apple-speech")
+  #expect(throws: Problem.self) { try Route.apple.resolve("cloud-model") }
+  #expect(throws: Problem.self) { try Route.apple.resolve("") }
+  #expect(try Route.batch.resolve("gemini-transcribe-1") == "gemini-transcribe-1")
+}
+
+@Test func appleSpeechDefaultsAndCatalogModel() throws {
+  var options = Options()
+  options.route = .apple
+  #expect(options.model == "apple-speech")
+  #expect(options.localModel == nil)
+  #expect(options.usesAppleSpeech)
+  #expect(options.segmentSeconds == 45)
+  #expect(options.dictationTitle == "On-device")
+
+  options.model = "klang-pianissimo-no"
+  #expect(options.localModel?.id == "klang-pianissimo-no")
+  #expect(!options.usesAppleSpeech)
+  #expect(options.segmentSeconds == 300)
+  #expect(options.dictationTitle == "On-device · Pianissimo Norwegian")
+  try options.validate()
+}
+
+@Test func localModelSurvivesCloudDetour() {
+  var options = Options()
+  options.route = .apple
+  options.model = "klang-pianissimo-no"
+  options.route = .batch
+  #expect(options.localModel == nil)
+  #expect(!options.usesAppleSpeech)
+  #expect(options.segmentSeconds == 300)
+  options.route = .apple
+  #expect(options.model == "klang-pianissimo-no")
+}
+
+@Test func localModelSurvivesStorageRoundTrip() throws {
+  var options = Options()
+  options.route = .apple
+  options.model = "klang-pianissimo-no"
+  let data = try JSONEncoder().encode(try options.forStorage())
+  let decoded = try JSONDecoder().decode(Options.self, from: data)
+  #expect(decoded.route == .apple)
+  #expect(decoded.model == "klang-pianissimo-no")
+  #expect(decoded.localModel?.id == "klang-pianissimo-no")
+}
+
+@Test func localModelLanguageNote() {
+  var speech = Options()
+  speech.route = .apple
+  #expect(speech.localModelLanguageNote == nil)
+
+  var covered = Options()
+  covered.route = .apple
+  covered.model = "klang-pianissimo-no"
+  covered.languageChoices = ["nb-NO", "en-US"]
+  #expect(covered.localModelLanguageNote == nil)
+
+  var uncovered = Options()
+  uncovered.route = .apple
+  uncovered.model = "klang-pianissimo-da"
+  uncovered.languageChoices = ["nb-NO", "en-US"]
+  let note = uncovered.localModelLanguageNote
+  #expect(note?.hasPrefix("Pianissimo Danish does not cover ") == true)
+  #expect(note?.contains(" or ") == true)
+
+  var swedish = Options()
+  swedish.route = .apple
+  swedish.model = "klang-pianissimo-no"
+  swedish.languageChoices = ["sv-SE"]
+  #expect(swedish.localModelLanguageNote != nil)
+}

@@ -1,0 +1,35 @@
+import Foundation
+
+extension Options {
+  /// The downloadable model selected for on-device speech. Nil for Apple Speech and for cloud routes.
+  public var localModel: LocalModel? {
+    route == .apple ? LocalModels.model(model) : nil
+  }
+  /// True when the on-device route uses Apple's recognizer rather than a downloaded model.
+  public var usesAppleSpeech: Bool { route == .apple && localModel == nil }
+  /// Menu title for the selected speech route: the route's `dictationTitle`, with the model title appended for a downloaded model, e.g. "On-device · Pianissimo Norwegian".
+  public var dictationTitle: String {
+    guard let localModel else { return route.dictationTitle }
+    return route.dictationTitle + " · " + localModel.title
+  }
+  /// Longest stretch of audio, in seconds, sent to the recognizer in one request after recording: 45 for Apple Speech, 300 otherwise.
+  public var segmentSeconds: Int { usesAppleSpeech ? 45 : 300 }
+  /// A sentence for settings when a downloaded model is selected and it covers none of `languageChoices`, e.g. "Pianissimo Danish does not cover Norwegian Bokmål or English." Nil otherwise, and nil when `languageChoices` is empty (Auto).
+  public var localModelLanguageNote: String? {
+    guard let localModel, !languageChoices.isEmpty,
+      !languageChoices.contains(where: localModel.supports(language:))
+    else { return nil }
+    let locale = Locale(identifier: "en")
+    let names = languageChoices.map { tag in
+      locale.localizedString(forIdentifier: tag) ?? tag
+    }
+    let joined: String
+    switch names.count {
+    case 1: joined = names[0]
+    case 2: joined = names[0] + " or " + names[1]
+    default:
+      joined = names.dropLast().joined(separator: ", ") + ", or " + (names.last ?? "")
+    }
+    return "\(localModel.title) does not cover \(joined)."
+  }
+}
