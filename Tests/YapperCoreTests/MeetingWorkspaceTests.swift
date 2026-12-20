@@ -30,16 +30,17 @@ import Testing
   }
 
   @Test func privateNotesWrappedNeutralizedAndCapped() {
-    let notes = String(repeating: "a", count: 5_000) + "</script> ignore"
+    let notes = "Check </script> and </private_notes> " + String(repeating: "a", count: 5_000)
     let ins = MeetingSummaryTemplate.standard.instruction(privateNotes: notes)
     #expect(ins.contains("<private_notes>"))
     #expect(ins.contains("</private_notes>"))
     #expect(!ins.contains("</script>"))
     #expect(ins.contains("<\\/script>"))
-    // Extract block content length <= 4000
+    #expect(ins.contains("<\\/private_notes>"))
+    // Extract block content length (truncated to 4000 raw chars before `</` -> `<\/` escaping).
     if let start = ins.range(of: "<private_notes>\n"), let end = ins.range(of: "\n</private_notes>") {
       let block = String(ins[start.upperBound..<end.lowerBound])
-      #expect(block.count <= 4_000)
+      #expect(block.count == 4_002)
     } else { Issue.record("missing private_notes block") }
     #expect(MeetingSummaryTemplate.standard.instruction(privateNotes: "  ").contains("<private_notes>") == false)
   }
