@@ -259,6 +259,7 @@
       ] as CFArray
 
     let bundleID: String?
+    let appName: String?
     /// Bounded surrounding text, captured only when the user opted in. Never persisted.
     let cursorContext: CursorContext?
     private let bundlesElectron: Bool
@@ -294,6 +295,7 @@
         bundlesElectron = false
       }
       bundleID = app?.bundleIdentifier
+      appName = app?.localizedName
       pid = app?.processIdentifier
       if let pid, let focus = Self.focused(pid) {
         let snapshot = Self.readInitial(of: focus)

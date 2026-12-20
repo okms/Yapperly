@@ -322,6 +322,8 @@ struct Preferences: View {
         }
         Button("Reset instructions") { options.instruction = Options().instruction }
           .disabled(options.instruction == Options().instruction)
+        NavigationLink("Placeholders") { PlaceholdersPage() }
+          .accessibilityIdentifier("cleanupPlaceholders")
       }
     } header: {
       Text("Cleanup")
@@ -1622,6 +1624,45 @@ struct CursorContextInfoSheet: View {
         }
       }
     }
+  }
+}
+
+/// Lists the placeholders cleanup instructions can use and where each one has a value.
+struct PlaceholdersPage: View {
+  var body: some View {
+    Form {
+      Section {
+        ForEach(PromptToken.allCases.filter { !$0.filledOnMacOnly }) { row($0) }
+      } header: {
+        Text("Filled in on this device")
+      } footer: {
+        Text(
+          "Type a placeholder into the cleanup instructions and Yapperly replaces it with its value when cleanup runs. Wrap text in {{#name}} and {{/name}} to keep it only when that value exists."
+        )
+      }
+      Section {
+        ForEach(PromptToken.allCases.filter(\.filledOnMacOnly)) { row($0) }
+      } header: {
+        Text("Filled in on the Mac")
+      } footer: {
+        Text(
+          "On iPhone and iPad these stay empty, because cleanup here never receives text from around the cursor or the name of an app."
+        )
+      }
+    }
+    .navigationTitle("Placeholders")
+    .navigationBarTitleDisplayMode(.inline)
+  }
+
+  private func row(_ token: PromptToken) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(token.label)
+      Text(verbatim: token.placeholder)
+        .font(.footnote.monospaced())
+        .textSelection(.enabled)
+      Text(token.summary).font(.footnote).foregroundStyle(.secondary)
+    }
+    .accessibilityElement(children: .combine)
   }
 }
 #endif

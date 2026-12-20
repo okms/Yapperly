@@ -492,6 +492,10 @@ final class Recorder {
     #if os(macOS)
       destination = atCursor ? MacTarget(captureContext: options.cursorContext) : nil
       let cursorContext = destination?.cursorContext
+      // Captured for every cursor take and passed on only when the app option is on.
+      let appContext = destination.map {
+        AppContext(name: $0.appName ?? "", bundleID: $0.bundleID ?? "")
+      }
       if let destination {
         appID = destination.bundleID
         shortcutResult = "Cancelled"
@@ -499,10 +503,12 @@ final class Recorder {
       }
     #else
       let cursorContext: CursorContext? = nil
+      let appContext: AppContext? = nil
     #endif
     let config = style.configured(options, for: appID)
-    work = Task { [cursorContext] in
-      await self.record(id, config, source: .microphone, context: cursorContext)
+    work = Task { [cursorContext, appContext] in
+      await self.record(
+        id, config, source: .microphone, context: cursorContext, app: appContext)
     }
   }
 
@@ -535,9 +541,11 @@ final class Recorder {
   }
 
   private func record(
-    _ id: UUID, _ config: Options, source: Source, context: CursorContext? = nil
+    _ id: UUID, _ config: Options, source: Source, context: CursorContext? = nil,
+    app: AppContext? = nil
   ) async {
     let activeContext = config.cursorContext ? context : nil
+    let activeApp = config.appContext ? app : nil
     var current: (any LiveTransport)?
     var pendingLive: Task<any LiveTransport, Error>?
     var pcm = Data()
@@ -820,7 +828,7 @@ final class Recorder {
         do {
           let editorKey = try prefetchedEditorKey?.get() ?? Vault.read(config.editorAccount)
           let edited = try await Client.polish(
-            raw, options: config, key: editorKey, context: activeContext)
+            raw, options: config, key: editorKey, context: activeContext, app: activeApp)
           try Task.checkCancellation()
           text = edited
         } catch {

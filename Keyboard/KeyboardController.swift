@@ -944,6 +944,20 @@ import YapperCore
     })
   }
 
+  /// Fields an app marks as a password, a sign-in code or a payment card never give cursor context,
+  /// also when the app does not make them secure text fields.
+  private static func holdsSensitiveText(_ type: UITextContentType?) -> Bool {
+    guard let type else { return false }
+    switch type {
+    case .password, .newPassword, .oneTimeCode, .creditCardNumber, .creditCardExpiration,
+      .creditCardExpirationMonth, .creditCardExpirationYear, .creditCardSecurityCode,
+      .creditCardType, .creditCardName:
+      return true
+    default:
+      return false
+    }
+  }
+
   @available(iOS 26.0, *)
   private func startLiveStream(_ provider: KeyboardProvider, id: UUID, context: CursorContext?) {
     let (frames, sink) = AsyncThrowingStream<Data, Error>.makeStream(
@@ -989,7 +1003,9 @@ import YapperCore
       let id = try take.start(document: textDocumentProxy.documentIdentifier,
         fullAccess: hasFullAccess, hostBusy: Bridge.read() != nil, streaming: selected.options.route.isLive)
       provider = selected
-      if selected.options.cursorContext, textDocumentProxy.isSecureTextEntry != true {
+      if selected.options.cursorContext, textDocumentProxy.isSecureTextEntry != true,
+        !Self.holdsSensitiveText(textDocumentProxy.textContentType ?? nil)
+      {
         let ctx = CursorContext(
           before: textDocumentProxy.documentContextBeforeInput ?? "",
           after: textDocumentProxy.documentContextAfterInput ?? "")

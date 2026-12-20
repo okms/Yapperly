@@ -111,6 +111,8 @@
     // Cursor context controls
     private let contextCheck = NSButton(
       checkboxWithTitle: "Include cursor context", target: nil, action: nil)
+    private let appContextCheck = NSButton(
+      checkboxWithTitle: "Include the active app’s name", target: nil, action: nil)
     private let contextInfoButton = NSButton()
     private var contextPopover: NSPopover?
     private var contextPopoverClosedAt: Date?
@@ -386,6 +388,12 @@
       ])
 
       polishContainer.addArrangedSubview(
+        makeMacLabel(
+          "Placeholders: " + PromptToken.allCases.map(\.placeholder).joined(separator: ", ")
+            + ". Each is replaced with its value when cleanup runs. Wrap text in {{#name}} and {{/name}} to keep it only when that value exists.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+
+      polishContainer.addArrangedSubview(
         makeMacLabel("Model-specific cleanup guidance (optional)", font: .systemFont(ofSize: 12)))
       cleanupModelHintView.string =
         style.modelInstruction(for: options.textModel, role: .cleanup) ?? ""
@@ -426,6 +434,14 @@
       stack.addArrangedSubview(
         makeMacLabel(
           "Sends a small window of text around the cursor to providers that support it during cursor dictation. Requires Accessibility. Password fields are always skipped, and surrounding text is never saved.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+
+      appContextCheck.target = self
+      appContextCheck.action = #selector(appContextChanged)
+      stack.addArrangedSubview(appContextCheck)
+      stack.addArrangedSubview(
+        makeMacLabel(
+          "Sends the name and bundle identifier of the app you dictate into to the cleanup text model, so it can match the tone and formatting of that app. Only used with cleanup during cursor dictation.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
       addSeparator(to: stack)
@@ -658,6 +674,8 @@
       contextBadgeLabel.stringValue = contextSupport.badge
       contextBadgeLabel.toolTip = contextSupport.summary
       contextCheck.state = options.cursorContext ? .on : .off
+      appContextCheck.state = options.appContext ? .on : .off
+      appContextCheck.isEnabled = options.polish
       isolationCheck.state = options.voiceIsolation ? .on : .off
 
       baseContainer.isHidden = !usesOther
@@ -826,6 +844,12 @@
 
     @objc private func cursorContextChanged() {
       options.cursorContext = contextCheck.state == .on
+      message = ""
+      refreshUI()
+    }
+
+    @objc private func appContextChanged() {
+      options.appContext = appContextCheck.state == .on
       message = ""
       refreshUI()
     }

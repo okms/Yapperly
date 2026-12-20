@@ -191,7 +191,9 @@ public struct StudioStyle: Codable, Sendable, Equatable {
   }
 
   /// Optional cleanup guidance combining per-model cleanup instruction and preferred spellings.
-  public func cleanupGuidance(for model: String, maxCharacters: Int = 2000) -> String {
+  public func cleanupGuidance(
+    for model: String, maxCharacters: Int = 2000, spellings: Bool = true
+  ) -> String {
     var sections: [String] = []
     var remaining = maxCharacters
     if let custom = modelInstruction(for: model, role: .cleanup) {
@@ -206,7 +208,7 @@ public struct StudioStyle: Codable, Sendable, Equatable {
     let spellingHeader = "Preferred spellings (preserve exact spelling when mentioned): "
     let separatorBudget = sections.isEmpty ? 0 : 2
     let available = remaining - separatorBudget - spellingHeader.count
-    if available > 0 {
+    if spellings, available > 0 {
       let list = vocabularyHint(limit: 200, maxCharacters: available)
       if !list.isEmpty {
         sections.append(spellingHeader + list)
@@ -236,7 +238,12 @@ public struct StudioStyle: Codable, Sendable, Equatable {
       result.instruction = preset.instruction
     }
     if result.polish {
-      let guidance = cleanupGuidance(for: result.textModel)
+      // Compare with the former default before anything is appended to it.
+      result.instruction = result.currentInstruction
+      // An instruction that places the vocabulary itself does not get the list a second time.
+      let guidance = cleanupGuidance(
+        for: result.textModel,
+        spellings: !PromptTemplate.uses([.vocabulary], in: result.instruction))
       if !guidance.isEmpty {
         let base = result.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         result.instruction = base.isEmpty ? guidance : base + "\n\n" + guidance

@@ -126,10 +126,11 @@ public enum Client {
   }
 
   public static func polish(
-    _ text: String, options: Options, key: String, context: CursorContext? = nil
+    _ text: String, options: Options, key: String, context: CursorContext? = nil,
+    app: AppContext? = nil
   ) async throws -> String {
     let request = try authorize(
-      options.cleanupRequest(text, context: context), key: key, google: false)
+      options.cleanupRequest(text, context: context, app: app), key: key, google: false)
     return try Options.cleaned(await send(request))
   }
 

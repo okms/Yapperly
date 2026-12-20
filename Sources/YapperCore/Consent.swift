@@ -42,6 +42,13 @@ extension Options {
     if polish {
       detail +=
         " \(editor == .google ? "Google" : host) receives your transcript and cleanup instructions."
+      // Only Mac cursor dictation knows which app the text goes into.
+      #if os(macOS)
+        if appContext {
+          detail +=
+            " In cursor dictation it also receives the name and identifier of the app you dictate into."
+        }
+      #endif
     }
     if translate {
       detail +=

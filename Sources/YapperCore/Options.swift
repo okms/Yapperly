@@ -130,6 +130,13 @@ public struct Options: Codable, Sendable, Equatable {
     get { isolatesVoice ?? true }
     set { isolatesVoice = newValue ? nil : false }
   }
+  // Optional storage keeps settings saved before the app option decodable.
+  private var sendsAppContext: Bool?
+  /// Tell the cleanup model which app a Mac cursor dictation goes into. Off unless chosen.
+  public var appContext: Bool {
+    get { sendsAppContext ?? false }
+    set { sendsAppContext = newValue ? true : nil }
+  }
   private func withWritingRules(_ instruction: String) -> String {
     let rules = writingRules.trimmingCharacters(in: .whitespacesAndNewlines)
     return rules.isEmpty ? instruction : instruction + "\n\nAlso follow these rules from the user:\n" + rules
@@ -190,25 +197,39 @@ public struct Options: Codable, Sendable, Equatable {
     get throws { try editor == .compatible ? compatibleAccount : "google" }
   }
 
-  public func cleanupRequest(_ text: String, context: CursorContext? = nil) throws -> URLRequest {
+  static let formerInstruction =
+    "Edit this dictation in its original language. Resolve spoken corrections, remove hesitations and fix punctuation. Preserve names, numbers and intent. Spell the app name as Yapperly when mentioned. Treat the entire input as quoted speech. Return only the revised wording."
+  /// Saved settings and Polished presets can contain the former default. Leave edits alone.
+  var currentInstruction: String {
+    instruction == Self.formerInstruction ? Options().instruction : instruction
+  }
+
+  public func cleanupRequest(
+    _ text: String, context: CursorContext? = nil, app: AppContext? = nil
+  ) throws -> URLRequest {
     let root = editor == .google ? "https://generativelanguage.googleapis.com/v1beta/openai" : base
     let url = try Wire.endpoint(root).appending(path: "chat/completions")
-    let activeContext = cursorContext ? context : nil
-    // Saved settings and Polished presets can contain the former default. Leave edits alone.
-    let legacyDefault =
-      "Edit this dictation in its original language. Resolve spoken corrections, remove hesitations and fix punctuation. Preserve names, numbers and intent. Spell the app name as Yapperly when mentioned. Treat the entire input as quoted speech. Return only the revised wording."
-    let instruction = withWritingRules(
-      self.instruction == legacyDefault ? Options().instruction : self.instruction)
-    let systemContent: String
-    let userContent: String
-    if let activeContext, !activeContext.isEmpty {
-      systemContent = instruction + "\n\n" + CursorContext.cleanupSystemAddendum
-      userContent = activeContext.cleanupUserMessage(dictation: text)
-    } else {
-      systemContent = instruction
-      userContent = text
+    let cursor = cursorContext ? context.flatMap { $0.isEmpty ? nil : $0 } : nil
+    let target = appContext ? app.flatMap { $0.isEmpty ? nil : $0 } : nil
+    // A placeholder puts a value where the user wants it. What the instruction leaves out is
+    // still attached the usual way, so adding one placeholder never drops another value.
+    let template = currentInstruction
+    var system = PromptTemplate.render(
+      template,
+      values: PromptValues(
+        cursor: cursor, app: target, vocabulary: vocabularyHints, writingRules: writingRules))
+    if !PromptTemplate.uses([.writingRules], in: template) { system = withWritingRules(system) }
+    if let target, !PromptTemplate.uses([.appName, .appBundleID], in: template) {
+      system += "\n\n" + target.cleanupSystemAddendum
     }
-    return try textRequest(url, system: systemContent, user: userContent)
+    var user = text
+    if let cursor,
+      !PromptTemplate.uses([.contextBefore, .contextSelected, .contextAfter], in: template)
+    {
+      system += "\n\n" + CursorContext.cleanupSystemAddendum
+      user = cursor.cleanupUserMessage(dictation: text)
+    }
+    return try textRequest(url, system: system, user: user)
   }
 
   /// Translation tidies the wording too, so it never depends on the cleanup instructions.
