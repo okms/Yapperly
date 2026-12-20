@@ -288,7 +288,7 @@ func optInSearchFiltersByQueryAndClampsLimit() throws {
   #expect(errorCode(boolLimit) == -32602)
   // Queries longer than 256 characters are rejected.
   let long = try jsonRPC(agent.reply(
-    #"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"search_history","arguments":{"query":"\#(String(repeating: "x", count: 257))}"}}"#
+    #"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"search_history","arguments":{"query":"\#(String(repeating: "x", count: 257))"}}}"#
   ))
   #expect(errorCode(long) == -32602)
   // Only the documented metadata fields appear; never audio bytes or file paths.
