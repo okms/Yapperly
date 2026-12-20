@@ -667,8 +667,9 @@
       }
       guard !recorder.busy && !recorder.modal else { return }
       recorder.refreshAccess(fast: true)
-      if recorder.showingSetup || recorder.showingExtras || recorder.consent.next != .record {
-        if recorder.consent.next == .provider { recorder.showingSetup = true }
+      let route = recorder.consent.shortcutRoute
+      if recorder.showingSetup || recorder.showingExtras || route == .setup {
+        if route == .setup { recorder.showingSetup = true }
         showStudioWindow()
         return
       }

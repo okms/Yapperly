@@ -24,6 +24,14 @@ public struct Consent: Sendable {
     case .restricted: return .restricted
     }
   }
+
+  public enum ShortcutRoute: Sendable, Equatable { case setup, start }
+
+  /// Only a missing provider key needs the Studio setup screen. Microphone requests,
+  /// denials, restrictions and ready takes all go through the normal recording start path.
+  public var shortcutRoute: ShortcutRoute {
+    next == .provider ? .setup : .start
+  }
 }
 
 extension Options {
