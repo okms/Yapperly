@@ -526,3 +526,9 @@ import YapperCore
   }
 
 }
+
+@Test func classicRecorderWidth() {
+  let frame = MacRect(x: 0, y: 0, width: 3200, height: 1800)
+  let metrics = MacScreenMetrics(screenFrame: frame, visibleFrame: frame)
+  #expect(MacPanelGeometry.panelWidth(for: .bottomPanel, metrics: metrics) == 429)
+}
