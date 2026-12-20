@@ -58,7 +58,8 @@ enum OnDeviceSpeech {
     try await prepare(model)
   }
 
-  /// Mono 16 kHz signed 16-bit PCM in, text out.
+  /// Mono 16 kHz signed 16-bit PCM in, text out. `terms` are dictionary hints for Apple speech; a
+  /// downloaded model does not take them.
   static func transcribe(_ pcm: Data, options: Options, terms: [String]) async throws -> String {
     guard let model = options.localModel else {
       #if os(macOS)
@@ -72,12 +73,10 @@ enum OnDeviceSpeech {
     try requireInstalled(model)
     let directory = store.directory(for: model)
     #if os(macOS)
-      return try await MacExtrasLoader.transcribeModel(
-        pcm, model: model, directory: directory, terms: terms)
+      return try await MacExtrasLoader.transcribeModel(pcm, model: model, directory: directory)
     #else
       await watchMemory()
-      return try await ModelSpeech.shared.transcribe(
-        pcm, model: model, directory: directory, terms: terms)
+      return try await ModelSpeech.shared.transcribe(pcm, model: model, directory: directory)
     #endif
   }
 

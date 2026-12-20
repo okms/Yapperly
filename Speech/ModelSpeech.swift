@@ -17,14 +17,12 @@ actor ModelSpeech {
   }
 
   /// Mono 16 kHz signed 16-bit PCM in, text out.
-  func transcribe(
-    _ pcm: Data, model: LocalModel, directory: URL, terms: [String] = []
-  ) async throws -> String {
+  func transcribe(_ pcm: Data, model: LocalModel, directory: URL) async throws -> String {
     guard !pcm.isEmpty, pcm.count.isMultiple(of: 2) else {
       throw Problem("On-device speech could not read this recording.")
     }
     return try await inTurn {
-      try await self.recognize(pcm, model: model, directory: directory, terms: terms)
+      try await self.recognize(pcm, model: model, directory: directory)
     }
   }
 
@@ -54,12 +52,10 @@ actor ModelSpeech {
     }
   }
 
-  private func recognize(
-    _ pcm: Data, model: LocalModel, directory: URL, terms: [String]
-  ) async throws -> String {
+  /// The user's dictionary is deliberately not passed as bias terms. With FluidAudio 0.18.7,
+  /// twenty or more terms appended a stray fragment of one of them to a Norwegian transcript.
+  private func recognize(_ pcm: Data, model: LocalModel, directory: URL) async throws -> String {
     let manager = try await manager(for: model, directory: directory)
-    // Set every time, so terms from an earlier take never bias this one.
-    await manager.setCustomVocabulary(terms.map { CustomVocabularyTerm(text: $0) })
     var samples = [Float](repeating: 0, count: pcm.count / 2)
     pcm.withUnsafeBytes { bytes in
       for index in samples.indices {

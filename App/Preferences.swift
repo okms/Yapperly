@@ -910,7 +910,7 @@ private struct SpeechModelPage: View {
             ? "On-device speech keeps audio on this device. "
               + (options.usesAppleSpeech
                 ? "Availability depends on the selected language and installed speech assets. " : "")
-              + options.route.speechHintSupport
+              + options.speechHintSupport
             // The dictionary goes to the speech provider only when its own switch, under
             // Writing presets and dictionary, is on. Then the page that names the provider says so.
             : options.speechDisclosure

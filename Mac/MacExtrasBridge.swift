@@ -33,7 +33,6 @@
       pcmData: Data,
       model: String,
       directory: URL,
-      terms: [String],
       completion: @escaping @Sendable (String?, NSError?) -> Void
     )
     func unloadModel(_ completion: @escaping @Sendable () -> Void)

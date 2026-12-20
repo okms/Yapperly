@@ -48,3 +48,11 @@ extension Options {
     return settings
   }
 }
+
+extension Options {
+  /// What happens to the user's dictionary terms on the selected speech route.
+  public var speechHintSupport: String {
+    localModel == nil
+      ? route.speechHintSupport : "A downloaded model does not use dictionary terms as hints."
+  }
+}

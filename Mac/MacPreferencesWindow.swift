@@ -829,7 +829,7 @@
       speechHintContainer.isHidden = hideSpeechHint
       // The dictionary reaches a cloud speech provider only when its own switch is on.
       speechHintSupportLabel.stringValue =
-        options.route.isLocal || style.sharesVocabulary ? options.route.speechHintSupport : ""
+        options.route.isLocal || style.sharesVocabulary ? options.speechHintSupport : ""
       disclosureLabel.stringValue = options.disclosure
       let contextSupport = options.route.cursorContextSupport
       contextBadgeLabel.stringValue = contextSupport.badge

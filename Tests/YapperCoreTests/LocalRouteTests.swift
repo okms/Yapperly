@@ -96,3 +96,16 @@ import Testing
   options.route = .batch
   #expect(!options.keyboardUsesAppleSpeechInstead)
 }
+
+/// Measured with FluidAudio 0.18.7: twenty or more bias terms appended a stray fragment of one
+/// term to a Norwegian transcript. Downloaded models therefore get no dictionary hints, and
+/// settings must not claim otherwise.
+@Test func downloadedModelsTakeNoDictionaryHints() {
+  var options = Options()
+  options.route = .apple
+  #expect(options.speechHintSupport == Route.apple.speechHintSupport)
+  options.model = "klang-pianissimo-no"
+  #expect(options.speechHintSupport == "A downloaded model does not use dictionary terms as hints.")
+  options.route = .batch
+  #expect(options.speechHintSupport == Route.batch.speechHintSupport)
+}
