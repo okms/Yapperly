@@ -342,7 +342,7 @@ struct Preferences: View {
   private var activePreset: WritingPreset? { recorder.style.selected(for: nil) }
   /// The active preset when it turns cleanup off for a take although cleanup is on here.
   private var skippingPreset: WritingPreset? {
-    guard options.polish, let preset = activePreset, preset.instruction.isEmpty else { return nil }
+    guard options.polish, let preset = activePreset, preset.skipsCleanup else { return nil }
     return preset
   }
   private var cleanupKeyNote: String {
@@ -391,10 +391,14 @@ struct Preferences: View {
         + cleanupKeyNote
     }
     let change = " Change the preset under Writing presets and dictionary on the main screen."
-    if preset.instruction.isEmpty {
+    if preset.skipsCleanup {
       return "While the " + preset.name
         + " writing preset is active, your transcript isn’t sent to the text model for cleanup. Word replacements still apply."
         + change + keyboard + cleanupKeyNote
+    }
+    if preset.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return "Your text model edits each finished transcript with these instructions while the "
+        + preset.name + " writing preset is active." + change + keyboard + cleanupKeyNote
     }
     return "Your text model edits each finished transcript with the " + preset.name
       + " writing preset’s instructions instead of these." + change + keyboard + cleanupKeyNote

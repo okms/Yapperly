@@ -20,11 +20,78 @@ public struct WritingPreset: Identifiable, Codable, Sendable, Equatable {
   public var id = UUID()
   public var name: String
   public var instruction: String
-  public var bundleID: String
-  public init(name: String, instruction: String, bundleID: String = "") {
+  public var bundleIDs: [String] = []
+  public var urlDomains: [String] = []
+  public var languagesOverride: [String] = []
+  public var enableCleanupOverride: Bool? = nil
+
+  public var bundleID: String {
+    get { bundleIDs.first ?? "" }
+    set {
+      let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      bundleIDs = trimmed.isEmpty ? [] : [trimmed]
+    }
+  }
+
+  /// True when this preset leaves the transcript untouched by cloud cleanup (either because
+  /// `enableCleanupOverride == false`, or because no override is set and `instruction` is empty).
+  public var skipsCleanup: Bool {
+    !(enableCleanupOverride ?? !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+  }
+
+  public init(
+    name: String, instruction: String, bundleID: String = "",
+    bundleIDs: [String]? = nil, urlDomains: [String] = [], languagesOverride: [String] = [],
+    enableCleanupOverride: Bool? = nil
+  ) {
     self.name = name
     self.instruction = instruction
-    self.bundleID = bundleID
+    if let bundleIDs {
+      self.bundleIDs = bundleIDs
+    } else {
+      let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+      self.bundleIDs = trimmed.isEmpty ? [] : [trimmed]
+    }
+    self.urlDomains = urlDomains
+    self.languagesOverride = languagesOverride
+    self.enableCleanupOverride = enableCleanupOverride
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, name, instruction, bundleID, bundleIDs, urlDomains, languagesOverride,
+      enableCleanupOverride
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+    name = try container.decode(String.self, forKey: .name)
+    instruction = try container.decode(String.self, forKey: .instruction)
+    if let decoded = try container.decodeIfPresent([String].self, forKey: .bundleIDs) {
+      bundleIDs = decoded
+    } else if let legacy = try container.decodeIfPresent(String.self, forKey: .bundleID) {
+      let trimmed = legacy.trimmingCharacters(in: .whitespacesAndNewlines)
+      bundleIDs = trimmed.isEmpty ? [] : [trimmed]
+    } else {
+      bundleIDs = []
+    }
+    urlDomains = try container.decodeIfPresent([String].self, forKey: .urlDomains) ?? []
+    languagesOverride = try container.decodeIfPresent([String].self, forKey: .languagesOverride) ?? []
+    enableCleanupOverride = try container.decodeIfPresent(Bool.self, forKey: .enableCleanupOverride)
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(id, forKey: .id)
+    try container.encode(name, forKey: .name)
+    try container.encode(instruction, forKey: .instruction)
+    try container.encode(bundleID, forKey: .bundleID)
+    if !bundleIDs.isEmpty {
+      try container.encode(bundleIDs, forKey: .bundleIDs)
+    }
+    if !urlDomains.isEmpty { try container.encode(urlDomains, forKey: .urlDomains) }
+    if !languagesOverride.isEmpty { try container.encode(languagesOverride, forKey: .languagesOverride) }
+    try container.encodeIfPresent(enableCleanupOverride, forKey: .enableCleanupOverride)
   }
 }
 
@@ -248,8 +315,11 @@ public struct StudioStyle: Codable, Sendable, Equatable {
   }
 
   public func selected(for app: String?) -> WritingPreset? {
-    if let app, !app.isEmpty, let match = presets.first(where: { $0.bundleID == app }) { return match }
-    return presets.first { $0.id == active }
+    selected(for: ModeContext(bundleID: app))
+  }
+
+  public func selected(for context: ModeContext) -> WritingPreset? {
+    ModeMatcher.match(presets: presets, activeID: active, context: context)
   }
 
   /// Applies only speech-time dictionary hints and per-model speech instructions.
@@ -262,11 +332,24 @@ public struct StudioStyle: Codable, Sendable, Equatable {
   }
 
   public func configured(_ options: Options, for app: String? = nil) -> Options {
+    configured(options, for: ModeContext(bundleID: app))
+  }
+
+  public func configured(_ options: Options, for context: ModeContext) -> Options {
     var result = configuredSpeech(options)
-    if let preset = selected(for: app) {
+    if let preset = selected(for: context) {
       // A preset never enables a new network destination implicitly.
-      result.polish = options.polish && !preset.instruction.isEmpty
-      result.instruction = preset.instruction
+      let wantsCleanup = !preset.skipsCleanup
+      result.polish = options.polish && wantsCleanup
+      if !preset.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !wantsCleanup {
+        result.instruction = preset.instruction
+      }
+      if !preset.languagesOverride.isEmpty {
+        let codes = preset.languagesOverride
+          .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+          .filter { !$0.isEmpty }
+        if !codes.isEmpty { result.languageChoices = Array(codes.prefix(2)) }
+      }
     }
     // Set either way, so settings configured twice never keep terms from an earlier pass.
     result.cleanupVocabulary = sharesVocabulary && result.polish ? spellingTerms : []
@@ -290,6 +373,11 @@ public struct StudioStyle: Codable, Sendable, Equatable {
     guard presets.count <= 50, presets.allSatisfy({
       $0.name.utf8.count <= 16000 && !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         && $0.instruction.utf8.count <= 16000 && $0.bundleID.utf8.count <= 16000
+        && $0.bundleIDs.count <= 20 && $0.urlDomains.count <= 20
+        && $0.languagesOverride.count <= 2
+        && $0.bundleIDs.reduce(0) { $0 + $1.utf8.count } <= 16000
+        && $0.urlDomains.reduce(0) { $0 + $1.utf8.count } <= 16000
+        && $0.languagesOverride.reduce(0) { $0 + $1.utf8.count } <= 16000
     }),
       Set(presets.map(\.id)).count == presets.count, vocabulary.utf8.count <= 16000
     else { throw Problem("Give each preset a name and use at most 50 presets and 16 KB per field.") }

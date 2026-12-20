@@ -382,14 +382,13 @@ final class Recorder {
         polish = options.polish ? true : nil
         instruction = options.polish ? options.instruction : nil
         let presetChoices = style.presets.map {
-          KeyboardPresetChoice(
-            id: $0.id, name: $0.name,
-            skipsCleanup: $0.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          KeyboardPresetChoice(id: $0.id, name: $0.name, skipsCleanup: $0.skipsCleanup)
         }
         presets = presetChoices.isEmpty ? nil : presetChoices
         if options.polish {
           let map = Dictionary(
             uniqueKeysWithValues: style.presets.compactMap { preset -> (UUID, String)? in
+              guard !preset.skipsCleanup else { return nil }
               let trimmed = preset.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
               return trimmed.isEmpty ? nil : (preset.id, preset.instruction)
             })
@@ -443,9 +442,7 @@ final class Recorder {
           let translator = snapshot.keyboardTranslator(key: Vault.read)
           let cleaner = snapshot.keyboardCleaner(style: styleSnapshot, key: Vault.read)
           let presets = styleSnapshot.presets.map {
-            KeyboardPresetChoice(
-              id: $0.id, name: $0.name,
-              skipsCleanup: $0.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            KeyboardPresetChoice(id: $0.id, name: $0.name, skipsCleanup: $0.skipsCleanup)
           }
           try Task.checkCancellation()
           try Bridge.publish(
@@ -659,7 +656,10 @@ final class Recorder {
       } else {
         playedStartCue = false
       }
-      destination = atCursor ? MacTarget(captureContext: options.cursorContext) : nil
+      let wantsDomainMatch = style.presets.contains(where: { !$0.urlDomains.isEmpty })
+      destination = atCursor
+        ? MacTarget(captureContext: options.cursorContext, captureURLHost: wantsDomainMatch)
+        : nil
       let target = destination
       // Captured for every cursor take and passed on only when the app option is on.
       let appContext = destination.map {
@@ -670,14 +670,27 @@ final class Recorder {
         shortcutResult = "Cancelled"
         CapturePanel.show(self, on: destination.screen)
       }
+      let inMeeting = MacMeetingSession.shared.isRecording
+      if let lidWarning = ClamshellPolicy.warning(
+        lidClosed: MacAccess.isLidClosed,
+        isBuiltInMic: AudioInput.activeInputIsBuiltIn(),
+        isMeeting: inMeeting)
+      {
+        notice = lidWarning
+      }
+      if !inMeeting {
+        MacMediaDucker.shared.duckIfEnabled()
+      }
+      let modeContext = ModeContext(bundleID: appID, urlHost: destination?.urlHost)
     #else
       let playedStartCue = false
       let appContext: AppContext? = nil
+      let modeContext = ModeContext()
     #endif
     var effectiveStyle = style
     if let presetOverride { effectiveStyle.active = presetOverride }
-    let config = effectiveStyle.configured(options, for: appID)
-    let activePresetName = effectiveStyle.selected(for: appID)?.name
+    let config = effectiveStyle.configured(options, for: modeContext)
+    let activePresetName = effectiveStyle.selected(for: modeContext)?.name
     #if os(macOS)
       work = Task { [target, appContext] in
         await self.record(
@@ -809,6 +822,11 @@ final class Recorder {
     triggeredAt: ContinuousClock.Instant = .now,
     playedStartCue: Bool = false
   ) async {
+    #if os(macOS)
+      defer {
+        if source.isMicrophone { MacMediaDucker.shared.restoreIfDucked() }
+      }
+    #endif
     let waterfall = WaterfallTracker(route: config.route, start: triggeredAt)
     let activeApp = config.appContext ? app : nil
     var current: (any LiveTransport)?
@@ -1439,6 +1457,9 @@ final class Recorder {
       }
     #endif
     mic.stop()
+    #if os(macOS)
+      MacMediaDucker.shared.restoreIfDucked()
+    #endif
     clock?.cancel()
   }
 
@@ -1466,6 +1487,9 @@ final class Recorder {
     if let stream { Task { await stream.close() } }
     stream = nil
     mic.stop()
+    #if os(macOS)
+      MacMediaDucker.shared.restoreIfDucked()
+    #endif
     draft = ""
     #if os(iOS)
       handoffObserver = nil

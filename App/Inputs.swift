@@ -61,6 +61,29 @@ struct AudioInput: Identifiable, Sendable {
       guard !saved.isEmpty else { return nil }
       return InputPriority.first(saved, available: Set(list().map(\.id)))
     }
+
+    static func activeInputIsBuiltIn() -> Bool {
+      let device: AudioDeviceID
+      if let uid = preferredUID(), let match = list().first(where: { $0.id == uid }) {
+        device = match.device
+      } else {
+        var address = property(kAudioHardwarePropertyDefaultInputDevice)
+        var defaultDevice = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(
+          AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &defaultDevice
+        ) == noErr, defaultDevice != kAudioObjectUnknown else {
+          return false
+        }
+        device = defaultDevice
+      }
+      var transportAddress = property(kAudioDevicePropertyTransportType)
+      var transport: UInt32 = 0
+      var size = UInt32(MemoryLayout<UInt32>.size)
+      guard AudioObjectGetPropertyData(device, &transportAddress, 0, nil, &size, &transport) == noErr
+      else { return false }
+      return transport == kAudioDeviceTransportTypeBuiltIn
+    }
   #else
     static func list() -> [Self] {
       (AVAudioSession.sharedInstance().availableInputs ?? []).map {
