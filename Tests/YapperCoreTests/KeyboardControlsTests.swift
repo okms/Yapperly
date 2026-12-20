@@ -271,7 +271,8 @@ private let badgeCases: [BadgeCase] = [
   // cursorTrackpad: stationary hold activates trackpad, drag also activates.
   var pad = KeyboardTrackpad(holdMode: .cursorTrackpad)
   pad.beginTouch(at: 100)
-  #expect(pad.activateFromHold())
+  let activatedHold = pad.activateFromHold()
+  #expect(activatedHold)
   #expect(pad.isActive)
   #expect(pad.endTouch(inside: true) == .none)
   pad.beginTouch(at: 100)
@@ -281,11 +282,14 @@ private let badgeCases: [BadgeCase] = [
   // holdToDictate: stationary hold does not activate trackpad.
   var holdPad = KeyboardTrackpad(holdMode: .holdToDictate)
   holdPad.beginTouch(at: 100)
-  #expect(!holdPad.activateFromHold())
+  let trackpadFromHold = holdPad.activateFromHold()
+  #expect(!trackpadFromHold)
   #expect(!holdPad.isActive)
-  #expect(holdPad.activateHoldDictation())
+  let startedHold = holdPad.activateHoldDictation()
+  #expect(startedHold)
   #expect(holdPad.isHoldDictating)
-  #expect(!holdPad.activateHoldDictation())
+  let duplicateHold = holdPad.activateHoldDictation()
+  #expect(!duplicateHold)
   // Moves while dictating do not activate trackpad, even far drags.
   #expect(holdPad.move(to: 130) == .init(activated: false, characterOffset: 0))
   #expect(!holdPad.isActive)
@@ -294,21 +298,24 @@ private let badgeCases: [BadgeCase] = [
 
   // activateHoldDictation fails in cursorTrackpad mode and without a touch.
   var defaultPad = KeyboardTrackpad()
-  #expect(!defaultPad.activateHoldDictation())
+  let defaultBeforeTouch = defaultPad.activateHoldDictation()
+  #expect(!defaultBeforeTouch)
   defaultPad.beginTouch(at: 0)
-  #expect(!defaultPad.activateHoldDictation())
+  let defaultAfterTouch = defaultPad.activateHoldDictation()
+  #expect(!defaultAfterTouch)
 
   // holdToDictate: horizontal drag before hold still activates trackpad.
   var dragPad = KeyboardTrackpad(holdMode: .holdToDictate)
   dragPad.beginTouch(at: 100)
   #expect(dragPad.move(to: 114).activated)
   #expect(dragPad.isActive)
-  #expect(!dragPad.activateHoldDictation())
+  let holdDuringDrag = dragPad.activateHoldDictation()
+  #expect(!holdDuringDrag)
   #expect(dragPad.endTouch(inside: true) == .none)
 }
 
 @Test func holdDictationPhases() {
-  let base = ContinuousClock().instant
+  let base = ContinuousClock.now
   let at: (Duration) -> ContinuousClock.Instant = { base.advanced(by: $0) }
 
   #expect(KeyboardHoldDictation.defaultThreshold == .milliseconds(400))
@@ -329,9 +336,11 @@ private let badgeCases: [BadgeCase] = [
   for inside in [true, false] {
     var hold = KeyboardHoldDictation()
     hold.pressDown(at: at(.milliseconds(0)))
-    #expect(hold.holdTimerFired(at: at(.milliseconds(400))))
+    let fired = hold.holdTimerFired(at: at(.milliseconds(400)))
+    #expect(fired)
     #expect(hold.phase == .held)
-    #expect(!hold.holdTimerFired(at: at(.milliseconds(450))))
+    let firedAgain = hold.holdTimerFired(at: at(.milliseconds(450)))
+    #expect(!firedAgain)
     #expect(hold.release(inside: inside, at: at(.milliseconds(500))) == .finishHold)
     #expect(hold.phase == .idle)
   }
@@ -352,7 +361,8 @@ private let badgeCases: [BadgeCase] = [
   // Release with no press, and cancel resets cleanly.
   var idle = KeyboardHoldDictation()
   #expect(idle.release(inside: true, at: at(.milliseconds(0))) == .none)
-  #expect(!idle.holdTimerFired(at: at(.milliseconds(0))))
+  let idleFired = idle.holdTimerFired(at: at(.milliseconds(0)))
+  #expect(!idleFired)
   idle.pressDown(at: at(.milliseconds(0)))
   idle.cancel()
   #expect(idle.phase == .idle)
