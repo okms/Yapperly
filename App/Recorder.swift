@@ -145,9 +145,19 @@ final class Recorder {
   private var sendAfterFinish = false
   private var translateOnFinish = false
   private var translationTargetOverride: TranslationTarget?
+  private(set) var activeTranslationTarget: TranslationTarget? {
+    didSet { if oldValue != activeTranslationTarget { notifyState() } }
+  }
   var translation: MacTranslationPair? {
     didSet { if oldValue != translation { notifyState() } }
   }
+  #if os(macOS)
+    private var cursorSwap: (target: MacTarget, state: MacCursorSwap)?
+    private(set) var swappingCursor = false {
+      didSet { if oldValue != swappingCursor { notifyState() } }
+    }
+    var cursorSwapTitle: String? { cursorSwap?.state.swapButtonTitle }
+  #endif
   private(set) var translatingTranscript = false {
     didSet { if oldValue != translatingTranscript { notifyState() } }
   }
@@ -504,7 +514,12 @@ final class Recorder {
     copyOnFinish = copy
     translateOnFinish = translate
     translationTargetOverride = target
+    activeTranslationTarget = nil
     translation = nil
+    #if os(macOS)
+      cursorSwap = nil
+      swappingCursor = false
+    #endif
     failed = nil
     notice = ""
     var appID: String?
@@ -857,6 +872,7 @@ final class Recorder {
       switch postProcess {
       case .translate(let target):
         guard flow.beginTranslation(id) else { return }
+        activeTranslationTarget = target
         do {
           let editorKey = try prefetchedEditorKey?.get() ?? Vault.read(config.editorAccount)
           let translated = try await Client.translate(
@@ -895,14 +911,17 @@ final class Recorder {
         let delivery = await destination?.deliver(text)
       #endif
       #if os(macOS)
-        // Hide the strip before completion can flash "Cancelled" or "Inserted" on it.
-        if delivery?.dismissesPanelImmediately == true,
+        // Hide the strip before completion can flash "Cancelled" or "Inserted" on it,
+        // unless a translated insertion keeps the strip open for the 4-second swap toast.
+        let keepForSwap = translatedTarget != nil && translation != nil
+        if !keepForSwap, delivery?.dismissesPanelImmediately == true,
           flow.id == id, flow.phase == .delivering
         {
           CapturePanel.finish(immediately: true)
         }
       #endif
       guard flow.complete(id) else { return }
+      activeTranslationTarget = nil
       stream = nil
       let archiveAudio = library.mode == .audio ? (retainOriginalPCM ? pcm : filtered) : Data()
       library.archiveInBackground(text: text, pcm: archiveAudio) { [weak self] in
@@ -916,30 +935,48 @@ final class Recorder {
         if let delivery {
           let deliveredTo = destination
           destination = nil
-          switch delivery {
-          case .insert:
-            shortcutResult = ""
-            if sendAfterFinish, deliveredTo?.pressReturn() != true {
-              notice = "Inserted, but couldn’t send Enter in the original app."
+          if let pair = translation, translatedTarget != nil, let deliveredTo,
+            delivery != .review
+          {
+            let insertedInField = delivery == .insert || delivery == .insertedAndCopied
+            let swap = MacCursorSwap(pair: pair, insertedInField: insertedInField)
+            cursorSwap = (target: deliveredTo, state: swap)
+            shortcutResult = swap.toastStatus
+            if !insertedInField {
+              notice =
+                delivery == .copiedUnconfirmed
+                ? "Couldn’t confirm insertion. Copied to clipboard. Check the field before pressing ⌘V."
+                : "Copied to clipboard. Press ⌘V to paste your dictation."
             }
-          case .insertedAndCopied:
-            shortcutResult = "Inserted and copied to clipboard"
-            if sendAfterFinish, deliveredTo?.pressReturn() != true {
-              notice = "Inserted, but couldn’t send Enter in the original app."
+            sendAfterFinish = false
+            notifyState()
+            CapturePanel.finish()
+          } else {
+            switch delivery {
+            case .insert:
+              shortcutResult = ""
+              if sendAfterFinish, deliveredTo?.pressReturn() != true {
+                notice = "Inserted, but couldn’t send Enter in the original app."
+              }
+            case .insertedAndCopied:
+              shortcutResult = "Inserted and copied to clipboard"
+              if sendAfterFinish, deliveredTo?.pressReturn() != true {
+                notice = "Inserted, but couldn’t send Enter in the original app."
+              }
+            case .clipboard:
+              shortcutResult = "Copied to clipboard · ⌘V to paste"
+              notice = "Copied to clipboard. Press ⌘V to paste your dictation."
+            case .copiedUnconfirmed:
+              shortcutResult = "Copied to clipboard · Check before pasting"
+              notice =
+                "Couldn’t confirm insertion. Copied to clipboard. Check the field before pressing ⌘V."
+            case .review:
+              shortcutResult = "Copy from Yapperly"
+              notice = "Couldn’t confirm delivery. Your transcript is here."
             }
-          case .clipboard:
-            shortcutResult = "Copied to clipboard · ⌘V to paste"
-            notice = "Copied to clipboard. Press ⌘V to paste your dictation."
-          case .copiedUnconfirmed:
-            shortcutResult = "Copied to clipboard · Check before pasting"
-            notice =
-              "Couldn’t confirm insertion. Copied to clipboard. Check the field before pressing ⌘V."
-          case .review:
-            shortcutResult = "Copy from Yapperly"
-            notice = "Couldn’t confirm delivery. Your transcript is here."
+            sendAfterFinish = false
+            if !delivery.dismissesPanelImmediately { CapturePanel.finish() }
           }
-          sendAfterFinish = false
-          if !delivery.dismissesPanelImmediately { CapturePanel.finish() }
         }
         MacMemory.relievePressure()
       #else
@@ -1084,6 +1121,11 @@ final class Recorder {
     sendAfterFinish = false
     translateOnFinish = false
     translationTargetOverride = nil
+    activeTranslationTarget = nil
+    #if os(macOS)
+      cursorSwap = nil
+      swappingCursor = false
+    #endif
     let cancelledID = flow.id
     flow.cancel()
     signalStartWaiters(for: cancelledID)
@@ -1113,6 +1155,65 @@ final class Recorder {
     translation = pair
     text = next
   }
+
+  #if os(macOS)
+    func clearCursorSwap() {
+      guard cursorSwap != nil else { return }
+      cursorSwap = nil
+      notifyState()
+    }
+
+    func swapCursorTranslation() {
+      guard !busy, !swappingCursor, var current = cursorSwap else { return }
+      let nextLabel = current.state.swapButtonTitle
+      let replacement = current.state.pair.alternateText
+      if current.state.insertedInField {
+        swappingCursor = true
+        Task { @MainActor [weak self] in
+          guard let self else { return }
+          defer { self.swappingCursor = false }
+          guard !self.busy, var active = self.cursorSwap else { return }
+          let replaced = await active.target.replaceInsertion(using: active.state)
+          guard !self.busy, self.cursorSwap != nil else { return }
+          if replaced {
+            let next = active.state.applySwap(replacedInField: true)
+            self.cursorSwap = active
+            self.translation = active.state.pair
+            self.text = next
+            self.shortcutResult = active.state.toastStatus
+            self.notifyState()
+            CapturePanel.finish()
+          } else {
+            let copied = copyText(replacement)
+            let next = active.state.applySwap(replacedInField: false)
+            self.cursorSwap = nil
+            self.translation = active.state.pair
+            self.text = next
+            self.shortcutResult =
+              copied
+              ? "Copied \(nextLabel) · ⌘V to paste"
+              : "Couldn’t swap in field. Copy from Yapperly."
+            self.notifyState()
+            CapturePanel.finish()
+          }
+        }
+      } else {
+        let copied = copyText(replacement)
+        let next = current.state.applySwap(replacedInField: false)
+        if copied {
+          cursorSwap = current
+          shortcutResult = current.state.toastStatus
+        } else {
+          cursorSwap = nil
+          shortcutResult = "Couldn’t copy \(nextLabel). Copy from Yapperly."
+        }
+        translation = current.state.pair
+        text = next
+        notifyState()
+        CapturePanel.finish()
+      }
+    }
+  #endif
 
   /// Translates the current transcript on demand using the saved text provider.
   func translateTranscript(to target: TranslationTarget? = nil) async {

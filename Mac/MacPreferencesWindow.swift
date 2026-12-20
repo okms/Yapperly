@@ -54,6 +54,9 @@
     private let sendHintLabel = makeMacLabel(
       "While dictating, press Shift + Right Command to paste and send with Enter.",
       font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
+    private let translateHintLabel = makeMacLabel(
+      "While dictating, press Control + Shift + Right Command to translate and paste.",
+      font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
     private let panelPopup = NSPopUpButton()
     private let panelHintLabel = makeMacLabel(
       "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
@@ -101,12 +104,23 @@
     private let polishCheck = NSButton(
       checkboxWithTitle: "Clean up after dictation", target: nil, action: nil)
     private let polishContainer = NSStackView()
+    private let translateCheck = NSButton(
+      checkboxWithTitle: "Offer translation", target: nil, action: nil)
+    private let translateContainer = NSStackView()
+    private let translationTargetPopup = NSPopUpButton()
+    private let textProviderContainer = NSStackView()
     private let editorPopup = NSPopUpButton()
     private let textModelField = NSTextField()
     private let instructionScroll: NSScrollView
     private let instructionView: NSTextView
     private let cleanupModelHintScroll: NSScrollView
     private let cleanupModelHintView: NSTextView
+    private let writingRulesLabel = makeMacLabel(
+      "Writing rules (optional)", font: .systemFont(ofSize: 12))
+    private let writingRulesScroll: NSScrollView
+    private let writingRulesView: NSTextView
+    private let textRecipientLabel = makeMacLabel(
+      "", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
 
     // Cursor context controls
     private let contextCheck = NSButton(
@@ -158,7 +172,10 @@
       self.meetingSummary = UserDefaults.standard.bool(forKey: MacMeetingSession.summaryKey)
       (speechHintScroll, speechHintView) = makeLeanTextView(font: .systemFont(ofSize: 12))
       (instructionScroll, instructionView) = makeLeanTextView(font: .systemFont(ofSize: 12))
-      (cleanupModelHintScroll, cleanupModelHintView) = makeLeanTextView(font: .systemFont(ofSize: 12))
+      (cleanupModelHintScroll, cleanupModelHintView) = makeLeanTextView(
+        font: .systemFont(ofSize: 12))
+      (writingRulesScroll, writingRulesView) = makeLeanTextView(font: .systemFont(ofSize: 12))
+      writingRulesView.string = options.writingRules
 
       let sheet = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 530, height: 640),
@@ -189,13 +206,14 @@
     }
 
     private var usesOther: Bool {
-      options.route == .compatible || (options.polish && options.editor == .compatible)
+      options.route == .compatible
+        || (options.usesTextProvider && options.editor == .compatible)
     }
 
     private var accounts: [String] {
       var list: [String] = []
       if !options.route.isLocal, let speech = try? options.account { list.append(speech) }
-      if options.polish, let editor = try? options.editorAccount, !list.contains(editor) {
+      if options.usesTextProvider, let editor = try? options.editorAccount, !list.contains(editor) {
         list.append(editor)
       }
       return list
@@ -249,6 +267,7 @@
       stack.addArrangedSubview(holdHintLabel)
       stack.addArrangedSubview(modifierHintLabel)
       stack.addArrangedSubview(sendHintLabel)
+      stack.addArrangedSubview(translateHintLabel)
 
       panelPopup.addItems(withTitles: MacPanelStyle.allCases.map(\.rawValue))
       panelPopup.target = self
@@ -368,17 +387,6 @@
       polishContainer.alignment = .leading
       polishContainer.spacing = 8
       polishContainer.translatesAutoresizingMaskIntoConstraints = false
-      editorPopup.addItems(withTitles: ["Google Gemini", "OpenAI compatible"])
-      editorPopup.target = self
-      editorPopup.action = #selector(editorChanged)
-      addLabeledRow("Text provider", control: editorPopup, to: polishContainer)
-
-      textModelField.placeholderString = "Text model"
-      textModelField.delegate = self
-      textModelField.translatesAutoresizingMaskIntoConstraints = false
-      textModelField.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
-      addLabeledRow("Text model", control: textModelField, to: polishContainer)
-
       polishContainer.addArrangedSubview(makeMacLabel("Instructions"))
       instructionView.string = options.instruction
       polishContainer.addArrangedSubview(instructionScroll)
@@ -406,12 +414,57 @@
       let resetBtn = NSButton(
         title: "Reset instructions", target: self, action: #selector(resetInstructions))
       polishContainer.addArrangedSubview(resetBtn)
-      polishContainer.addArrangedSubview(
-        makeMacLabel(
-          "The text provider receives your transcript and instructions.",
-          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
       stack.addArrangedSubview(polishContainer)
       polishContainer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+      translateCheck.target = self
+      translateCheck.action = #selector(translateChanged)
+      stack.addArrangedSubview(translateCheck)
+
+      translateContainer.orientation = .vertical
+      translateContainer.alignment = .leading
+      translateContainer.spacing = 8
+      translateContainer.translatesAutoresizingMaskIntoConstraints = false
+      translationTargetPopup.addItems(
+        withTitles: TranslationTarget.allCases.map(\.name))
+      translationTargetPopup.target = self
+      translationTargetPopup.action = #selector(translationTargetChanged)
+      addLabeledRow("Target language", control: translationTargetPopup, to: translateContainer)
+      translateContainer.addArrangedSubview(
+        makeMacLabel(
+          "Translate finished dictation into the selected language using the text provider below. Translation tidies the wording on its own without using cleanup instructions, cursor context or the active app name.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+      stack.addArrangedSubview(translateContainer)
+      translateContainer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+      textProviderContainer.orientation = .vertical
+      textProviderContainer.alignment = .leading
+      textProviderContainer.spacing = 8
+      textProviderContainer.translatesAutoresizingMaskIntoConstraints = false
+      editorPopup.addItems(withTitles: ["Google Gemini", "OpenAI compatible"])
+      editorPopup.target = self
+      editorPopup.action = #selector(editorChanged)
+      addLabeledRow("Text provider", control: editorPopup, to: textProviderContainer)
+
+      textModelField.placeholderString = "Text model"
+      textModelField.delegate = self
+      textModelField.translatesAutoresizingMaskIntoConstraints = false
+      textModelField.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
+      addLabeledRow("Text model", control: textModelField, to: textProviderContainer)
+
+      textProviderContainer.addArrangedSubview(writingRulesLabel)
+      textProviderContainer.addArrangedSubview(writingRulesScroll)
+      NSLayoutConstraint.activate([
+        writingRulesScroll.heightAnchor.constraint(equalToConstant: 64),
+        writingRulesScroll.widthAnchor.constraint(equalTo: textProviderContainer.widthAnchor),
+      ])
+      textProviderContainer.addArrangedSubview(
+        makeMacLabel(
+          "Applies to both cleanup and translation, such as punctuation or tone preferences. Empty by default.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+      textProviderContainer.addArrangedSubview(textRecipientLabel)
+      stack.addArrangedSubview(textProviderContainer)
+      textProviderContainer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
       contextCheck.target = self
       contextCheck.action = #selector(cursorContextChanged)
@@ -641,6 +694,7 @@
       holdHintLabel.isHidden = shortcutMode == .toggle
       modifierHintLabel.isHidden = shortcutKey.modifier == nil
       sendHintLabel.isHidden = shortcutKey != .command
+      translateHintLabel.isHidden = shortcutKey != .command || !options.translate
       if let idx = MacPanelStyle.allCases.firstIndex(of: panelStyle) {
         panelPopup.selectItem(at: idx)
       }
@@ -692,17 +746,55 @@
           style.modelInstruction(for: options.textModel, role: .cleanup) ?? ""
       }
       polishContainer.isHidden = hidePolish
+      translateCheck.state = options.translate ? .on : .off
+      translateContainer.isHidden = !options.translate
+      if let idx = TranslationTarget.allCases.firstIndex(of: options.translationTarget) {
+        translationTargetPopup.selectItem(at: idx)
+      }
+      textProviderContainer.isHidden = !options.usesTextProvider
       editorPopup.selectItem(at: options.editor == .google ? 0 : 1)
       if textModelField.stringValue != options.textModel {
         textModelField.stringValue = options.textModel
       }
+      if options.polish && options.translate {
+        textRecipientLabel.stringValue =
+          "The text provider receives your transcript for cleanup and when you choose translation."
+      } else if options.polish {
+        textRecipientLabel.stringValue =
+          "The text provider receives your transcript and instructions."
+      } else if options.translate {
+        textRecipientLabel.stringValue =
+          "The text provider receives your transcript when you choose translation."
+      } else {
+        textRecipientLabel.stringValue = ""
+      }
 
-      testHintLabel.stringValue =
-        options.route.isLocal
-        ? (options.polish
-          ? "Checks on-device speech and sends a sample sentence to your cleanup provider. Charges may apply."
-          : "Checks Speech Recognition access and on-device language support.")
-        : "Tests Live setup or uploads one second of silence. Cleanup uses a sample sentence if enabled. Provider charges may apply."
+      if options.route.isLocal {
+        if options.polish && options.translate {
+          testHintLabel.stringValue =
+            "Checks on-device speech and sends a sample sentence to test cleanup and translation. Charges may apply."
+        } else if options.polish {
+          testHintLabel.stringValue =
+            "Checks on-device speech and sends a sample sentence to your cleanup provider. Charges may apply."
+        } else if options.translate {
+          testHintLabel.stringValue =
+            "Checks on-device speech and sends a sample sentence to your translation provider. Charges may apply."
+        } else {
+          testHintLabel.stringValue =
+            "Checks Speech Recognition access and on-device language support."
+        }
+      } else {
+        if options.polish && options.translate {
+          testHintLabel.stringValue =
+            "Tests Live setup or uploads one second of silence. Cleanup and translation each send a sample sentence. Provider charges may apply."
+        } else if options.translate {
+          testHintLabel.stringValue =
+            "Tests Live setup or uploads one second of silence. Translation uses a sample sentence. Provider charges may apply."
+        } else {
+          testHintLabel.stringValue =
+            "Tests Live setup or uploads one second of silence. Cleanup uses a sample sentence if enabled. Provider charges may apply."
+        }
+      }
       testButton.isEnabled = !checking
       saveButton.isEnabled = !checking
       if checking { testSpinner.startAnimation(nil) } else { testSpinner.stopAnimation(nil) }
@@ -844,6 +936,21 @@
       refreshUI()
     }
 
+    @objc private func translateChanged() {
+      options.translate = translateCheck.state == .on
+      message = ""
+      refreshKeychainPresence()
+      refreshUI()
+    }
+
+    @objc private func translationTargetChanged() {
+      let idx = translationTargetPopup.indexOfSelectedItem
+      guard idx >= 0, idx < TranslationTarget.allCases.count else { return }
+      options.translationTarget = TranslationTarget.allCases[idx]
+      message = ""
+      refreshUI()
+    }
+
     @objc private func cursorContextChanged() {
       options.cursorContext = contextCheck.state == .on
       message = ""
@@ -913,6 +1020,7 @@
 
     @objc private func testConnection() {
       options.instruction = instructionView.string
+      options.writingRules = writingRulesView.string
       checking = true
       message = ""
       refreshUI()
@@ -949,7 +1057,7 @@
           }
           failed = false
           message =
-            options.route.isLocal && !options.polish
+            options.route.isLocal && !options.usesTextProvider
             ? "On-device speech is available on this device."
             : "Connection successful. Save to use these settings."
         } catch {
@@ -994,6 +1102,7 @@
 
     @objc private func saveTapped() {
       options.instruction = instructionView.string
+      options.writingRules = writingRulesView.string
       syncModelHintViews()
       do {
         if !usesOther { options.base = recorder.options.base }
@@ -1072,6 +1181,9 @@
           UserDefaults.standard.set(oldMeetingVoices, forKey: MacMeetingSession.voicesKey)
           UserDefaults.standard.set(oldMeetingSummary, forKey: MacMeetingSession.summaryKey)
         }
+        let newTranslate = self.options.translate
+        operations.append { MacAccess.translationChordEnabled = newTranslate }
+        rollback.append { MacAccess.translationChordEnabled = oldOptions.translate }
         try TransactionalCommit.run(operations: operations, rollback: rollback)
         MacMeetingSession.shared.applyOfferSetting()
         recorder.notice = ""

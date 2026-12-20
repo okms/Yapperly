@@ -404,6 +404,7 @@
       "", font: .systemFont(ofSize: 13), color: MacTheme.whiteCG, wrapped: true)
     private var waveform: MacWaveformView?
     private var cancelButton: MacClickButton?
+    private var translateFinishButton: MacClickButton?
     private var primaryButton: MacClickButton!
     private var primarySpinner: MacSpinnerView?
     private let primaryIconLayer = CALayer()
@@ -424,6 +425,8 @@
     private let transcriptTitleLayer = MacStudioContentView.makeTextLayer(
       "Transcript", font: .systemFont(ofSize: 15, weight: .semibold), color: MacTheme.labelColor(dark: false).cgColor)
     private var restoreButton: MacClickButton?
+    private var translationSwapButton: MacClickButton?
+    private var translateTranscriptButton: MacClickButton?
     private var clearButton: MacClickButton!
     private var copyButton: MacClickButton!
     private var placeholderButton: MacClickButton?
@@ -434,6 +437,7 @@
     private let routeFooterLayer = MacStudioContentView.makeTextLayer(
       "", font: .systemFont(ofSize: 11), color: MacTheme.secondaryLabelColor(dark: false).cgColor)
     private var cleanupFooterLayer: CATextLayer?
+    private var translationFooterLayer: CATextLayer?
     private let wordCountLayer = MacStudioContentView.makeTextLayer(
       "0 words", font: .systemFont(ofSize: 11),
       color: MacTheme.secondaryLabelColor(dark: false).cgColor, alignment: .right)
@@ -534,6 +538,7 @@
       transcriptTitleLayer.foregroundColor = primaryCG
       routeFooterLayer.foregroundColor = secondaryCG
       cleanupFooterLayer?.foregroundColor = secondaryCG
+      translationFooterLayer?.foregroundColor = secondaryCG
       wordCountLayer.foregroundColor = secondaryCG
       CATransaction.commit()
 
@@ -758,6 +763,7 @@
 
       // Action row (height 46)
       let showCancel = cancelButton.map { !$0.isHidden } ?? false
+      let showTranslateFinish = translateFinishButton.map { !$0.isHidden } ?? false
       var primaryX = pad + deckPad
       var primaryW = deckInnerW
       if showCancel, let cb = cancelButton {
@@ -765,7 +771,16 @@
         primaryX += 39 + 12
         primaryW -= 39 + 12
       }
+      var translateW: CGFloat = 0
+      if showTranslateFinish, let tb = translateFinishButton {
+        translateW = max(72, ceil(tb.measuredSize().width))
+        primaryW -= translateW + 10
+      }
       primaryButton.frame = CGRect(x: primaryX, y: dy, width: max(80, primaryW), height: 46)
+      if showTranslateFinish, let tb = translateFinishButton {
+        tb.frame = CGRect(
+          x: primaryButton.frame.maxX + 10, y: dy, width: translateW, height: 46)
+      }
       let primaryText = (primaryTitleLayer.string as? String) ?? ""
       let primarySz = Self.measureText(primaryText, font: Self.primaryFont)
       let iconW: CGFloat = 15
@@ -838,6 +853,16 @@
       rightX -= copySz.width + 6
       clearButton.frame = CGRect(x: rightX - clearSz.width, y: pillY, width: clearSz.width, height: clearSz.height)
       rightX -= clearSz.width + 6
+      if let tb = translateTranscriptButton, !tb.isHidden {
+        let tSz = tb.measuredSize()
+        tb.frame = CGRect(x: rightX - tSz.width, y: pillY, width: tSz.width, height: tSz.height)
+        rightX -= tSz.width + 6
+      }
+      if let sb = translationSwapButton, !sb.isHidden {
+        let sSz = sb.measuredSize()
+        sb.frame = CGRect(x: rightX - sSz.width, y: pillY, width: sSz.width, height: sSz.height)
+        rightX -= sSz.width + 6
+      }
       if let rb = restoreButton, !rb.isHidden {
         let rSz = rb.measuredSize()
         rb.frame = CGRect(x: rightX - rSz.width, y: pillY, width: rSz.width, height: rSz.height)
@@ -852,10 +877,18 @@
       let footerY = cardTop + cardH - 12 - footerH
       routeFooterLayer.frame = CGRect(
         x: pad + cPad, y: footerY, width: routeSz.width, height: footerH)
+      var footerRightX = routeFooterLayer.frame.maxX
       if let cfl = cleanupFooterLayer, !cfl.isHidden {
         let cfSz = Self.measureText("✦ Cleanup", font: Self.footerFont)
         cfl.frame = CGRect(
-          x: routeFooterLayer.frame.maxX + 6, y: footerY, width: cfSz.width, height: footerH)
+          x: footerRightX + 6, y: footerY, width: cfSz.width, height: footerH)
+        footerRightX = cfl.frame.maxX
+      }
+      if let tfl = translationFooterLayer, !tfl.isHidden {
+        let tfText = (tfl.string as? String) ?? ""
+        let tfSz = Self.measureText(tfText, font: Self.footerFont)
+        tfl.frame = CGRect(
+          x: footerRightX + 6, y: footerY, width: tfSz.width, height: footerH)
       }
       wordCountLayer.frame = CGRect(
         x: pad + contentW - cPad - max(60, wordSz.width), y: footerY,
@@ -967,6 +1000,40 @@
       return rb
     }
 
+    private func ensureTranslateFinishButton() -> MacClickButton {
+      if let translateFinishButton { return translateFinishButton }
+      let tb = MacClickButton(
+        title: "→ EN",
+        font: .systemFont(ofSize: 13.5, weight: .semibold),
+        textColor: { _, _ in MacTheme.white },
+        fill: { _, active in MacTheme.whiteAlphaCG(active ? 0.30 : 0.20) },
+        cornerRadius: 23,
+        horizontalPadding: 14,
+        verticalPadding: 0,
+        onClick: { [weak self] in self?.translateFinishTapped() })
+      addSubview(tb)
+      translateFinishButton = tb
+      return tb
+    }
+
+    private func ensureTranslationSwapButton() -> MacClickButton {
+      if let translationSwapButton { return translationSwapButton }
+      let sb = makeInlinePill("Original") { [weak self] in self?.swapTranslationTapped() }
+      sb.toolTip = "Swap translation and original"
+      addSubview(sb)
+      translationSwapButton = sb
+      return sb
+    }
+
+    private func ensureTranslateTranscriptButton() -> MacClickButton {
+      if let translateTranscriptButton { return translateTranscriptButton }
+      let tb = makeInlinePill("Translate ▾") { [weak self] in self?.showTranslateMenu() }
+      tb.toolTip = "Translate transcript"
+      addSubview(tb)
+      translateTranscriptButton = tb
+      return tb
+    }
+
     private func ensureCleanupFooterLayer() -> CATextLayer {
       if let cleanupFooterLayer { return cleanupFooterLayer }
       let tl = Self.makeTextLayer(
@@ -975,6 +1042,22 @@
       layer?.addSublayer(tl)
       cleanupFooterLayer = tl
       return tl
+    }
+
+    private func ensureTranslationFooterLayer() -> CATextLayer {
+      if let translationFooterLayer { return translationFooterLayer }
+      let tl = Self.makeTextLayer(
+        "", font: Self.footerFont,
+        color: MacTheme.secondaryLabelColor(dark: MacTheme.isDark(effectiveAppearance)).cgColor)
+      layer?.addSublayer(tl)
+      translationFooterLayer = tl
+      return tl
+    }
+
+    private func studioTranslationTarget() -> TranslationTarget? {
+      recorder.options.macTranslationTarget { account in
+        Vault.cachedContains(account) ?? Vault.contains(account)
+      }
     }
 
     private func ensureDraftLabel() -> NSTextField {
@@ -1116,6 +1199,16 @@
         cancelButton?.isHidden = true
       }
 
+      if phase == .recording, let target = studioTranslationTarget() {
+        let tb = ensureTranslateFinishButton()
+        tb.isHidden = false
+        tb.title = target.compactLabel
+        tb.toolTip = "Finish and translate to \(target.name)"
+        tb.accessibilityText = "Finish and translate to \(target.name)"
+      } else {
+        translateFinishButton?.isHidden = true
+      }
+
       let actionText: String =
         if phase != .idle {
           phase == .recording ? "Finish" : statusText
@@ -1197,16 +1290,39 @@
       }
 
       // Transcript card
-      let showRestore = !recorder.original.isEmpty && recorder.original != recorder.text
-      if showRestore {
-        let rb = ensureRestoreButton()
-        rb.isHidden = false
-        rb.isEnabled = !recorder.busy && !recorder.showingSetup && !recorder.showingExtras
-      } else {
+      let interactive =
+        !recorder.busy && !recorder.translatingTranscript && !recorder.showingSetup
+        && !recorder.showingExtras
+      if let pair = recorder.translation {
+        let sb = ensureTranslationSwapButton()
+        sb.isHidden = false
+        sb.title = pair.toggleTitle
+        sb.accessibilityText = "Switch to \(pair.toggleTitle)"
+        sb.isEnabled = interactive
         restoreButton?.isHidden = true
+      } else {
+        translationSwapButton?.isHidden = true
+        let showRestore = !recorder.original.isEmpty && recorder.original != recorder.text
+        if showRestore {
+          let rb = ensureRestoreButton()
+          rb.isHidden = false
+          rb.isEnabled = interactive
+        } else {
+          restoreButton?.isHidden = true
+        }
       }
-      clearButton.isEnabled = !recorder.busy && !recorder.text.isEmpty
-      copyButton.isEnabled = !recorder.busy && !recorder.text.isEmpty
+      let canTranslateTranscript =
+        recorder.options.translate && !recorder.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      if canTranslateTranscript || recorder.translatingTranscript {
+        let tb = ensureTranslateTranscriptButton()
+        tb.isHidden = false
+        tb.title = recorder.translatingTranscript ? "Translating…" : "Translate ▾"
+        tb.isEnabled = interactive
+      } else {
+        translateTranscriptButton?.isHidden = true
+      }
+      clearButton.isEnabled = interactive && !recorder.text.isEmpty
+      copyButton.isEnabled = interactive && !recorder.text.isEmpty
       copyButton.title = copied ? "✓ Copied" : "Copy"
 
       if !recorder.text.isEmpty {
@@ -1218,7 +1334,7 @@
           tv.string = recorder.text
           updatingTextView = false
         }
-        tv.isEditable = !recorder.busy
+        tv.isEditable = !recorder.busy && !recorder.translatingTranscript
       }
 
       if !recorder.draft.isEmpty {
@@ -1236,6 +1352,13 @@
         ensureCleanupFooterLayer().isHidden = false
       } else {
         cleanupFooterLayer?.isHidden = true
+      }
+      if recorder.options.translate {
+        let tfl = ensureTranslationFooterLayer()
+        tfl.string = "→ " + recorder.options.translationTarget.name
+        tfl.isHidden = false
+      } else {
+        translationFooterLayer?.isHidden = true
       }
       let words = recorder.text.split(whereSeparator: \.isWhitespace).count
       wordCountLayer.string = "\(words) words"
@@ -1293,6 +1416,38 @@
         recorder.start()
       } else {
         recorder.stop()
+      }
+    }
+
+    private func translateFinishTapped() {
+      recorder.stop(translate: true)
+    }
+
+    private func swapTranslationTapped() {
+      recorder.toggleTranslation()
+    }
+
+    private func showTranslateMenu() {
+      guard let anchor = translateTranscriptButton else { return }
+      let menu = NSMenu()
+      for (idx, target) in TranslationTarget.allCases.enumerated() {
+        let item = NSMenuItem(
+          title: "Translate to \(target.name)",
+          action: #selector(translateTranscriptMenuItem(_:)), keyEquivalent: "")
+        item.target = self
+        item.tag = idx
+        item.state = target == recorder.options.translationTarget ? .on : .off
+        menu.addItem(item)
+      }
+      menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height), in: anchor)
+    }
+
+    @objc private func translateTranscriptMenuItem(_ sender: NSMenuItem) {
+      let targets = TranslationTarget.allCases
+      guard sender.tag >= 0, sender.tag < targets.count else { return }
+      let target = targets[sender.tag]
+      Task { @MainActor [weak self] in
+        await self?.recorder.translateTranscript(to: target)
       }
     }
 

@@ -65,7 +65,7 @@
     private static var translateCommandLatched = false
     private static var selectedModifierDown = false
     private static var translationModifierDown = false
-    /// Enables Option + Right Command while dictating to finish and translate. Off until enabled.
+    /// Enables Control + Shift + Right Command while dictating to finish and translate. Off until enabled.
     static var translationChordEnabled = false
 
     static var launchAtLogin: Bool { SMAppService.mainApp.status == .enabled }
@@ -257,17 +257,25 @@
         selectedModifierDown = flags.contains(flag)
       }
 
-      if selected == .command, selectedModifierDown, flags == [.command, .shift] {
-        sendCommandLatched = true
-        event(.send)
-        return
-      }
-
       if translationChordEnabled, selected == .command, selectedModifierDown,
-        flags == [.command, .option]
+        flags == [.command, .shift, .control]
       {
         translateCommandLatched = true
         event(.translate)
+        return
+      }
+
+      // Holding Right Command and pressing Control first on the way to Control + Shift + Right Command
+      // should not cancel the hold before Shift lands.
+      if translationChordEnabled, selected == .command, selectedModifierDown,
+        flags == [.command, .control]
+      {
+        return
+      }
+
+      if selected == .command, selectedModifierDown, flags == [.command, .shift] {
+        sendCommandLatched = true
+        event(.send)
         return
       }
 
@@ -640,6 +648,57 @@
         text, to: self, allowPaste: MacAccess.pasteFallback, preferPaste: preferPaste)
     }
 
+    /// Replaces the just-inserted wording in the same field only while the text before the caret
+    /// still matches verbatim. Never touches a changed, unfocused, or unverified field.
+    func replaceInsertion(using swap: MacCursorSwap) async -> Bool {
+      guard let (activeField, state) = matchingFieldAndState,
+        let candidateRange = state.transcriptRange(for: swap.pair.activeText)
+      else { return false }
+      let textBefore = Self.string(in: candidateRange, of: activeField)
+      guard let verifiedRange = swap.replacementRange(in: state, textBeforeCaret: textBefore)
+      else { return false }
+      var cfRange = CFRange(location: verifiedRange.location, length: verifiedRange.length)
+      guard let rangeValue = AXValueCreate(.cfRange, &cfRange),
+        AXUIElementSetAttributeValue(
+          activeField, kAXSelectedTextRangeAttribute as CFString, rangeValue) == .success
+      else { return false }
+
+      let replacement = swap.pair.alternateText
+      let selectionState = CursorState(selection: verifiedRange, count: state.count)
+      let preferPaste =
+        isPasteableRole && MacAccess.pasteFallback
+        && Delivery.prefersPaste(
+          electron: bundlesElectron, ancestorRoles: bundlesElectron ? [] : ancestorRoles)
+      let sentEdit = !preferPaste && requestInsertion(replacement)
+      if sentEdit {
+        // An acknowledged or timed-out AX write may still land later. Never paste a second copy.
+        return await confirmReplacement(replacement, from: selectionState)
+      }
+      guard MacAccess.pasteFallback, isPasteableRole else { return false }
+      originalCount = board.changeCount
+      insertionAttempted = false
+      guard copy(replacement, forPaste: true) else { return false }
+      let pasted = ownsCopy(replacement) && requestPaste(replacement)
+      if pasted, await confirmReplacement(replacement, from: selectionState) {
+        if ownsCopy(replacement) { restoreClipboard() }
+        return true
+      }
+      if ownsCopy(replacement) { restoreClipboard() }
+      return false
+    }
+
+    private func confirmReplacement(_ text: String, from baseline: CursorState) async -> Bool {
+      let delays = [4, 8, 12, 20, 35, 60, 100, 140, 121]
+      for delay in delays {
+        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return false }
+        guard let (activeField, after) = matchingFieldAndState else { return false }
+        guard after != baseline else { continue }
+        let inserted = Self.string(in: after.transcriptRange(for: text), of: activeField)
+        if baseline.confirms(text, after: after, inserted: inserted) { return true }
+      }
+      return false
+    }
+
     func requestInsertion(_ text: String) -> Bool {
       insertionAttempted = true
       guard let pid, let field,
@@ -771,6 +830,7 @@
     private static var dismiss: Task<Void, Never>?
     private static var currentStyle = MacPanelStyle.defaultStyle
     private static var currentMetrics: MacScreenMetrics?
+    private static weak var activeRecorder: Recorder?
 
     private static func metrics(for screen: NSScreen) -> MacScreenMetrics {
       let frame = screen.frame
@@ -808,6 +868,7 @@
         ? NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 1) : .floating
       currentStyle = style
       currentMetrics = screenMetrics
+      activeRecorder = recorder
       let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
       // A zero-duration animator write replaces any fade still in flight, so it cannot land
       // on the new strip afterwards.
@@ -869,6 +930,8 @@
         panel.orderOut(nil)
         panel.contentView = nil
         panel.alphaValue = 1
+        activeRecorder?.clearCursorSwap()
+        activeRecorder = nil
         MacMemory.relievePressure()
         return
       }
@@ -889,6 +952,8 @@
         (panel.contentView as? CaptureStripView)?.detach()
         panel.contentView = nil
         panel.alphaValue = 1
+        activeRecorder?.clearCursorSwap()
+        activeRecorder = nil
         MacMemory.relievePressure()
       }
     }
@@ -943,8 +1008,13 @@
     private let badgeContainer = NSView()
     private let badgeLabel = makeMacLabel("", font: .systemFont(ofSize: 10.5, weight: .semibold))
     private let modelLabel = makeMacLabel("", font: .systemFont(ofSize: 11.5))
+    private var translateButton: MacClickButton?
+    private var translateWidthConstraint: NSLayoutConstraint?
+    private var swapButton: MacClickButton?
+    private var swapWidthConstraint: NSLayoutConstraint?
     private var finishButton: MacClickButton?
     private var cancelButton: MacClickButton?
+    private let translationTarget: TranslationTarget?
     /// False until every subview exists, so an early appearance change never touches them.
     private var isConfigured = false
     private var previewHeightConstraint: NSLayoutConstraint?
@@ -958,6 +1028,7 @@
       self.stripWidth = width
       self.style = style
       self.metrics = metrics
+      self.translationTarget = recorder.options.macTranslationTarget(hasKey: Vault.contains)
       let notch = MacPanelGeometry.usesHardwareNotch(style: style, metrics: metrics)
       self.usesHardwareNotch = notch
       let kind: Layout = notch ? .notch : (style == .bottomCapsule ? .capsule : .panel)
@@ -1171,6 +1242,53 @@
       case .notch: (finishSize, cancelSize) = (24, 20)
       }
       let forced = usesHardwareNotch
+      if let target = translationTarget {
+        let fontSize: CGFloat = layoutKind == .notch ? 10.5 : 11.5
+        let hPad: CGFloat = layoutKind == .notch ? 6 : 8
+        let button = MacClickButton(
+          title: target.compactLabel,
+          font: .systemFont(ofSize: fontSize, weight: .semibold),
+          textColor: { dark, _ in MacTheme.hudTranslateForeground(dark: dark || forced) },
+          fill: { dark, active in MacTheme.hudTranslateTintFillCG(dark: dark || forced, active: active) },
+          cornerRadius: finishSize / 2,
+          horizontalPadding: hPad,
+          verticalPadding: 0,
+          useAutoLayout: true,
+          onClick: { [weak self] in self?.translatePressed() })
+        button.toolTip = "Finish and translate to \(target.name)"
+        button.accessibilityText = "Finish and translate to \(target.name)"
+        let widthConstraint = button.widthAnchor.constraint(
+          equalToConstant: ceil(button.measuredSize().width))
+        translateWidthConstraint = widthConstraint
+        NSLayoutConstraint.activate([
+          widthConstraint,
+          button.heightAnchor.constraint(equalToConstant: finishSize),
+        ])
+        self.translateButton = button
+      }
+
+      let swapHeight: CGFloat = layoutKind == .notch ? 22 : 24
+      let swapBtn = MacClickButton(
+        title: "Original",
+        font: .systemFont(ofSize: 11.5, weight: .semibold),
+        textColor: { dark, _ in MacTheme.hudTranslateForeground(dark: dark || forced) },
+        fill: { dark, active in MacTheme.hudTranslateTintFillCG(dark: dark || forced, active: active) },
+        cornerRadius: swapHeight / 2,
+        horizontalPadding: 9,
+        verticalPadding: 0,
+        useAutoLayout: true,
+        onClick: { [weak self] in self?.swapPressed() })
+      swapBtn.toolTip = "Swap translation and original"
+      swapBtn.isHidden = true
+      let swapWidth = swapBtn.widthAnchor.constraint(
+        equalToConstant: ceil(swapBtn.measuredSize().width))
+      swapWidthConstraint = swapWidth
+      NSLayoutConstraint.activate([
+        swapWidth,
+        swapBtn.heightAnchor.constraint(equalToConstant: swapHeight),
+      ])
+      self.swapButton = swapBtn
+
       let stopSize = round(finishSize * 0.4)
       // Pre-render both appearances once so hover never redraws glyph bitmaps.
       let stopLight = MacAssets.glyphStopSquareCG(
@@ -1283,6 +1401,13 @@
       let controlRow = horizontalRow(spacing: 10)
       controlRow.addArrangedSubview(songbirdBadge)
       controlRow.addArrangedSubview(textStack)
+      if let swapButton {
+        controlRow.addArrangedSubview(swapButton)
+      }
+      if let translateButton {
+        controlRow.addArrangedSubview(translateButton)
+        controlRow.setCustomSpacing(6, after: translateButton)
+      }
       if let finishButton, let cancelButton {
         controlRow.addArrangedSubview(finishButton)
         controlRow.addArrangedSubview(cancelButton)
@@ -1325,6 +1450,13 @@
       capsuleRow.addArrangedSubview(waveform)
       capsuleRow.addArrangedSubview(timerLabel)
       capsuleRow.addArrangedSubview(statusLabel)
+      if let swapButton {
+        capsuleRow.addArrangedSubview(swapButton)
+      }
+      if let translateButton {
+        capsuleRow.addArrangedSubview(translateButton)
+        capsuleRow.setCustomSpacing(6, after: translateButton)
+      }
       if let finishButton, let cancelButton {
         capsuleRow.addArrangedSubview(finishButton)
         capsuleRow.addArrangedSubview(cancelButton)
@@ -1386,6 +1518,9 @@
       rightWing.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 0)
       rightWing.addArrangedSubview(flexSpacer)
       rightWing.addArrangedSubview(waveform)
+      if let translateButton {
+        rightWing.addArrangedSubview(translateButton)
+      }
       if let finishButton, let cancelButton {
         rightWing.addArrangedSubview(finishButton)
         rightWing.addArrangedSubview(cancelButton)
@@ -1406,16 +1541,21 @@
         wingRow.heightAnchor.constraint(equalToConstant: notchRowHeight),
       ])
 
-      // Below-notch drawer: live text, or the completion message once dictation ends.
+      // Below-notch drawer: live text, or the completion message + optional swap pill once dictation ends.
       statusLabel.maximumNumberOfLines = 3
       statusLabel.lineBreakMode = .byWordWrapping
-      statusLabel.preferredMaxLayoutWidth = contentWidth
-      statusLabel.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
+      statusLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+      statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+      let notchResultRow = horizontalRow(spacing: 8)
+      notchResultRow.addArrangedSubview(statusLabel)
+      if let swapButton { notchResultRow.addArrangedSubview(swapButton) }
+      notchResultRow.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
 
       stack.addArrangedSubview(wingRow)
       stack.addArrangedSubview(divider)
       stack.addArrangedSubview(previewContainer)
-      stack.addArrangedSubview(statusLabel)
+      stack.addArrangedSubview(notchResultRow)
     }
 
     // MARK: Appearance
@@ -1453,6 +1593,8 @@
         surfaceView.layer?.borderColor = MacTheme.notchBorderCG
       }
       CATransaction.commit()
+      translateButton?.updateVisuals()
+      swapButton?.updateVisuals()
       finishButton?.updateVisuals()
       cancelButton?.updateVisuals()
     }
@@ -1512,16 +1654,37 @@
       }
       recordingDot.isHidden = !recording
       let showsFinish = recording
+      let showsTranslate = recording && translateButton != nil
       let showsCancel = currentPhase != .idle && recorder.flow.canCancel
+      let swapTitle = currentPhase == .idle ? recorder.cursorSwapTitle : nil
+      translateButton?.isHidden = !showsTranslate
       finishButton?.isHidden = !showsFinish
       cancelButton?.isHidden = !showsCancel
+      if let swapButton {
+        swapButton.isHidden = swapTitle == nil
+        swapButton.isEnabled = !recorder.swappingCursor
+        if let swapTitle {
+          if swapButton.title != swapTitle {
+            swapButton.title = swapTitle
+            swapWidthConstraint?.constant = ceil(swapButton.measuredSize().width)
+          }
+          swapButton.accessibilityText = "Switch to \(swapTitle)"
+        }
+      }
+
+      let translatingStatus: String =
+        if let target = recorder.activeTranslationTarget {
+          "Translating to \(target.name)…"
+        } else {
+          "Translating…"
+        }
 
       let statusText: String =
         switch currentPhase {
         case .preparing: "Connecting…"
         case .recording: "Listening · " + Self.clock(recorder.seconds)
         case .finishing: "Finishing…"
-        case .translating: "Translating…"
+        case .translating: translatingStatus
         case .delivering: "Inserting…"
         case .idle: result
         }
@@ -1538,6 +1701,8 @@
           modelLabel.stringValue = recorder.options.model
         }
         var available = contentWidth - 30 - 10
+        if showsTranslate, let tw = translateWidthConstraint?.constant { available -= tw + 6 }
+        if swapTitle != nil, let sw = swapWidthConstraint?.constant { available -= sw + 10 }
         if showsFinish { available -= 28 + 6 }
         if showsCancel { available -= 24 + 10 }
         if !badgeContainer.isHidden { available -= badgeContainer.fittingSize.width + 8 }
@@ -1552,7 +1717,9 @@
         setCornerRadius(showPreview ? 18 : 22)
       case .notch:
         waveform.isHidden = !recording
-        let succeeded = result.isEmpty || result.hasPrefix("Inserted") || result.hasPrefix("Copied")
+        let succeeded =
+          result.isEmpty || result.hasPrefix("Inserted") || result.hasPrefix("Copied")
+          || result.hasPrefix("Translated") || result.hasPrefix("Restored")
         compactStatusLabel.stringValue =
           switch currentPhase {
           case .preparing: "Connecting…"
@@ -1564,11 +1731,24 @@
           }
         let showResult = currentPhase == .idle && !result.isEmpty
         statusLabel.isHidden = !showResult
-        if showResult { statusLabel.stringValue = result }
-        divider.isHidden = !(showPreview || showResult)
+        statusLabel.superview?.isHidden = !(showResult || swapTitle != nil)
+        let sw = swapTitle != nil ? (swapWidthConstraint?.constant ?? 0) + 8 : 0
+        statusLabel.preferredMaxLayoutWidth = max(60, contentWidth - sw)
+        if showResult {
+          statusLabel.stringValue = result
+        }
+        divider.isHidden = !(showPreview || showResult || swapTitle != nil)
       }
 
       if resizeWindow { CapturePanel.resize(height: preferredHeight) }
+    }
+
+    @objc private func translatePressed() {
+      recorder.stop(translate: true)
+    }
+
+    @objc private func swapPressed() {
+      recorder.swapCursorTranslation()
     }
 
     @objc private func finishPressed() {

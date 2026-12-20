@@ -162,6 +162,18 @@
         : CGColor(srgbRed: 0.90, green: 0.22, blue: 0.21, alpha: active ? 0.22 : 0.13)
     }
 
+    static func hudTranslateTintFillCG(dark: Bool, active: Bool) -> CGColor {
+      dark
+        ? CGColor(srgbRed: 0.36, green: 0.45, blue: 1.0, alpha: active ? 0.34 : 0.24)
+        : CGColor(srgbRed: 0.08, green: 0.12, blue: 0.81, alpha: active ? 0.20 : 0.12)
+    }
+
+    static func hudTranslateForeground(dark: Bool) -> NSColor {
+      dark
+        ? NSColor(srgbRed: 0.72, green: 0.78, blue: 1.0, alpha: 0.96)
+        : song
+    }
+
     static let notchFillCG = CGColor(srgbRed: 0.02, green: 0.02, blue: 0.03, alpha: 0.96)
     static let notchBorderCG = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.10)
 

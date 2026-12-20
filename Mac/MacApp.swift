@@ -273,6 +273,7 @@
     }
 
     private func updateStatusItem() {
+      MacAccess.translationChordEnabled = recorder.options.translate
       guard let button = statusItem?.button else { return }
       let recordingMeeting = MacMeetingSession.shared.isRecording
       statusCell?.iconKind = recorder.busy || recordingMeeting ? .active : .idle
@@ -291,6 +292,8 @@
       menu.removeAllItems()
       menuChoices.removeAll()
 
+      let translationTarget = recorder.options.macTranslationTarget(hasKey: Vault.contains)
+
       // Phase action
       switch recorder.flow.phase {
       case .idle:
@@ -299,6 +302,14 @@
         item.target = self
         item.isEnabled = !recorder.modal
         menu.addItem(item)
+        if let translationTarget {
+          let translateItem = NSMenuItem(
+            title: "Dictate & translate to \(translationTarget.name)",
+            action: #selector(dictateAndTranslateFromMenu), keyEquivalent: "")
+          translateItem.target = self
+          translateItem.isEnabled = !recorder.modal
+          menu.addItem(translateItem)
+        }
       case .preparing:
         let item = NSMenuItem(title: "Connecting…", action: nil, keyEquivalent: "")
         item.isEnabled = false
@@ -308,6 +319,13 @@
           title: "Finish dictation", action: #selector(toggleFromMenu), keyEquivalent: "")
         item.target = self
         menu.addItem(item)
+        if let translationTarget {
+          let translateItem = NSMenuItem(
+            title: "Finish & translate to \(translationTarget.name)",
+            action: #selector(finishAndTranslateFromMenu), keyEquivalent: "")
+          translateItem.target = self
+          menu.addItem(translateItem)
+        }
       case .finishing:
         let item = NSMenuItem(title: "Finishing…", action: nil, keyEquivalent: "")
         item.isEnabled = false
@@ -388,6 +406,26 @@
         current.state = .on
         current.isEnabled = false
         menu.addItem(current)
+      }
+
+      if recorder.options.translate {
+        menu.addItem(.separator())
+        let targetItem = NSMenuItem(
+          title: "Translate to · \(recorder.options.translationTarget.name)", action: nil,
+          keyEquivalent: "")
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        for (idx, target) in TranslationTarget.allCases.enumerated() {
+          let choice = NSMenuItem(
+            title: target.name, action: #selector(selectTranslationTarget(_:)), keyEquivalent: "")
+          choice.target = self
+          choice.tag = idx
+          choice.state = target == recorder.options.translationTarget ? .on : .off
+          choice.isEnabled = canConfigure
+          submenu.addItem(choice)
+        }
+        targetItem.submenu = submenu
+        menu.addItem(targetItem)
       }
 
       menu.addItem(.separator())
@@ -482,8 +520,7 @@
           recorder.notice = "Shortcut unavailable. Choose another in Settings."
         }
       }
-      MacAccess.translationChordEnabled = UserDefaults.standard.bool(
-        forKey: "translationChordEnabled")
+      MacAccess.translationChordEnabled = recorder.options.translate
       let savedTranslationKey = UserDefaults.standard.string(forKey: "translationKey")
         .flatMap(DictationKey.init(rawValue:))
       if !MacAccess.registerTranslation(
@@ -581,6 +618,26 @@
     // MARK: - Menu Actions
 
     @objc private func toggleFromMenu() { toggleFromShortcut() }
+    @objc private func dictateAndTranslateFromMenu() { toggleFromShortcut(translate: true) }
+    @objc private func finishAndTranslateFromMenu() {
+      guard recorder.flow.phase == .recording else { return }
+      recorder.stop(translate: true)
+    }
+    @objc private func selectTranslationTarget(_ sender: NSMenuItem) {
+      let targets = TranslationTarget.allCases
+      guard canConfigure, sender.tag >= 0, sender.tag < targets.count else { return }
+      let target = targets[sender.tag]
+      guard target != recorder.options.translationTarget else { return }
+      do {
+        let updated = try recorder.options.selectingMacTranslationTarget(
+          target, phase: recorder.flow.phase)
+        try recorder.save(updated)
+        recorder.notice = ""
+      } catch {
+        recorder.notice = error.localizedDescription
+        showStudioWindow()
+      }
+    }
     @objc private func cancelFromMenu() { recorder.cancel() }
     @objc private func showStudioFromMenu() { showStudioWindow() }
     @objc private func toggleMeetingFromMenu() { MacMeetingSession.shared.toggle() }
