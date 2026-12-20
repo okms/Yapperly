@@ -85,7 +85,9 @@ struct LocalModelsSection: View {
       } header: {
         Text("Credits")
       } footer: {
-        Text("Models are used as published, without changes.")
+        Text(
+          "Models are used as published, without changes. They run with FluidAudio by Fluid Inference, Apache License 2.0."
+        )
       }
     }
   }

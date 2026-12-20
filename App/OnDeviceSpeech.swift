@@ -13,7 +13,23 @@ enum OnDeviceSpeech {
   /// keeps them out of backups.
   static let store = LocalModelStore(root: root)
 
-  @MainActor static let library = LocalModelLibrary(store: store)
+  @MainActor static let library: LocalModelLibrary = {
+    let library = LocalModelLibrary(store: store)
+    #if os(iOS)
+      // A download runs only while the app is in front, and a model is hundreds of megabytes.
+      // Auto-Lock would suspend the app long before a download on mobile data finishes.
+      var keepsAwake = false
+      library.onChange = { [unowned library] in
+        let downloading = library.models.contains {
+          if case .downloading = library.status(of: $0) { true } else { false }
+        }
+        guard downloading != keepsAwake else { return }
+        keepsAwake = downloading
+        UIApplication.shared.isIdleTimerDisabled = downloading
+      }
+    #endif
+    return library
+  }()
 
   private static let root: URL = {
     #if os(iOS)

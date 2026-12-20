@@ -101,7 +101,7 @@ For an iPhone, select your Apple development team for YapperlyPhone, YapperlyKey
 
 ## Build and test
 
-Run `Scripts/verify.sh` for the full build and test pass. The generated project is committed. XcodeGen 2.49.1 is needed only to regenerate it from `project.yml`. The Mac extras bundle uses [FluidAudio](https://github.com/FluidInference/FluidAudio) for local speaker diarization. Xcode fetches the pinned package on first build. See [credits](Mac/Resources/DiarizationNotices.txt).
+Run `Scripts/verify.sh` for the full build and test pass. The generated project is committed. XcodeGen 2.49.1 is needed only to regenerate it from `project.yml`. The Mac extras bundle uses [FluidAudio](https://github.com/FluidInference/FluidAudio) for local speaker diarization. It and the iPhone and iPad app also use it to run downloaded speech models. Xcode fetches the pinned package on first build. See [credits](Mac/Resources/DiarizationNotices.txt).
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer

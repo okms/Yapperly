@@ -200,7 +200,7 @@
       }
       creditsStack.addArrangedSubview(
         makeMacLabel(
-          "Models are used as published, without changes.",
+          "Models are used as published, without changes. They run with FluidAudio by Fluid Inference, Apache License 2.0.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
     }
 

@@ -139,6 +139,8 @@ targets:
       - Config/Settings.bundle
       - Keyboard/KeyboardSpeech.swift
       - Speech
+      - path: Mac/Resources/DiarizationNotices.txt
+        buildPhase: resources
     templates: [Client]
     platform: iOS
     dependencies:

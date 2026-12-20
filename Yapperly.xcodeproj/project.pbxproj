@@ -49,6 +49,7 @@
 		65DB643FD8B58176407D0E3E /* YapperlyActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8A6D9DE8762398AB98F2C180 /* YapperlyActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		6AC6822094F0BB6B7EF7FCB2 /* ModelSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E0766A960FFF3DAA7D6873 /* ModelSpeech.swift */; };
 		6C39D494706926BD14C35C48 /* MacMeetingVoices.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE2109494914CA17AA7B0409 /* MacMeetingVoices.swift */; };
+		6F52DFCF5BC9BD8FB4DB2D9E /* DiarizationNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = A5A56985444FC186F3EA76C0 /* DiarizationNotices.txt */; };
 		720458718637E7D8A4F43078 /* MacMeeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61FB3F16EB347668B7B0C49B /* MacMeeting.swift */; };
 		73E4D625BDF1F0BFC5C02CB4 /* WaveformRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C577453745C9677D861BDB /* WaveformRenderer.swift */; };
 		7570F87825C74C44D7E7C264 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 7E264713DD8DAA0D1A991505 /* AppIcon.icns */; };
@@ -614,6 +615,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1C97C012B1A9C7DB5284902A /* Assets.xcassets in Resources */,
+				6F52DFCF5BC9BD8FB4DB2D9E /* DiarizationNotices.txt in Resources */,
 				9F029FBB3889582475CF9349 /* Settings.bundle in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
