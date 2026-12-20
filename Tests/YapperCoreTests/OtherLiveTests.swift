@@ -68,8 +68,11 @@ import Testing
     #"{"type":"Results","is_final":false,"speech_final":false,"channel":{"alternatives":[{"transcript":"hello"}]}}"#
   let final =
     #"{"type":"Results","is_final":true,"speech_final":true,"channel":{"alternatives":[{"transcript":"hello there"}]}}"#
+  let finalized =
+    #"{"type":"Results","is_final":true,"from_finalize":true,"channel":{"alternatives":[{"transcript":"hello again"}]}}"#
   #expect(try OtherLive.event(.string(interim), provider: .deepgram) == .partial("hello", false))
   #expect(try OtherLive.event(.string(final), provider: .deepgram) == .partial("hello there", true))
+  #expect(try OtherLive.event(.string(finalized), provider: .deepgram) == .finalized("hello again"))
 }
 
 @Test func bilingualHintsAndNovaAliases() throws {
@@ -144,4 +147,60 @@ private actor DelayedOtherChannel: OtherChannel {
   let deliveredAt = try #require(await channel.deliveredAt)
   #expect(text == "fast xai")
   #expect(finishedAt - deliveredAt < .milliseconds(150))
+}
+
+private actor DelayedDeepgramFinalizeChannel: OtherChannel {
+  private let delay: Duration
+  private let transcript: String
+  private var finalizeSent = false
+  private var finalizeWaiter: CheckedContinuation<Void, Never>?
+  private var delivered = false
+  private(set) var deliveredAt: ContinuousClock.Instant?
+  nonisolated var closeCode: URLSessionWebSocketTask.CloseCode { .invalid }
+
+  init(delay: Duration, transcript: String) {
+    self.delay = delay
+    self.transcript = transcript
+  }
+
+  func send(_ message: URLSessionWebSocketTask.Message) async throws {
+    if case .string(let text) = message, text.contains("Finalize") {
+      finalizeSent = true
+      finalizeWaiter?.resume()
+      finalizeWaiter = nil
+    }
+  }
+
+  func receive() async throws -> URLSessionWebSocketTask.Message {
+    if delivered {
+      try await Task.sleep(for: .seconds(60))
+      throw CancellationError()
+    }
+    if !finalizeSent {
+      await withCheckedContinuation { finalizeWaiter = $0 }
+    }
+    try await Task.sleep(for: delay)
+    delivered = true
+    deliveredAt = .now
+    return .string(
+      #"{"type":"Results","is_final":true,"from_finalize":true,"channel":{"alternatives":[{"transcript":""#
+        + transcript + #""}]}}"#)
+  }
+
+  func ping() async throws {}
+  nonisolated func close() {}
+}
+
+@Test func deepgramFinalizeResolvesFinishImmediately() async throws {
+  let channel = DelayedDeepgramFinalizeChannel(delay: .milliseconds(15), transcript: "finalized now")
+  let live = OtherLive(channel: channel)
+  var options = Options()
+  options.route = .deepgramLive
+  try await live.open(options)
+  let text = try await live.finish()
+  let finishedAt = ContinuousClock.now
+  let deliveredAt = try #require(await channel.deliveredAt)
+  #expect(text == "finalized now")
+  #expect(finishedAt - deliveredAt < .milliseconds(150))
+  await live.close()
 }

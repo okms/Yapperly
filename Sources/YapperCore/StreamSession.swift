@@ -34,6 +34,7 @@ private final class GoogleChannel: Channel {
 public actor StreamSession {
   private let channel: any Channel
   private let timeout: Duration
+  private let settleDelay: Duration
   private var transcript = Transcript()
   private var reader: Task<Void, Never>?
   private var failure: Error?
@@ -48,10 +49,15 @@ public actor StreamSession {
   public init(key: String) throws {
     channel = try GoogleChannel(key: key)
     timeout = .seconds(8)
+    settleDelay = .milliseconds(350)
   }
-  init(channel: any Channel, timeout: Duration = .seconds(8)) {
+  init(
+    channel: any Channel, timeout: Duration = .seconds(8),
+    settleDelay: Duration = .milliseconds(350)
+  ) {
     self.channel = channel
     self.timeout = timeout
+    self.settleDelay = settleDelay
   }
 
   public func open(_ options: Options, update: @escaping @Sendable (Transcript) -> Void = { _ in })
@@ -172,8 +178,8 @@ public actor StreamSession {
     guard phase == .finishing, finishWaiter != nil, !transcript.text.isEmpty, transcript.draft.isEmpty
     else { return }
     // Some transcription sessions never emit a separate turnComplete; wait for a quiet window.
-    settleTimer = Task { [weak self] in
-      do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+    settleTimer = Task { [weak self, settleDelay] in
+      do { try await Task.sleep(for: settleDelay) } catch { return }
       await self?.finishIfSettled()
     }
   }

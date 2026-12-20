@@ -52,6 +52,7 @@ private final class OtherDeadline: @unchecked Sendable {
 enum OtherProviderEvent: Equatable {
   case ready
   case partial(String, Bool)
+  case finalized(String)
   case complete(String)
   case ignored
 }
@@ -234,6 +235,14 @@ actor OtherLive: LiveTransport {
         draft = text
       }
       publish()
+    case .finalized(let text):
+      if !text.isEmpty { committed = Self.join(committed, text) }
+      draft = ""
+      publish()
+      if finishing {
+        terminal = true
+        if let outcome = finishOutcome() { resolveFinish(outcome) }
+      }
     case .complete(let text):
       if !text.isEmpty { committed = text }
       draft = ""
@@ -379,6 +388,9 @@ actor OtherLive: LiveTransport {
         let alternatives =
           (object["channel"] as? [String: Any])?["alternatives"] as? [[String: Any]]
         let text = alternatives?.first?["transcript"] as? String ?? ""
+        if object["from_finalize"] as? Bool == true {
+          return .finalized(text)
+        }
         return .partial(text, object["is_final"] as? Bool ?? false)
       }
     }
