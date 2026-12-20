@@ -451,6 +451,20 @@ extension KeyboardProvider {
   public var choice: KeyboardChoice { KeyboardChoice(route: options.route, model: options.model) }
 }
 
+/// A writing preset offered on the keyboard. Instructions and keys stay in the app;
+/// the keyboard only learns the identity, label and whether cleanup is skipped.
+public struct KeyboardPresetChoice: Codable, Equatable, Sendable {
+  public let id: UUID
+  public let name: String
+  public let skipsCleanup: Bool
+
+  public init(id: UUID, name: String, skipsCleanup: Bool) {
+    self.id = id
+    self.name = name
+    self.skipsCleanup = skipsCleanup
+  }
+}
+
 extension Options {
   /// Bind consent to both mode and credential scope, especially for a custom HTTPS base.
   public func hasKeyboardShortcut(_ route: Route) -> Bool {
@@ -511,6 +525,13 @@ extension Options {
     guard translate, let account = try? editorAccount, let value = try? key(account) else { return nil }
     return try? KeyboardTranslator(self, key: value)
   }
+
+  /// Nil when cleanup is off or its text provider has no usable key, so the keyboard never
+  /// receives the provider key while polish is disabled.
+  public func keyboardCleaner(style: StudioStyle, key: (String) throws -> String) -> KeyboardCleaner? {
+    guard polish, let account = try? editorAccount, let value = try? key(account) else { return nil }
+    return try? KeyboardCleaner(self, style: style, key: value)
+  }
 }
 
 /// A new publication rotates the Keychain identifier. An idle switch changes only
@@ -522,14 +543,49 @@ public struct KeyboardMenu: Codable, Sendable {
   public private(set) var route: Route
   /// The language offered by the translating finish, or nil when translation is not shared.
   public let translation: TranslationTarget?
+  /// True when the keyboard holds a device-only Keychain cleaner for direct dictation.
+  public let cleans: Bool
+  /// Writing presets offered on the keyboard. Menus published before presets existed
+  /// decode with an empty list.
+  public let presets: [KeyboardPresetChoice]
+  /// The preset the keyboard applies, or nil for the app's default finish.
+  public private(set) var selectedPresetID: UUID?
 
-  public init(profiles: [KeyboardProvider], translation: TranslationTarget? = nil) throws {
+  public init(
+    profiles: [KeyboardProvider], translation: TranslationTarget? = nil,
+    cleans: Bool = false,
+    presets: [KeyboardPresetChoice] = [], selectedPresetID: UUID? = nil
+  ) throws {
     guard let first = profiles.first else { throw KeyboardNotice.setup }
     publication = UUID()
     revision = publication
     choices = profiles.map(\.choice)
     route = first.options.route
     self.translation = translation
+    self.cleans = cleans
+    self.presets = presets
+    if let selectedPresetID, presets.contains(where: { $0.id == selectedPresetID }) {
+      self.selectedPresetID = selectedPresetID
+    } else {
+      self.selectedPresetID = nil
+    }
+  }
+
+  /// The preset matching `selectedPresetID`, or nil when nothing is selected.
+  public var selectedPreset: KeyboardPresetChoice? {
+    guard let selectedPresetID else { return nil }
+    return presets.first(where: { $0.id == selectedPresetID })
+  }
+
+  /// Applies a preset, or nil for the default finish. Stale revisions and unknown
+  /// presets are rejected; selecting the current preset changes nothing.
+  public mutating func selectPreset(_ id: UUID?, revision: UUID) throws {
+    guard self.revision == revision, id == nil || presets.contains(where: { $0.id == id }) else {
+      throw KeyboardNotice.setup
+    }
+    guard selectedPresetID != id else { return }
+    selectedPresetID = id
+    self.revision = UUID()
   }
 
   public mutating func select(_ route: Route, revision: UUID) throws {
@@ -546,5 +602,34 @@ public struct KeyboardMenu: Codable, Sendable {
       let provider = profiles.first(where: { $0.options.route == route })
     else { throw KeyboardNotice.setup }
     return provider
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case publication, choices, revision, route, translation, cleans, presets, selectedPresetID
+  }
+
+  /// Menus stored before presets existed decode without the new keys.
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    publication = try container.decode(UUID.self, forKey: .publication)
+    choices = try container.decode([KeyboardChoice].self, forKey: .choices)
+    revision = try container.decode(UUID.self, forKey: .revision)
+    route = try container.decode(Route.self, forKey: .route)
+    translation = try container.decodeIfPresent(TranslationTarget?.self, forKey: .translation) ?? nil
+    cleans = try container.decodeIfPresent(Bool.self, forKey: .cleans) ?? false
+    presets = try container.decodeIfPresent([KeyboardPresetChoice].self, forKey: .presets) ?? []
+    selectedPresetID = try container.decodeIfPresent(UUID?.self, forKey: .selectedPresetID) ?? nil
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(publication, forKey: .publication)
+    try container.encode(choices, forKey: .choices)
+    try container.encode(revision, forKey: .revision)
+    try container.encode(route, forKey: .route)
+    try container.encodeIfPresent(translation, forKey: .translation)
+    if cleans { try container.encode(cleans, forKey: .cleans) }
+    try container.encode(presets, forKey: .presets)
+    try container.encodeIfPresent(selectedPresetID, forKey: .selectedPresetID)
   }
 }

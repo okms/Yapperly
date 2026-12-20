@@ -211,6 +211,14 @@ public struct KeyboardRevert: Sendable, Equatable {
     self.original = original
   }
 
+  /// True when reverting only removes what the keyboard inserted and restores nothing.
+  public var isUndo: Bool { original.isEmpty }
+
+  /// An undo removes the inserted text; nothing replaces it.
+  public static func undo(document: UUID, inserted: String) -> KeyboardRevert {
+    KeyboardRevert(document: document, inserted: inserted, original: "")
+  }
+
   /// The number of backward deletions that remove the insertion, or nil unless the text
   /// before the cursor still ends with it.
   public func deletions(document: UUID, before: String?) -> Int? {
@@ -249,6 +257,71 @@ public struct KeyboardTranslator: Codable, Sendable, Equatable {
 
   public func translate(_ text: String) async throws -> String {
     try await Client.translate(text, options: options, key: key)
+  }
+}
+
+/// The text provider for keyboard cleanup, paired with per-preset instructions. Stored in
+/// its own device-only Keychain item and never encoded into shared preferences. Only the
+/// settings cleanup needs travel here: never voice options, never the speech key.
+public struct KeyboardCleaner: Codable, Sendable, Equatable {
+  /// Sanitized text-editor options: editor, text model, compatible base, polish, prompt
+  /// and writing rules.
+  public let options: Options
+  public let key: String
+  /// Custom cleanup instruction per preset, when the preset defines one.
+  public let presetPrompts: [UUID: String]
+  /// Presets that keep the spoken text as-is, so no cleanup request is sent for them.
+  public let presetSkipsCleanup: [UUID]
+
+  public init(_ settings: Options, style: StudioStyle = StudioStyle(), key: String) throws {
+    var text = Options()
+    text.editor = settings.editor
+    text.textModel = settings.textModel
+    if text.editor == .compatible { text.base = try settings.compatibleAccount }
+    text.polish = true
+    text.instruction = settings.instruction
+    text.writingRules = settings.writingRules
+    _ = try text.cleanupRequest("")
+    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { throw KeyboardNotice.setup }
+    self.key = trimmed
+    var prompts: [UUID: String] = [:]
+    var skips: [UUID] = []
+    for preset in style.presets {
+      let instruction = preset.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+      if instruction.isEmpty {
+        skips.append(preset.id)
+      } else {
+        prompts[preset.id] = preset.instruction
+      }
+    }
+    presetPrompts = prompts
+    presetSkipsCleanup = skips
+    options = text
+  }
+
+  /// True when the selected preset keeps the text as spoken and skips cleanup entirely.
+  public func skipsCleanup(for presetID: UUID?) -> Bool {
+    guard let presetID else { return false }
+    return presetSkipsCleanup.contains(presetID)
+  }
+
+  /// Cleanup options for a preset, with its custom instruction when it defines one.
+  public func options(for presetID: UUID?) -> Options {
+    var result = options
+    if let presetID, let custom = presetPrompts[presetID], !custom.isEmpty {
+      result.instruction = custom
+    }
+    return result
+  }
+
+  /// Cleans up text, or returns it unchanged for a preset that skips cleanup.
+  public func polish(
+    _ text: String, presetID: UUID? = nil, softTimeout: Duration? = nil
+  ) async throws -> String {
+    guard !skipsCleanup(for: presetID) else { return text }
+    return try await Client.polish(
+      text, options: options(for: presetID), key: key, stream: true, softTimeout: softTimeout)
   }
 }
 

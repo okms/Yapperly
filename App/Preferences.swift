@@ -25,8 +25,12 @@ struct Preferences: View {
   @State private var keyboardNotice: KeyboardNotice?
   /// Whether the keyboard currently holds a translation setup, read when Settings opens.
   @State private var translationPublished = false
+  /// Whether the keyboard currently holds a cleanup setup, read when Settings opens.
+  @State private var cleanupPublished = false
   /// Whether the keyboard currently holds any speech setup, read when Settings opens.
   @State private var keyboardPublished = false
+  @State private var holdSpacebarToDictate = Bridge.holdSpacebarToDictate
+  @State private var autoInsertHandoff = Bridge.autoInsertHandoff
 
   private var usesOther: Bool {
     options.route == .compatible || (options.usesTextProvider && options.editor == .compatible)
@@ -341,24 +345,59 @@ struct Preferences: View {
     guard options.polish, let preset = activePreset, preset.instruction.isEmpty else { return nil }
     return preset
   }
+  private var cleanupKeyNote: String {
+    guard #available(iOS 26.0, *) else { return "" }
+    guard options.polish else {
+      guard cleanupPublished else { return "" }
+      let staysForSpeech =
+        (try? recorder.options.editorAccount).map(keyboardSpeechAccounts(options).contains) == true
+      let sameEditorAccount: Bool = {
+        guard let oldAccount = try? recorder.options.editorAccount,
+          let newAccount = try? options.editorAccount
+        else { return false }
+        return oldAccount == newAccount
+      }()
+      let staysForTranslation = options.translate && sameEditorAccount
+      switch (staysForSpeech, staysForTranslation) {
+      case (true, true):
+        return " The keyboard can still run cleanup until you save. It keeps this key for speech and translation."
+      case (true, false):
+        return " The keyboard can still run cleanup until you save. It keeps this key for speech."
+      case (false, true):
+        return " The keyboard can still run cleanup until you save. It keeps this key for translation."
+      case (false, false):
+        return " The keyboard still has your text provider’s key for cleanup. Save to stop sharing it."
+      }
+    }
+    if cleanupPublished, let account = try? options.editorAccount,
+      (try? recorder.options.editorAccount) == account, (keys[account] ?? "").isEmpty,
+      textGaps.isEmpty, speechGaps.isEmpty
+    {
+      return " Your text provider’s key is shared with the keyboard through Keychain for cleanup."
+    }
+    return " Saving shares your text provider’s key with the keyboard through Keychain for cleanup."
+  }
+
   private var cleanupNote: String {
-    let keyboard = " Direct keyboard dictation skips cleanup."
+    let keyboard =
+      " When cleanup is on, the keyboard can also apply it using the writing preset chosen in the keyboard picker."
     guard options.polish else {
       return
         "When this is on, a text model edits each finished transcript, for example to fix punctuation and spoken corrections."
-        + keyboard
+        + cleanupKeyNote
     }
     guard let preset = activePreset else {
       return "Your text model edits each finished transcript with these instructions." + keyboard
+        + cleanupKeyNote
     }
     let change = " Change the preset under Writing presets and dictionary on the main screen."
     if preset.instruction.isEmpty {
       return "While the " + preset.name
         + " writing preset is active, your transcript isn’t sent to the text model for cleanup. Word replacements still apply."
-        + change + keyboard
+        + change + keyboard + cleanupKeyNote
     }
     return "Your text model edits each finished transcript with the " + preset.name
-      + " writing preset’s instructions instead of these." + change + keyboard
+      + " writing preset’s instructions instead of these." + change + keyboard + cleanupKeyNote
   }
 
   @ViewBuilder private var translation: some View {
@@ -434,9 +473,23 @@ struct Preferences: View {
         let staysForSpeech =
           (try? recorder.options.editorAccount).map(keyboardSpeechAccounts(options).contains)
           == true
-        return staysForSpeech
-          ? "The keyboard can still translate until you save. It keeps this key for speech."
-          : "The keyboard still has your text provider’s key for translation. Save to stop sharing it."
+        let sameEditorAccount: Bool = {
+          guard let oldAccount = try? recorder.options.editorAccount,
+            let newAccount = try? options.editorAccount
+          else { return false }
+          return oldAccount == newAccount
+        }()
+        let staysForCleanup = options.polish && sameEditorAccount
+        switch (staysForSpeech, staysForCleanup) {
+        case (true, true):
+          return "The keyboard can still translate until you save. It keeps this key for speech and cleanup."
+        case (true, false):
+          return "The keyboard can still translate until you save. It keeps this key for speech."
+        case (false, true):
+          return "The keyboard can still translate until you save. It keeps this key for cleanup."
+        case (false, false):
+          return "The keyboard still has your text provider’s key for translation. Save to stop sharing it."
+        }
       }
       let needs = translationNeeds(text: textGaps, speech: speechGaps)
       // The keyboard may hold the same key already, for speech.
@@ -560,6 +613,10 @@ struct Preferences: View {
           .accessibilityIdentifier("keyboardModelsSettings")
         }
       }
+      Toggle("Hold spacebar to dictate", isOn: $holdSpacebarToDictate)
+        .onChange(of: holdSpacebarToDictate) { _, value in Bridge.holdSpacebarToDictate = value }
+      Toggle("Auto-insert from Action Button", isOn: $autoInsertHandoff)
+        .onChange(of: autoInsertHandoff) { _, value in Bridge.autoInsertHandoff = value }
       NavigationLink {
         Form { ExtrasGuide(part: .keyboard) }
           .formStyle(.grouped)
@@ -574,6 +631,10 @@ struct Preferences: View {
       .accessibilityIdentifier("keyboardSetupGuide")
     } header: {
       Text("Keyboard")
+    } footer: {
+      Text(
+        "Hold Dictate for push-to-talk, or turn on Hold spacebar to dictate (dragging the spacebar horizontally still moves the cursor). Auto-insert places finished Action Button or app recordings into standard fields when you return to the keyboard; password fields still require tapping Insert."
+      )
     }
   }
 
@@ -611,6 +672,7 @@ struct Preferences: View {
     checkedKeys = true
     keyboardNotice = Bridge.keyboardNotice
     translationPublished = Bridge.keyboardMenu?.translation != nil
+    cleanupPublished = Bridge.keyboardMenu?.cleans == true
     keyboardPublished = Bridge.hasPublishedKeyboard
   }
   private func clearReports() {

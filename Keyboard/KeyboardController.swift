@@ -21,8 +21,18 @@ import YapperCore
   private let revertRow = UIView()
   private var revert: KeyboardRevert?
   private var revertTarget: TranslationTarget?
+  /// Stores a recently undone plain dictation so the user can tap "Restore dictation" in the same document.
+  private var undoneInsertion: (document: UUID, text: String)?
   /// Whether the translation, rather than the spoken wording, is in the document now.
   private var showsTranslation = true
+  /// Press-and-hold state machine for the Dictate button.
+  private var holdDictation = KeyboardHoldDictation()
+  private var holdDictationTask: Task<Void, Never>?
+  private var activeHoldSession: UUID?
+  /// Active writing preset ID snapshotted at take start so mid-take changes don't shift cleanup.
+  private var activePresetID: UUID?
+  /// True while `request` is already running in-keyboard cleanup, so `hold()` does not clean twice.
+  private var cleaning = false
   /// Neutral outcome of the last take. Unlike `message`, it does not ask for a retry.
   private var note: String?
   private let cancel = UIButton(type: .system)
@@ -128,7 +138,10 @@ import YapperCore
     stageStack.translatesAutoresizingMaskIntoConstraints = false
     stage.addSubview(stageStack)
 
-    action.addTarget(self, action: #selector(tap), for: .touchUpInside)
+    action.addTarget(self, action: #selector(actionTouchDown), for: .touchDown)
+    action.addTarget(self, action: #selector(actionTouchUpInside), for: .touchUpInside)
+    action.addTarget(self, action: #selector(actionTouchUpOutside), for: .touchUpOutside)
+    action.addTarget(self, action: #selector(actionTouchCancel), for: .touchCancel)
     action.accessibilityIdentifier = "voiceAction"
     action.maximumContentSizeCategory = .extraExtraLarge
     action.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -158,6 +171,12 @@ import YapperCore
       return true
     }
     keyRow.onTrackpadStateChanged = { [weak self] active in self?.setTrackpadActive(active) }
+    keyRow.onSpacebarHoldDictateBegan = { [weak self] in
+      self?.beginSpacebarHoldDictation() ?? false
+    }
+    keyRow.onSpacebarHoldDictateEnded = { [weak self] in
+      self?.endSpacebarHoldDictation()
+    }
     keyRow.documentIdentifier = { [weak self] in self?.textDocumentProxy.documentIdentifier ?? UUID() }
 
     body.axis = .vertical
@@ -237,15 +256,18 @@ import YapperCore
     let document = textDocumentProxy.documentIdentifier
     guard lastDocumentID != document else { return }
     lastDocumentID = document
+    cancelHoldDictation()
     keyRow.cancelInteractions()
     revert = nil
+    undoneInsertion = nil
     note = nil
   }
 
-  /// An edit after a translated insertion ends the offer to restore the original.
+  /// An edit after a dictation insertion ends the offer to swap or undo it.
   private func forgetTranslation() {
-    guard revert != nil || note != nil else { return }
+    guard revert != nil || undoneInsertion != nil || note != nil else { return }
     revert = nil
+    undoneInsertion = nil
     note = nil
     refresh()
   }
@@ -470,9 +492,10 @@ import YapperCore
     }
   }
 
-  private func updateModel(_ choice: KeyboardChoice?, canSwitch: Bool) {
+  private func updateModel(_ choice: KeyboardChoice?, presetName: String?, canSwitch: Bool) {
     if pickerRevision != nil && (!canSwitch || pickerRevision != displayedRevision) { setPickerVisible(false) }
-    model.configure(choice: choice, canSwitch: canSwitch, pickerOpen: isPickerVisible)
+    model.configure(
+      choice: choice, presetName: presetName, canSwitch: canSwitch, pickerOpen: isPickerVisible)
   }
 
   @objc private func toggleChoices() {
@@ -485,23 +508,77 @@ import YapperCore
       let menu = Bridge.keyboardMenu, displayedRevision == menu.revision else { refresh(); return }
     let revision = menu.revision
     let choices = menu.choices
-    guard choices.count > 1 else { refresh(); return }
+    let presets = menu.presets
+    guard choices.count > 1 || !presets.isEmpty else { refresh(); return }
     let (choicesView, rows) = ensureChoicesView()
     pickerRevision = revision
     for row in rows.arrangedSubviews { row.removeFromSuperview() }
-    for choice in choices {
-      let row = ModelChoiceRow(choice: choice, selected: choice.route == menu.route)
-      row.addAction(UIAction { [weak self] _ in
+    if choices.count > 1 {
+      for choice in choices {
+        let row = ModelChoiceRow(choice: choice, selected: choice.route == menu.route)
+        row.addAction(UIAction { [weak self] _ in
+          guard let self, self.pickerRevision == revision else { return }
+          self.setPickerVisible(false)
+          guard self.hasFullAccess, self.take.id == nil, Bridge.read() == nil else { self.refresh(); return }
+          do {
+            try Bridge.selectKeyboard(choice.route, revision: revision)
+            self.message = nil
+          } catch { self.message = KeyboardNotice.setup.errorDescription }
+          self.refresh()
+        }, for: .touchUpInside)
+        rows.addArrangedSubview(row)
+      }
+    }
+    if !presets.isEmpty {
+      let headerLabel = UILabel()
+      headerLabel.text = "Writing preset"
+      headerLabel.font = .preferredFont(forTextStyle: .caption1)
+      headerLabel.adjustsFontForContentSizeCategory = true
+      headerLabel.textColor = .secondaryLabel
+      rows.addArrangedSubview(headerLabel)
+      let hasCleaner = menu.cleans
+      let defaultRow = PresetChoiceRow(
+        name: "Default",
+        subtitle: hasCleaner ? "Uses default cleanup instructions" : "Standard dictation",
+        selected: menu.selectedPresetID == nil,
+        identifier: "default")
+      defaultRow.addAction(UIAction { [weak self] _ in
         guard let self, self.pickerRevision == revision else { return }
         self.setPickerVisible(false)
         guard self.hasFullAccess, self.take.id == nil, Bridge.read() == nil else { self.refresh(); return }
         do {
-          try Bridge.selectKeyboard(choice.route, revision: revision)
+          try Bridge.selectKeyboardPreset(nil, revision: revision)
           self.message = nil
         } catch { self.message = KeyboardNotice.setup.errorDescription }
         self.refresh()
       }, for: .touchUpInside)
-      rows.addArrangedSubview(row)
+      rows.addArrangedSubview(defaultRow)
+      for preset in presets {
+        let presetSubtitle: String =
+          if preset.skipsCleanup {
+            "Raw transcript (skips cleanup)"
+          } else if hasCleaner {
+            "Custom cleanup preset"
+          } else {
+            "Cleanup is off in Settings"
+          }
+        let row = PresetChoiceRow(
+          name: preset.name,
+          subtitle: presetSubtitle,
+          selected: menu.selectedPresetID == preset.id,
+          identifier: preset.id.uuidString)
+        row.addAction(UIAction { [weak self] _ in
+          guard let self, self.pickerRevision == revision else { return }
+          self.setPickerVisible(false)
+          guard self.hasFullAccess, self.take.id == nil, Bridge.read() == nil else { self.refresh(); return }
+          do {
+            try Bridge.selectKeyboardPreset(preset.id, revision: revision)
+            self.message = nil
+          } catch { self.message = KeyboardNotice.setup.errorDescription }
+          self.refresh()
+        }, for: .touchUpInside)
+        rows.addArrangedSubview(row)
+      }
     }
     choicesView.setContentOffset(.zero, animated: false)
     setPickerVisible(true)
@@ -539,6 +616,7 @@ import YapperCore
   }
 
   override func viewWillDisappear(_ animated: Bool) {
+    cancelHoldDictation()
     setTrackpadActive(false, animated: false)
     keyRow.cancelInteractions()
     poll?.cancel()
@@ -550,6 +628,7 @@ import YapperCore
     wake.set(false, behind: actionRow)
     HeldTake.changed = nil
     revert = nil
+    undoneInsertion = nil
     note = nil
     current = nil
     setPickerVisible(false)
@@ -609,6 +688,16 @@ import YapperCore
     updateReturnKey()
     let access = hasFullAccess
     current = access ? Bridge.read() : nil
+    if access, take.phase == .idle, !holding, viewIfLoaded?.window != nil,
+      let job = current, job.action == .deliver,
+      Bridge.autoInsertHandoff,
+      textDocumentProxy.isSecureTextEntry != true,
+      !Self.holdsSensitiveText(textDocumentProxy.textContentType ?? nil),
+      let delivery = Bridge.claimDelivery(job.id)
+    {
+      current = nil
+      insertWithUndo(delivery.text, note: "Inserted from Yapperly")
+    }
     let menu = access && current == nil ? Bridge.keyboardMenu : nil
     displayedRevision = menu?.revision
     if take.id != nil, !holding {
@@ -623,9 +712,14 @@ import YapperCore
     let active = current != nil || take.id != nil
     if active && !fastPolling && poll != nil { startPoll() }
     let choices = menu?.choices ?? []
+    let presets = menu?.presets ?? []
     let selected = provider?.choice ?? choices.first { $0.route == menu?.route }
     let route = selected?.route
-    updateModel(selected, canSwitch: take.id == nil && choices.count > 1)
+    updateModel(
+      selected, presetName: menu?.selectedPreset?.name,
+      canSwitch: take.id == nil && (choices.count > 1 || !presets.isEmpty))
+    keyRow.spacebarHoldMode =
+      (access && Bridge.holdSpacebarToDictate) ? .holdToDictate : .cursorTrackpad
     updateEditingEnabled()
     displayPreview(take.previewText)
     let translating = take.phase == .translating
@@ -634,17 +728,23 @@ import YapperCore
     showTranslate(offered)
     if current != nil {
       revert = nil
+      undoneInsertion = nil
       note = nil
     }
-    let restorable = access && take.phase == .idle && message == nil && revert != nil
+    let restorable =
+      access && take.phase == .idle && message == nil && (revert != nil || undoneInsertion != nil)
     if revertRow.isHidden == restorable { revertRow.isHidden = !restorable }
+    if restorable { updateRevertChip() }
     guard access else {
       show("Dictate", "mic.fill", "Turn on Allow Full Access for Yapperly in Settings.", enabled: false)
       return
     }
     switch take.phase {
     case .starting:
-      show("Starting…", "mic", "Wait for the microphone", enabled: false, cancellable: true)
+      // Keep the Dictate button enabled while its press-and-hold touch is still active so UIKit
+      // delivers touchUp/touchCancel instead of aborting the hold session mid-start.
+      let holdingAction = activeHoldSession != nil && activeHoldSession == take.id && holdDictation.phase == .held
+      show("Starting…", "mic", "Wait for the microphone", enabled: holdingAction, cancellable: true)
       return
     case .listening:
       show(offered == nil ? "Finish and insert" : "Finish", "stop.fill",
@@ -692,6 +792,100 @@ import YapperCore
     }
   }
 
+  // MARK: - Hold-to-dictate & Tap actions
+
+  private func cancelHoldDictation() {
+    holdDictationTask?.cancel()
+    holdDictationTask = nil
+    holdDictation.cancel()
+    activeHoldSession = nil
+  }
+
+  private func finishOrResetHoldSession() {
+    guard let id = activeHoldSession else { return }
+    activeHoldSession = nil
+    guard take.id == id else { return }
+    if #available(iOS 26.0, *), take.phase == .listening {
+      finish(id)
+    } else if take.phase == .starting {
+      reset()
+    }
+    refresh()
+  }
+
+  private func beginSpacebarHoldDictation() -> Bool {
+    guard #available(iOS 26.0, *), hasFullAccess, !isPickerVisible,
+      take.id == nil, current == nil, heldOffer() == nil
+    else { return false }
+    start()
+    activeHoldSession = take.id
+    refresh()
+    return take.id != nil
+  }
+
+  private func endSpacebarHoldDictation() {
+    finishOrResetHoldSession()
+  }
+
+  @objc private func actionTouchDown() {
+    holdDictationTask?.cancel()
+    holdDictationTask = nil
+    guard #available(iOS 26.0, *), hasFullAccess, !isPickerVisible,
+      take.id == nil, current == nil, heldOffer() == nil
+    else {
+      holdDictation.cancel()
+      return
+    }
+    holdDictation.pressDown()
+    holdDictationTask = Task { [weak self] in
+      do { try await Task.sleep(for: KeyboardHoldDictation.defaultThreshold) } catch { return }
+      guard let self, self.holdDictation.holdTimerFired() else { return }
+      self.start()
+      self.activeHoldSession = self.take.id
+      UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+      self.refresh()
+    }
+  }
+
+  @objc private func actionTouchUpInside() {
+    holdDictationTask?.cancel()
+    holdDictationTask = nil
+    if holdDictation.phase == .idle {
+      tap()
+      return
+    }
+    switch holdDictation.release(inside: true) {
+    case .finishHold:
+      if activeHoldSession != nil {
+        finishOrResetHoldSession()
+      } else {
+        tap()
+      }
+    case .tap:
+      tap()
+    case .none:
+      break
+    }
+  }
+
+  @objc private func actionTouchUpOutside() {
+    holdDictationTask?.cancel()
+    holdDictationTask = nil
+    if holdDictation.release(inside: false) == .finishHold {
+      finishOrResetHoldSession()
+    }
+  }
+
+  @objc private func actionTouchCancel() {
+    holdDictationTask?.cancel()
+    holdDictationTask = nil
+    let wasHeld = holdDictation.phase == .held
+    holdDictation.cancel()
+    if wasHeld {
+      finishOrResetHoldSession()
+    }
+  }
+
   @objc private func tap() {
     guard hasFullAccess, !isPickerVisible else { refresh(); return }
     if let id = take.id {
@@ -703,7 +897,7 @@ import YapperCore
       switch job.action {
       case .recording: send(.stop, job.id)
       case .deliver:
-        if let delivery = Bridge.claimDelivery(job.id) { insert(delivery.text) }
+        if let delivery = Bridge.claimDelivery(job.id) { insertWithUndo(delivery.text) }
       case .failed: Bridge.clear()
       default: break
       }
@@ -730,7 +924,7 @@ import YapperCore
     case .working: break
     case .insert(let text):
       guard canApplyEditingAction() else { return }
-      insert(text)
+      insertWithUndo(text)
       HeldTake.current?.discard()
     case .copy(let text):
       UIPasteboard.general.string = text
@@ -783,44 +977,103 @@ import YapperCore
     translateAction.accessibilityLabel = "Finish and translate to \(target.name)"
   }
 
-  /// The chip names the wording it will put in the document.
+  /// The chip names the wording or undo action it will perform in the document.
   private func updateRevertChip() {
-    let language = revertTarget?.name ?? "Translation"
-    let title = showsTranslation ? "Original" : language
-    guard var chip = revertChip.configuration, chip.title != title else { return }
-    chip.title = title
-    chip.image = UIImage(systemName: showsTranslation ? "arrow.uturn.backward" : "arrow.uturn.forward")
-    revertChip.configuration = chip
-    revertChip.accessibilityLabel =
-      showsTranslation ? "Restore the original wording" : "Restore the \(language) translation"
+    let title: String
+    let symbol: String
+    let accessibility: String
+    if let revert {
+      if revert.isUndo {
+        title = "Undo dictation"
+        symbol = "arrow.uturn.backward"
+        accessibility = "Undo last dictation insertion"
+      } else {
+        let language = revertTarget?.name ?? "Translation"
+        title = showsTranslation ? "Original" : language
+        symbol = showsTranslation ? "arrow.uturn.backward" : "arrow.uturn.forward"
+        accessibility =
+          showsTranslation ? "Restore the original wording" : "Restore the \(language) translation"
+      }
+    } else if undoneInsertion != nil {
+      title = "Restore dictation"
+      symbol = "arrow.uturn.forward"
+      accessibility = "Restore the undone dictation"
+    } else {
+      return
+    }
+    guard var chip = revertChip.configuration else { return }
+    if chip.title != title {
+      chip.title = title
+      chip.image = UIImage(systemName: symbol)
+      revertChip.configuration = chip
+    }
+    revertChip.accessibilityLabel = accessibility
   }
 
-  /// Swaps the translation and the spoken wording while the insertion is provably intact,
-  /// as often as the user likes. Otherwise the other wording goes to the clipboard, the
-  /// field is left alone and the offer ends.
+  /// Swaps the translation and the spoken wording, or undoes/restores a plain dictation insertion
+  /// while the text is provably intact in the same document.
   @objc private func swapTranslation() {
-    guard take.phase == .idle, canApplyEditingAction(), let revert else { refresh(); return }
+    guard take.phase == .idle, canApplyEditingAction() else { refresh(); return }
     let proxy = textDocumentProxy
-    if let count = revert.deletions(
-      document: proxy.documentIdentifier, before: proxy.documentContextBeforeInput)
-    {
-      for _ in 0..<count { proxy.deleteBackward() }
-      proxy.insertText(revert.original)
-      self.revert = revert.swapped
-      showsTranslation.toggle()
+    if let revert {
+      if revert.isUndo {
+        if let count = revert.deletions(
+          document: proxy.documentIdentifier, before: proxy.documentContextBeforeInput)
+        {
+          for _ in 0..<count { proxy.deleteBackward() }
+          undoneInsertion = (document: revert.document, text: revert.inserted)
+          self.revert = nil
+          updateRevertChip()
+          note = "Dictation undone"
+        } else {
+          self.revert = nil
+          undoneInsertion = nil
+          note = "The text has changed."
+        }
+        refresh()
+        return
+      }
+      if let count = revert.deletions(
+        document: proxy.documentIdentifier, before: proxy.documentContextBeforeInput)
+      {
+        for _ in 0..<count { proxy.deleteBackward() }
+        proxy.insertText(revert.original)
+        self.revert = revert.swapped
+        showsTranslation.toggle()
+        updateRevertChip()
+        note = showsTranslation
+          ? "Translated to \(revertTarget?.name ?? "the chosen language")" : "Original wording restored"
+      } else {
+        self.revert = nil
+        UIPasteboard.general.string = revert.original.trimmingCharacters(in: .whitespaces)
+        note = "The text has changed. \(showsTranslation ? "Original" : "Translation") copied to the clipboard."
+      }
+      refresh()
+      return
+    }
+    if let undone = undoneInsertion, undone.document == proxy.documentIdentifier {
+      proxy.insertText(undone.text)
+      revert = KeyboardRevert.undo(document: undone.document, inserted: undone.text)
+      undoneInsertion = nil
       updateRevertChip()
-      note = showsTranslation
-        ? "Translated to \(revertTarget?.name ?? "the chosen language")" : "Original wording restored"
+      note = "Dictation restored"
     } else {
-      self.revert = nil
-      UIPasteboard.general.string = revert.original.trimmingCharacters(in: .whitespaces)
-      note = "The text has changed. \(showsTranslation ? "Original" : "Translation") copied to the clipboard."
+      undoneInsertion = nil
     }
     refresh()
   }
 
-  private func insert(_ text: String) {
-    textDocumentProxy.insertText(KeyboardText.dictation(text, before: textDocumentProxy.documentContextBeforeInput))
+  private func insertWithUndo(_ text: String, note: String? = nil) {
+    let document = textDocumentProxy.documentIdentifier
+    let before = textDocumentProxy.documentContextBeforeInput
+    let inserted = KeyboardText.dictation(text, before: before)
+    textDocumentProxy.insertText(inserted)
+    revert = KeyboardRevert.undo(document: document, inserted: inserted)
+    revertTarget = nil
+    undoneInsertion = nil
+    showsTranslation = false
+    updateRevertChip()
+    if let note { self.note = note }
   }
 
   private func send(_ command: Handoff.Action, _ id: UUID) {
@@ -870,7 +1123,17 @@ import YapperCore
     stopCapture = nil
     wake.set(false, behind: actionRow)
     revert = nil
+    undoneInsertion = nil
+    activePresetID = nil
+    activeHoldSession = nil
+    cleaning = false
     note = nil
+  }
+
+  private nonisolated static func cleanupSoftTimeout(for text: String) -> Duration {
+    let words = text.split(whereSeparator: \.isWhitespace).count
+    let seconds = min(12.0, max(4.0, 4.0 + Double(words) * 0.04))
+    return .milliseconds(Int((seconds * 1000).rounded()))
   }
 
   /// Keeps a take whose keyboard went away or whose field changed. Listening ends, what was
@@ -881,15 +1144,29 @@ import YapperCore
     holding = true
     defer { holding = false }
     if take.phase == .listening { finish(id) }
+    let alreadyTranslating = take.phase == .translating
     guard take.id == id, let request, let detached = take.detach(id: id) else { return false }
     var translator: KeyboardTranslator?
-    if detached.translate { translator = try? Bridge.keyboardTranslator() }
-    // A long take is worth more than the translation: any failure keeps what was said.
-    let polish: @Sendable (String) async -> String = { [translator] spoken in
-      guard let translator, !spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-        let translated = try? await translator.translate(spoken)
-      else { return spoken }
-      return translated
+    var cleaner: KeyboardCleaner?
+    let presetID = activePresetID
+    if detached.translate {
+      translator = try? Bridge.keyboardTranslator()
+    } else if !alreadyTranslating, !cleaning, let sharedCleaner = Bridge.keyboardCleaner(),
+      !sharedCleaner.skipsCleanup(for: presetID)
+    {
+      cleaner = sharedCleaner
+    }
+    // A long take is worth more than post-processing: any failure keeps what was said.
+    let polish: @Sendable (String) async -> String = { [translator, cleaner, presetID] spoken in
+      guard !spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return spoken }
+      if let translator {
+        return (try? await translator.translate(spoken)) ?? spoken
+      }
+      if let cleaner {
+        let timeout = Self.cleanupSoftTimeout(for: spoken)
+        return (try? await cleaner.polish(spoken, presetID: presetID, softTimeout: timeout)) ?? spoken
+      }
+      return spoken
     }
     let running = Task<String, Error> {
       let text = try await withTaskCancellationHandler { try await request.value } onCancel: { request.cancel() }
@@ -992,6 +1269,7 @@ import YapperCore
   private func start() {
     message = nil
     revert = nil
+    undoneInsertion = nil
     note = nil
     takeContext = nil
     batchFilter = PauseFilter()
@@ -1000,6 +1278,7 @@ import YapperCore
       let selected = try Bridge.keyboardProvider()
       guard let revision, revision == Bridge.keyboardRevision else { throw KeyboardNotice.setup }
       self.revision = revision
+      self.activePresetID = Bridge.keyboardMenu?.selectedPresetID
       let id = try take.start(document: textDocumentProxy.documentIdentifier,
         fullAccess: hasFullAccess, hostBusy: Bridge.read() != nil, streaming: selected.options.route.isLive)
       provider = selected
@@ -1120,6 +1399,30 @@ import YapperCore
     refresh()
     guard take.id == id else { return }
     guard let spoken = take.beginTranslation(text, id: id) else {
+      let presetID = activePresetID
+      if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        let cleaner = Bridge.keyboardCleaner(),
+        !cleaner.skipsCleanup(for: presetID)
+      {
+        self.spoken = text
+        cleaning = true
+        transcribe = nil
+        let timeout = Self.cleanupSoftTimeout(for: text)
+        let job = Task<String, Error> {
+          try await cleaner.polish(text, presetID: presetID, softTimeout: timeout)
+        }
+        request = job
+        work = Task { [weak self] in
+          let polished = try? await job.value
+          guard !Task.isCancelled else { return }
+          if let polished, !polished.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            self?.complete(polished, id: id)
+          } else {
+            self?.complete(text, id: id)
+          }
+        }
+        return
+      }
       complete(text, id: id)
       return
     }
@@ -1189,6 +1492,10 @@ import YapperCore
     let before = textDocumentProxy.documentContextBeforeInput
     let inserted = KeyboardText.dictation(finalText, before: before)
     textDocumentProxy.insertText(inserted)
+    undoneInsertion = nil
+    activePresetID = nil
+    activeHoldSession = nil
+    cleaning = false
     if let spoken, let target {
       revert = KeyboardRevert(
         document: document, inserted: inserted, original: KeyboardText.dictation(spoken, before: before))
@@ -1196,8 +1503,14 @@ import YapperCore
       showsTranslation = true
       updateRevertChip()
       note = "Translated to \(target.name)"
-    } else if failed {
-      note = "Translation failed. Inserted as spoken."
+    } else {
+      revert = KeyboardRevert.undo(document: document, inserted: inserted)
+      revertTarget = nil
+      showsTranslation = false
+      updateRevertChip()
+      if failed {
+        note = "Translation failed. Inserted as spoken."
+      }
     }
     refresh()
   }

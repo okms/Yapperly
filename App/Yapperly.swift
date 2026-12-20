@@ -49,7 +49,10 @@ struct YapperlyApp: App {
           .help(recorder.options.menuTitle)
       }
     #else
-      WindowGroup { Studio(recorder: recorder, configure: $configure) }
+      WindowGroup {
+        Studio(recorder: recorder, configure: $configure)
+          .onAppear { Recorder.bindListeningActivityActions() }
+      }
     #endif
   }
 
@@ -303,6 +306,22 @@ struct Studio: View {
                 Button("Record from the app instead", systemImage: "mic.fill") {
                   recorder.showingExtras = false
                   recorder.start(keyboard: true)
+                  if let id = recorder.flow.id, recorder.activity == nil {
+                    Task { @MainActor in
+                      guard recorder.flow.id == id,
+                        recorder.flow.phase == .preparing || recorder.flow.phase == .recording
+                      else { return }
+                      guard let activity = try? await ListeningActivityController.start(sessionID: id)
+                      else { return }
+                      if recorder.flow.id == id
+                        && (recorder.flow.phase == .preparing || recorder.flow.phase == .recording)
+                      {
+                        recorder.activity = activity
+                      } else {
+                        await ListeningActivityController.end(activity)
+                      }
+                    }
+                  }
                 }.disabled(recorder.consent.next != .record && recorder.consent.next != .request)
                 Text(
                   "Recording continues when you switch apps, for up to 90 seconds. "

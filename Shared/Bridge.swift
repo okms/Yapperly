@@ -75,7 +75,9 @@
         let resolved: KeyboardMenu
         if let override,
           let picked = try? decoder.decode(KeyboardMenu.self, from: override),
-          picked.publication == base.publication, picked.choices == base.choices
+          picked.publication == base.publication, picked.choices == base.choices,
+          picked.cleans == base.cleans,
+          picked.presets == base.presets
         {
           resolved = picked
         } else {
@@ -115,6 +117,22 @@
       }
     }
 
+    static var holdSpacebarToDictate: Bool {
+      get { preferences?.bool(forKey: "holdSpacebarToDictate") ?? false }
+      set {
+        if preferences?.bool(forKey: "holdSpacebarToDictate") == newValue { return }
+        preferences?.set(newValue, forKey: "holdSpacebarToDictate")
+      }
+    }
+
+    static var autoInsertHandoff: Bool {
+      get { preferences?.bool(forKey: "autoInsertHandoff") ?? false }
+      set {
+        if preferences?.bool(forKey: "autoInsertHandoff") == newValue { return }
+        preferences?.set(newValue, forKey: "autoInsertHandoff")
+      }
+    }
+
     // The app publishes labels only. Keep the keyboard override separate so a
     // delayed tap can never overwrite a newer catalog or restore a revoked key.
     static var keyboardMenu: KeyboardMenu? {
@@ -131,6 +149,14 @@
     static func selectKeyboard(_ route: Route, revision: UUID) throws {
       guard let preferences, var menu = keyboardMenu else { throw KeyboardNotice.setup }
       try menu.select(route, revision: revision)
+      preferences.set(try JSONEncoder().encode(menu), forKey: "keyboardOverride")
+      menuCache.invalidate()
+      keyboardNotice = nil
+    }
+
+    static func selectKeyboardPreset(_ presetID: UUID?, revision: UUID) throws {
+      guard let preferences, var menu = keyboardMenu else { throw KeyboardNotice.setup }
+      try menu.selectPreset(presetID, revision: revision)
       preferences.set(try JSONEncoder().encode(menu), forKey: "keyboardOverride")
       menuCache.invalidate()
       keyboardNotice = nil
@@ -170,6 +196,10 @@
       menu.publication.uuidString + ".text"
     }
 
+    private static func cleanerAccount(_ menu: KeyboardMenu) -> String {
+      menu.publication.uuidString + ".cleaner"
+    }
+
     private static func storedTranslator(for menu: KeyboardMenu) -> KeyboardTranslator? {
       guard menu.translation != nil, var query = try? providerQuery() else { return nil }
       query[kSecAttrAccount as String] = translatorAccount(menu)
@@ -183,11 +213,28 @@
       return translator
     }
 
+    private static func storedCleaner(for menu: KeyboardMenu) -> KeyboardCleaner? {
+      guard var query = try? providerQuery() else { return nil }
+      query[kSecAttrAccount as String] = cleanerAccount(menu)
+      query[kSecReturnData as String] = true
+      var value: CFTypeRef?
+      guard SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess,
+        let data = value as? Data,
+        let cleaner = try? JSONDecoder().decode(KeyboardCleaner.self, from: data)
+      else { return nil }
+      return cleaner
+    }
+
     static func keyboardTranslator() throws -> KeyboardTranslator {
       guard let menu = keyboardMenu, let translator = storedTranslator(for: menu) else {
         throw KeyboardNotice.setup
       }
       return translator
+    }
+
+    static func keyboardCleaner() -> KeyboardCleaner? {
+      guard let menu = keyboardMenu else { return nil }
+      return storedCleaner(for: menu)
     }
 
     static func clearProvider() throws {
@@ -199,12 +246,31 @@
       menuCache.invalidate()
     }
 
-    static func publish(_ providers: [KeyboardProvider], translator: KeyboardTranslator? = nil) throws {
+    static func publish(
+      _ providers: [KeyboardProvider], translator: KeyboardTranslator? = nil,
+      cleaner: KeyboardCleaner? = nil, presets: [KeyboardPresetChoice] = [],
+      selectedPresetID: UUID? = nil
+    ) throws {
       guard let preferences else { throw KeyboardNotice.setup }
-      if let menu = keyboardMenu, menu.choices == providers.map(\.choice),
-        menu.translation == translator?.target,
-        (try? profiles(for: menu)) == providers, storedTranslator(for: menu) == translator { return }
-      let menu = try KeyboardMenu(profiles: providers, translation: translator?.target)
+      let resolvedPreset =
+        selectedPresetID.flatMap { id in presets.contains(where: { $0.id == id }) ? id : nil }
+      if let data = preferences.data(forKey: "keyboardSelection"),
+        let baseMenu = try? JSONDecoder().decode(KeyboardMenu.self, from: data),
+        baseMenu.choices == providers.map(\.choice),
+        baseMenu.translation == translator?.target,
+        baseMenu.cleans == (cleaner != nil),
+        baseMenu.presets == presets,
+        baseMenu.selectedPresetID == resolvedPreset,
+        (try? profiles(for: baseMenu)) == providers,
+        storedTranslator(for: baseMenu) == translator,
+        storedCleaner(for: baseMenu) == cleaner
+      {
+        return
+      }
+      let menu = try KeyboardMenu(
+        profiles: providers, translation: translator?.target,
+        cleans: cleaner != nil,
+        presets: presets, selectedPresetID: resolvedPreset)
       try clearProvider()
       var query = try providerQuery()
       query[kSecAttrAccount as String] = menu.publication.uuidString
@@ -214,6 +280,14 @@
       if let translator {
         query[kSecAttrAccount as String] = translatorAccount(menu)
         query[kSecValueData as String] = try JSONEncoder().encode(translator)
+        guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else {
+          try? clearProvider()
+          throw KeyboardNotice.setup
+        }
+      }
+      if let cleaner {
+        query[kSecAttrAccount as String] = cleanerAccount(menu)
+        query[kSecValueData as String] = try JSONEncoder().encode(cleaner)
         guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else {
           try? clearProvider()
           throw KeyboardNotice.setup
