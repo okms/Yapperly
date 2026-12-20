@@ -27,6 +27,7 @@
     private var alwaysShowMini: Bool
     private var clickMenuBarToRecord: Bool
     private var duckOtherAudio: Bool
+    private var selectedTextCommands: Bool
     private var launchAtLogin: Bool
     private var meetingMode: MacMeetingSession.Mode
     private var meetingVoices = MacMeetingSession.identifyVoices
@@ -164,6 +165,8 @@
       checkboxWithTitle: "Include cursor context", target: nil, action: nil)
     private let appContextCheck = NSButton(
       checkboxWithTitle: "Include the active app’s name", target: nil, action: nil)
+    private let selectedTextCommandsCheck = NSButton(
+      checkboxWithTitle: "Voice commands on selected text", target: nil, action: nil)
     private let contextInfoButton = NSButton()
     private var contextPopover: NSPopover?
     private var contextPopoverClosedAt: Date?
@@ -208,6 +211,7 @@
       self.alwaysShowMini = MacAccess.alwaysShowMiniCapsule
       self.clickMenuBarToRecord = MacAccess.clickMenuBarToRecord
       self.duckOtherAudio = MacAccess.mediaDuckingMode != .off
+      self.selectedTextCommands = MacAccess.selectedTextCommands
       self.launchAtLogin = MacAccess.launchAtLogin
       self.meetingMode = MacMeetingSession.mode
       self.meetingSummary = UserDefaults.standard.bool(forKey: MacMeetingSession.summaryKey)
@@ -619,6 +623,14 @@
           "Sends a small window of text around the cursor to providers that support it during cursor dictation. Requires Accessibility. Password fields are always skipped, and surrounding text is never saved.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
+      selectedTextCommandsCheck.target = self
+      selectedTextCommandsCheck.action = #selector(checkboxChanged)
+      stack.addArrangedSubview(selectedTextCommandsCheck)
+      stack.addArrangedSubview(
+        makeMacLabel(
+          "When text is selected during cursor dictation and cleanup is on, treat your spoken words as a rewrite command for the selected text. Replaces in place only if the selection is unchanged; otherwise copies to clipboard.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+
       appContextCheck.target = self
       appContextCheck.action = #selector(appContextChanged)
       stack.addArrangedSubview(appContextCheck)
@@ -878,6 +890,8 @@
       contextBadgeLabel.stringValue = contextSupport.badge
       contextBadgeLabel.toolTip = contextSupport.summary
       contextCheck.state = options.cursorContext ? .on : .off
+      selectedTextCommandsCheck.state = selectedTextCommands ? .on : .off
+      selectedTextCommandsCheck.isEnabled = options.cursorContext && options.polish
       appContextCheck.state = options.appContext ? .on : .off
       appContextCheck.isEnabled = options.polish
       isolationCheck.state = options.voiceIsolation ? .on : .off
@@ -1030,6 +1044,7 @@
       alwaysShowMini = alwaysShowMiniCheck.state == .on
       clickMenuBarToRecord = clickMenuBarCheck.state == .on
       duckOtherAudio = duckAudioCheck.state == .on
+      selectedTextCommands = selectedTextCommandsCheck.state == .on
       pasteFallback = pasteCheck.state == .on
       playSoundEffects = soundCheck.state == .on
       launchAtLogin = launchCheck.state == .on
@@ -1497,6 +1512,8 @@
         let oldClickMenuBar = UserDefaults.standard.bool(
           forKey: MacPanelStyle.clickMenuBarToRecordKey)
         let oldDuckMode = UserDefaults.standard.string(forKey: MacAccess.mediaDuckingKey)
+        let oldSelectedCommands = UserDefaults.standard.bool(
+          forKey: SelectedTextCommand.preferenceKey)
         let oldMeetingMode = MacMeetingSession.mode
         let oldMeetingVoices = MacMeetingSession.identifyVoices
         let oldMeetingSummary = UserDefaults.standard.bool(forKey: MacMeetingSession.summaryKey)
@@ -1543,6 +1560,8 @@
           UserDefaults.standard.set(
             (self.duckOtherAudio ? MediaDuckingMode.lowerVolume : .off).rawValue,
             forKey: MacAccess.mediaDuckingKey)
+          UserDefaults.standard.set(
+            self.selectedTextCommands, forKey: SelectedTextCommand.preferenceKey)
           MacMeetingSession.mode = self.meetingMode
           UserDefaults.standard.set(self.meetingVoices, forKey: MacMeetingSession.voicesKey)
           UserDefaults.standard.set(self.meetingSummary, forKey: MacMeetingSession.summaryKey)
@@ -1554,6 +1573,8 @@
           UserDefaults.standard.set(oldAlwaysMini, forKey: MacPanelStyle.alwaysShowMiniKey)
           UserDefaults.standard.set(oldClickMenuBar, forKey: MacPanelStyle.clickMenuBarToRecordKey)
           UserDefaults.standard.set(oldDuckMode, forKey: MacAccess.mediaDuckingKey)
+          UserDefaults.standard.set(
+            oldSelectedCommands, forKey: SelectedTextCommand.preferenceKey)
           MacMeetingSession.mode = oldMeetingMode
           UserDefaults.standard.set(oldMeetingVoices, forKey: MacMeetingSession.voicesKey)
           UserDefaults.standard.set(oldMeetingSummary, forKey: MacMeetingSession.summaryKey)

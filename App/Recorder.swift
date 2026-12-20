@@ -110,7 +110,7 @@ final class Recorder {
   private static let encodeQueue = DispatchQueue(label: "yapperly.m4a.encode", qos: .utility)
 
   /// Scales cleanup soft deadline from 4 s for short dictations up to 12 s for long takes.
-  private static func cleanupSoftTimeout(for text: String) -> Duration {
+  fileprivate static func cleanupSoftTimeout(for text: String) -> Duration {
     let ms = min(12_000, max(4_000, 4_000 + (text.count / 250) * 1_000))
     return .milliseconds(ms)
   }
@@ -886,13 +886,27 @@ final class Recorder {
       #if os(iOS)
         lastPreviewWrite = nil
       #endif
+      let incrementalCleaner: LiveIncrementalCleaner? = {
+        guard config.route.isLive, config.polish, !config.cursorContext, !config.appContext,
+          case .success(let editorKey) = prefetchedEditorKey, !editorKey.isEmpty
+        else { return nil }
+        #if os(macOS)
+          guard !MacAccess.selectedTextCommands else { return nil }
+        #endif
+        return LiveIncrementalCleaner(options: config, key: editorKey)
+      }()
+      defer { incrementalCleaner?.cancel() }
       let previewGate = LivePreviewGate()
-      let onLiveUpdate: @Sendable (Transcript) -> Void = { [weak self, previewGate] result in
+      let onLiveUpdate: @Sendable (Transcript) -> Void = {
+        [weak self, previewGate, incrementalCleaner] result in
         guard previewGate.shouldDeliver(result) else { return }
         Task { @MainActor in
           guard let self, self.flow.id == id, self.original.isEmpty else { return }
           self.text = result.text
           self.draft = result.draft
+          if !result.text.isEmpty {
+            incrementalCleaner?.ingest(result.text)
+          }
           #if os(iOS)
             if self.keyboard && self.flow.phase == .recording {
               let now = ContinuousClock.now
@@ -1184,8 +1198,10 @@ final class Recorder {
       translateOnFinish = false
       translationTargetOverride = nil
       var translatedTarget: TranslationTarget?
+      var rewrittenSelection: String?
       switch postProcess {
       case .translate(let target):
+        incrementalCleaner?.cancel()
         guard flow.beginTranslation(id) else { return }
         activeTranslationTarget = target
         do {
@@ -1203,30 +1219,104 @@ final class Recorder {
       case .polish:
         do {
           let editorKey = try prefetchedEditorKey?.get() ?? Vault.read(config.editorAccount)
-          let edited = try await Client.polish(
-            raw, options: config, key: editorKey, context: activeContext, app: activeApp,
-            stream: true, softTimeout: Self.cleanupSoftTimeout(for: raw))
-          try Task.checkCancellation()
-          text = edited
-          waterfall.mark(.postProcessDone)
+          #if os(macOS)
+            if destination != nil, MacAccess.selectedTextCommands,
+              let selected = activeContext?.selected,
+              let commandOptions = SelectedTextCommand.cleanupOptions(
+                from: config,
+                request: SelectedTextCommand.Request(
+                  selectedText: selected, voiceCommand: raw, app: activeApp))
+            {
+              incrementalCleaner?.cancel()
+              let rewritten = try await Client.polish(
+                raw, options: commandOptions, key: editorKey, context: nil, app: nil,
+                stream: true, softTimeout: Self.cleanupSoftTimeout(for: selected))
+              try Task.checkCancellation()
+              text = rewritten
+              rewrittenSelection = selected
+              waterfall.mark(.postProcessDone)
+            } else {
+              let edited: String
+              if let cleaner = incrementalCleaner {
+                switch await cleaner.finalize(finalRaw: raw) {
+                case .tailOnly(let prefix, let tail):
+                  if tail.isEmpty {
+                    edited = prefix
+                  } else {
+                    let cleanedTail = try await Client.polish(
+                      tail, options: config, key: editorKey, context: nil, app: nil,
+                      stream: true, softTimeout: Self.cleanupSoftTimeout(for: tail))
+                    edited = IncrementalCleanup.State.stitch(
+                      cleanedPrefix: prefix, cleanedTail: cleanedTail)
+                  }
+                case .fullPass(let full):
+                  edited = try await Client.polish(
+                    full, options: config, key: editorKey, context: activeContext, app: activeApp,
+                    stream: true, softTimeout: Self.cleanupSoftTimeout(for: full))
+                }
+              } else {
+                edited = try await Client.polish(
+                  raw, options: config, key: editorKey, context: activeContext, app: activeApp,
+                  stream: true, softTimeout: Self.cleanupSoftTimeout(for: raw))
+              }
+              try Task.checkCancellation()
+              text = edited
+              waterfall.mark(.postProcessDone)
+            }
+          #else
+            let edited: String
+            if let cleaner = incrementalCleaner {
+              switch await cleaner.finalize(finalRaw: raw) {
+              case .tailOnly(let prefix, let tail):
+                if tail.isEmpty {
+                  edited = prefix
+                } else {
+                  let cleanedTail = try await Client.polish(
+                    tail, options: config, key: editorKey, context: nil, app: nil,
+                    stream: true, softTimeout: Self.cleanupSoftTimeout(for: tail))
+                  edited = IncrementalCleanup.State.stitch(
+                    cleanedPrefix: prefix, cleanedTail: cleanedTail)
+                }
+              case .fullPass(let full):
+                edited = try await Client.polish(
+                  full, options: config, key: editorKey, context: activeContext, app: activeApp,
+                  stream: true, softTimeout: Self.cleanupSoftTimeout(for: full))
+              }
+            } else {
+              edited = try await Client.polish(
+                raw, options: config, key: editorKey, context: activeContext, app: activeApp,
+                stream: true, softTimeout: Self.cleanupSoftTimeout(for: raw))
+            }
+            try Task.checkCancellation()
+            text = edited
+            waterfall.mark(.postProcessDone)
+          #endif
         } catch {
           try Task.checkCancellation()
           notice = "Cleanup failed. Kept your transcript. " + error.localizedDescription
         }
       case .none:
+        incrementalCleaner?.cancel()
         if requestedTranslation {
           notice = "Turn on translation in Settings to translate dictation."
         }
       }
-      let transformed = try applyLocalTransforms(text, using: style)
-      if !transformed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = transformed }
+      if rewrittenSelection == nil {
+        let transformed = try applyLocalTransforms(text, using: style)
+        if !transformed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = transformed }
+      }
       if let translatedTarget {
         translation = MacTranslationPair(original: raw, translated: text, target: translatedTarget)
       }
       #if os(macOS)
         // Keep the take busy while the destination processes the edit.
         if destination != nil, !flow.beginDelivery(id) { return }
-        let delivery = await destination?.deliver(text)
+        let delivery: Delivery?
+        if let rewrittenSelection {
+          delivery = await destination?.replaceSelectedText(expected: rewrittenSelection, with: text)
+        } else {
+          delivery = await destination?.deliver(text)
+        }
       #endif
       #if os(macOS)
         // Hide the strip before completion can flash "Cancelled" or "Inserted" on it,
@@ -1649,4 +1739,63 @@ final class Recorder {
       }
     }
   #endif
+}
+
+@MainActor
+private final class LiveIncrementalCleaner {
+  private var state = IncrementalCleanup.State()
+  private var tasks: [Task<Void, Never>] = []
+  private let options: Options
+  private let key: String
+
+  init(options: Options, key: String) {
+    self.options = options
+    self.key = key
+  }
+
+  func ingest(_ committedText: String) {
+    let pending = state.ingest(committedText: committedText)
+    for work in pending {
+      let opts = options
+      let editorKey = key
+      let task = Task { [weak self] in
+        do {
+          let cleaned = try await Client.polish(
+            work.raw, options: opts, key: editorKey,
+            stream: true, softTimeout: Recorder.cleanupSoftTimeout(for: work.raw))
+          guard !Task.isCancelled else { return }
+          await MainActor.run {
+            self?.state.recordCleaned(cleaned, for: work.index)
+          }
+        } catch {
+          // Leave segment nil so finalize falls back cleanly to fullPass.
+        }
+      }
+      tasks.append(task)
+    }
+  }
+
+  func cancel() {
+    for task in tasks { task.cancel() }
+    tasks.removeAll()
+  }
+
+  func finalize(finalRaw: String) async -> IncrementalCleanup.Finalization {
+    if !tasks.isEmpty {
+      let pending = tasks
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask {
+          for task in pending { await task.value }
+        }
+        group.addTask {
+          try? await Task.sleep(for: .milliseconds(350))
+        }
+        _ = await group.next()
+        group.cancelAll()
+      }
+      for task in pending { task.cancel() }
+      tasks.removeAll()
+    }
+    return state.finalize(finalRaw: finalRaw)
+  }
 }

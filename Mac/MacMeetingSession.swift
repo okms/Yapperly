@@ -24,6 +24,16 @@
       UserDefaults.standard.object(forKey: voicesKey) as? Bool ?? true
     }
     static let summaryKey = "meetingSummary"
+    static let summaryTemplateKey = "meetingSummaryTemplate"
+    static var summaryTemplate: MeetingSummaryTemplate {
+      get {
+        MeetingSummaryTemplate(
+          rawValue: UserDefaults.standard.string(forKey: summaryTemplateKey) ?? "") ?? .standard
+      }
+      set {
+        UserDefaults.standard.set(newValue.rawValue, forKey: summaryTemplateKey)
+      }
+    }
     private static let disclosureKey = "meetingDisclosureSeen"
     /// A forgotten recording stops here. Its audio is kept until the user decides.
     private static let longestRecording = 4 * 3_600
@@ -51,6 +61,8 @@
       let rules: WritingRules?
       let summary: Options?
       let summaryKey: String
+      let template: MeetingSummaryTemplate
+      let privateNotes: String
     }
 
     private struct Outcome: Sendable {
@@ -110,6 +122,9 @@
     private var confirmingDiscard = false
     private var ticker: Task<Void, Never>?
     private var offerTimeout: Task<Void, Never>?
+    private var activePrivateNotes = ""
+    private var notesPanel: NSPanel?
+    private weak var notesTextView: NSTextView?
 
     private static var support: URL {
       URL.applicationSupportDirectory
@@ -248,6 +263,8 @@
 
     private func start(app: String?) {
       UserDefaults.standard.set(true, forKey: Self.disclosureKey)
+      activePrivateNotes = ""
+      closeNotesPanel()
       linkedApp = app
       phase = .starting
       Task {
@@ -338,6 +355,8 @@
     private func discardRecording() {
       guard case .recording(let record, _, _) = phase else { return }
       ticker?.cancel()
+      activePrivateNotes = ""
+      closeNotesPanel()
       phase = .finishing("Discarding…")
       Task {
         await MacExtrasLoader.stopMeetingCapture()
@@ -363,11 +382,15 @@
         }
         var summary: Options?
         var summaryKey = ""
+        let template = Self.summaryTemplate
+        let capturedNotes = currentPrivateNotes().trimmingCharacters(in: .whitespacesAndNewlines)
+        activePrivateNotes = ""
+        closeNotesPanel()
         if UserDefaults.standard.bool(forKey: Self.summaryKey),
           let saved = try? Vault.read(config.editorAccount), !saved.isEmpty
         {
           var options = config
-          options.instruction = MeetingTranscript.summaryInstruction
+          options.instruction = template.instruction(privateNotes: capturedNotes)
           options.cursorContext = false
           summary = options
           summaryKey = saved
@@ -375,7 +398,7 @@
         job = Job(
           record: record, store: store, transcripts: transcriptsFolder, config: config, key: key,
           identifyVoices: Self.identifyVoices, rules: try? WritingRules(recorder.style.rules),
-          summary: summary, summaryKey: summaryKey)
+          summary: summary, summaryKey: summaryKey, template: template, privateNotes: capturedNotes)
       } catch {
         phase = .kept(record, error.localizedDescription)
         return
@@ -569,9 +592,18 @@
 
       topic = record.subject ?? topic
       let minutes = max(1, max(myLevels.count, theirLevels.count) / 600)
-      let markdown = MeetingTranscript.markdown(
+      var markdown = MeetingTranscript.markdown(
         title: topic ?? MeetingTranscript.title(app: record.app),
         details: [when(record.started) + " · \(minutes) min"], summary: summary, lines: lines, recorder: recorder)
+      if let summary, (!job.privateNotes.isEmpty || job.template != .standard) {
+        markdown = MeetingMarkdownDocument.replaceSummary(
+          in: markdown, newSummary: summary, templateTitle: job.template.title,
+          privateNotes: job.privateNotes.isEmpty ? nil : job.privateNotes)
+      } else if !job.privateNotes.isEmpty {
+        markdown = markdown.replacingOccurrences(
+          of: "\n## Transcript\n",
+          with: "\n## Private Notes\n\n\(job.privateNotes)\n\n## Transcript\n")
+      }
       try FileManager.default.createDirectory(
         at: job.transcripts, withIntermediateDirectories: true)
       let name = MeetingTranscript.fileName(started: record.started, app: record.app, topic: topic)
@@ -622,7 +654,145 @@
         "Yapperly records your microphone and your Mac’s sound, \(destination). Get everyone’s permission first. The audio is deleted once the transcript is saved."
     }
 
+    private func currentPrivateNotes() -> String {
+      if let text = notesTextView?.string {
+        activePrivateNotes = text
+      }
+      return activePrivateNotes
+    }
+
+    private func closeNotesPanel() {
+      if let text = notesTextView?.string {
+        activePrivateNotes = text
+      }
+      notesPanel?.orderOut(nil)
+      notesPanel = nil
+      notesTextView = nil
+    }
+
+    func openPrivateNotesEditor() {
+      if let panel = notesPanel {
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        return
+      }
+      let panel = NSPanel(
+        contentRect: NSRect(x: 0, y: 0, width: 380, height: 240),
+        styleMask: [.titled, .closable, .resizable, .utilityWindow],
+        backing: .buffered, defer: false)
+      panel.title = "Meeting Private Notes"
+      panel.isFloatingPanel = true
+      panel.isReleasedWhenClosed = false
+      let content = NSView(frame: panel.contentRect(forFrameRect: panel.frame))
+      let hint = makeMacLabel(
+        "Private notes stay on this Mac and are included when generating the meeting summary.",
+        font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true)
+      hint.translatesAutoresizingMaskIntoConstraints = false
+      let (scroll, textView) = makeLeanTextView(font: .systemFont(ofSize: 13))
+      textView.string = activePrivateNotes
+      content.addSubview(hint)
+      content.addSubview(scroll)
+      NSLayoutConstraint.activate([
+        hint.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+        hint.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+        hint.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+        scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+        scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+        scroll.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 8),
+        scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
+      ])
+      panel.contentView = content
+      panel.center()
+      panel.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+      notesPanel = panel
+      notesTextView = textView
+    }
+
+    func savePrivateNotes(_ notes: String, for file: URL) throws {
+      let handle = try FileHandle(forReadingFrom: file)
+      defer { try? handle.close() }
+      let data = try handle.read(upToCount: MeetingArchiveSearch.maxFileBytes + 1) ?? Data()
+      guard data.count <= MeetingArchiveSearch.maxFileBytes else {
+        throw Problem("Meeting file is too large to edit.")
+      }
+      let markdown = String(decoding: data, as: UTF8.self)
+      let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+      let updated: String
+      if markdown.range(of: "\n## Summary", options: .caseInsensitive) != nil {
+        let lines = markdown.components(separatedBy: "\n")
+        var summaryBody: [String] = []
+        var summaryHeadingTitle: String?
+        var inSummary = false
+        for line in lines {
+          let t = line.trimmingCharacters(in: .whitespaces)
+          if !inSummary {
+            if t.lowercased().hasPrefix("## summary") {
+              inSummary = true
+              if let open = t.firstIndex(of: "("), let close = t.lastIndex(of: ")"), open < close {
+                summaryHeadingTitle = String(t[t.index(after: open)..<close])
+              }
+            }
+            continue
+          }
+          if t.hasPrefix("## ") { break }
+          summaryBody.append(line)
+        }
+        updated = MeetingMarkdownDocument.replaceSummary(
+          in: markdown,
+          newSummary: summaryBody.joined(separator: "\n"),
+          templateTitle: summaryHeadingTitle,
+          privateNotes: trimmed)
+      } else {
+        let withoutOld = markdown.replacingOccurrences(
+          of: #"(?s)\n## Private Notes\n.*?(?=\n## |\z)"#, with: "", options: .regularExpression)
+        if trimmed.isEmpty {
+          updated = withoutOld
+        } else if withoutOld.contains("\n## Transcript\n") {
+          updated = withoutOld.replacingOccurrences(
+            of: "\n## Transcript\n",
+            with: "\n## Private Notes\n\n\(trimmed)\n\n## Transcript\n")
+        } else {
+          updated = withoutOld.trimmingCharacters(in: .whitespacesAndNewlines)
+            + "\n\n## Private Notes\n\n\(trimmed)\n"
+        }
+      }
+      try Data(updated.utf8).write(to: file, options: .atomic)
+    }
+
+    func regenerateSummary(
+      for file: URL, template: MeetingSummaryTemplate, privateNotes: String?
+    ) async throws -> String {
+      let handle = try FileHandle(forReadingFrom: file)
+      defer { try? handle.close() }
+      let data = try handle.read(upToCount: MeetingArchiveSearch.maxFileBytes + 1) ?? Data()
+      guard data.count <= MeetingArchiveSearch.maxFileBytes else {
+        throw Problem("Meeting file is too large to summarize.")
+      }
+      let markdown = String(decoding: data, as: UTF8.self)
+      let transcript = MeetingMarkdownDocument.extractTranscriptBody(from: markdown)
+      guard !transcript.isEmpty else {
+        throw Problem("This meeting file has no transcript text to summarize.")
+      }
+      var config = recorder.style.configured(recorder.options)
+      let editorKey = try Vault.read(config.editorAccount)
+      guard !editorKey.isEmpty else {
+        throw Problem("Add your text provider API key in Settings to regenerate summaries.")
+      }
+      config.polish = true
+      config.cursorContext = false
+      config.instruction = template.instruction(privateNotes: privateNotes)
+      let reply = try await Client.polish(transcript, options: config, key: editorKey)
+      let (_, summary) = MeetingTranscript.parseSummary(reply)
+      let updated = MeetingMarkdownDocument.replaceSummary(
+        in: markdown, newSummary: summary, templateTitle: template.title, privateNotes: privateNotes)
+      try Data(updated.utf8).write(to: file, options: .atomic)
+      return updated
+    }
+
     private func discard(_ record: MeetingRecord) {
+      activePrivateNotes = ""
+      closeNotesPanel()
       try? store.remove(record)
       showBackgroundWork()
     }
@@ -698,6 +868,9 @@
         let display = indicator(hint: hint)
         let title = display.title(seconds: Int(Date().timeIntervalSince(since)))
         let stop = Action("Stop", .stop) { [weak self] in self?.stop() }
+        let notesAction = Action("Notes", .plain) { [weak self] in
+          self?.openPrivateNotesEditor()
+        }
         let toggle: () -> Void = { [weak self] in
           self?.revealInputUntil = nil
           self?.prefersCompact = !display.isCompact
@@ -712,12 +885,12 @@
               keep,
             ])
         } else if display.isCompact {
-          pill.show(lead: .dot, title: title, actions: [stop], compact: true, toggle: toggle)
+          pill.show(lead: .dot, title: title, actions: [notesAction, stop], compact: true, toggle: toggle)
         } else {
           pill.show(
             lead: .dot, title: title,
             detail: [microphoneName.map { "Mic · " + $0 }, hint].compactMap { $0 }.joined(separator: " · "),
-            actions: [stop] + (hint == nil ? [] : [keep]),
+            actions: [notesAction, stop] + (hint == nil ? [] : [keep]),
             toggle: hint == nil ? toggle : nil,
             closeLabel: "Discard meeting recording",
             close: { [weak self] in

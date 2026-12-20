@@ -111,6 +111,9 @@
       MediaDuckingMode(rawValue: UserDefaults.standard.string(forKey: mediaDuckingKey) ?? "")
         ?? .off
     }
+    static var selectedTextCommands: Bool {
+      UserDefaults.standard.bool(forKey: SelectedTextCommand.preferenceKey)
+    }
     static var isLidClosed: Bool {
       let service = IOServiceGetMatchingService(
         kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
@@ -908,6 +911,18 @@
         && Delivery.prefersPaste(electron: bundlesElectron, ancestorRoles: roles)
       return await verdict.perform(
         text, to: self, allowPaste: MacAccess.pasteFallback, preferPaste: preferPaste)
+    }
+
+    /// Replaces currently selected text only if the original app, non-secure field, and verbatim
+    /// selected text still match. Otherwise copies the rewritten text to the clipboard cleanly.
+    func replaceSelectedText(expected original: String, with replacement: String) async -> Delivery {
+      guard let (activeField, _) = matchingFieldAndState,
+        let current = Self.attribute(kAXSelectedTextAttribute, of: activeField) as? String,
+        SelectedTextCommand.canReplaceInPlace(originalSelection: original, currentSelection: current)
+      else {
+        return copy(replacement) ? .clipboard : .review
+      }
+      return await deliver(replacement)
     }
 
     /// Replaces the just-inserted wording in the same field only while the text before the caret
