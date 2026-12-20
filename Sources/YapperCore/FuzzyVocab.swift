@@ -259,7 +259,7 @@ public enum VocabCSV: Sendable {
     var rules: [WritingRules.Entry] = []
     var phrases = Set<String>()
     var headerChecked = false
-    for rawLine in source.split(whereSeparator: \.isNewline, omittingEmptySubsequences: false) {
+    for rawLine in source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
       let line = rawLine.trimmingCharacters(in: .whitespaces)
       if line.isEmpty || line.hasPrefix("#") { continue }
       let columns = splitRow(line)

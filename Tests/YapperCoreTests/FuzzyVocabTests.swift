@@ -49,7 +49,7 @@ import Testing
 }
 
 @Test func vocabCSVParsesSingleAndTwoColumnRowsWithQuotingAndTSV() throws {
-  let csv = """
+  let csv = #"""
     # comment line
     phrase,replacement
 
@@ -57,7 +57,7 @@ import Testing
     "New York, NY",NYC
     "say ""hi""",hello
     yapperly
-    """
+    """#
   let parsed = try VocabCSV.parse(csv)
   #expect(parsed.vocabulary == ["Yapperly"])
   #expect(
