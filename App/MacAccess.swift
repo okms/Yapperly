@@ -606,6 +606,7 @@
     let bundleID: String?
     let appName: String?
     let urlHost: String?
+    let rawSelectedText: String?
     private let bundlesElectron: Bool
     private let isPasteableRole: Bool
     private let pid: pid_t?
@@ -620,7 +621,10 @@
     private var insertionAttempted = false
 
     // A shortcut with no external target still needs a panel and clipboard delivery.
-    init(board: NSPasteboard = .general, captureContext: Bool = false, captureURLHost: Bool = false) {
+    init(
+      board: NSPasteboard = .general, captureContext: Bool = false,
+      captureURLHost: Bool = false, captureSelectedText: Bool = false
+    ) {
       self.board = board
       let front = NSWorkspace.shared.frontmostApplication
       let app = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
@@ -654,6 +658,14 @@
           field = focus
           before = snapshot.state
           isPasteableRole = snapshot.isPasteableRole
+          if captureSelectedText, snapshot.isPasteableRole,
+            let raw = Self.attribute(kAXSelectedTextAttribute, of: focus) as? String,
+            !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          {
+            rawSelectedText = raw
+          } else {
+            rawSelectedText = nil
+          }
           let boxed = SendableAXElement(element: focus)
           if captureContext, snapshot.isPasteableRole, let selection = snapshot.state.selection {
             let documentLength = snapshot.state.count
@@ -675,6 +687,7 @@
           field = nil
           before = nil
           isPasteableRole = false
+          rawSelectedText = nil
           contextTask = nil
           ancestorRolesTask = nil
         }
@@ -682,6 +695,7 @@
         field = nil
         before = nil
         isPasteableRole = false
+        rawSelectedText = nil
         contextTask = nil
         ancestorRolesTask = nil
       }
@@ -920,6 +934,8 @@
         let current = Self.attribute(kAXSelectedTextAttribute, of: activeField) as? String,
         SelectedTextCommand.canReplaceInPlace(originalSelection: original, currentSelection: current)
       else {
+        originalCount = board.changeCount
+        insertionAttempted = false
         return copy(replacement, forPaste: false) ? .clipboard : .review
       }
       return await deliver(replacement)

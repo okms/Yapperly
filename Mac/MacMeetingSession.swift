@@ -263,8 +263,7 @@
 
     private func start(app: String?) {
       UserDefaults.standard.set(true, forKey: Self.disclosureKey)
-      activePrivateNotes = ""
-      closeNotesPanel()
+      clearAndCloseNotesPanel()
       linkedApp = app
       phase = .starting
       Task {
@@ -344,6 +343,7 @@
     private func stopAtLimit() {
       guard case .recording(let record, _, _) = phase else { return }
       ticker?.cancel()
+      clearAndCloseNotesPanel()
       phase = .finishing("Finishing recording…")
       Task {
         await MacExtrasLoader.stopMeetingCapture()
@@ -355,8 +355,7 @@
     private func discardRecording() {
       guard case .recording(let record, _, _) = phase else { return }
       ticker?.cancel()
-      activePrivateNotes = ""
-      closeNotesPanel()
+      clearAndCloseNotesPanel()
       phase = .finishing("Discarding…")
       Task {
         await MacExtrasLoader.stopMeetingCapture()
@@ -384,14 +383,12 @@
         var summaryKey = ""
         let template = Self.summaryTemplate
         let capturedNotes = currentPrivateNotes().trimmingCharacters(in: .whitespacesAndNewlines)
-        activePrivateNotes = ""
-        closeNotesPanel()
+        clearAndCloseNotesPanel()
         if UserDefaults.standard.bool(forKey: Self.summaryKey),
           let saved = try? Vault.read(config.editorAccount), !saved.isEmpty
         {
           var options = config
-          options.instruction = template.instruction(privateNotes: capturedNotes)
-          options.cursorContext = false
+          template.configure(&options, privateNotes: capturedNotes)
           summary = options
           summaryKey = saved
         }
@@ -600,9 +597,8 @@
           in: markdown, newSummary: summary, templateTitle: job.template.title,
           privateNotes: job.privateNotes.isEmpty ? nil : job.privateNotes)
       } else if !job.privateNotes.isEmpty {
-        markdown = markdown.replacingOccurrences(
-          of: "\n## Transcript\n",
-          with: "\n## Private Notes\n\n\(job.privateNotes)\n\n## Transcript\n")
+        markdown = MeetingMarkdownDocument.replacePrivateNotes(
+          in: markdown, privateNotes: job.privateNotes)
       }
       try FileManager.default.createDirectory(
         at: job.transcripts, withIntermediateDirectories: true)
@@ -661,13 +657,12 @@
       return activePrivateNotes
     }
 
-    private func closeNotesPanel() {
-      if let text = notesTextView?.string {
-        activePrivateNotes = text
-      }
+    private func clearAndCloseNotesPanel() {
+      // Clear notesTextView and activePrivateNotes before hiding so old notes never leak across meetings.
+      notesTextView = nil
       notesPanel?.orderOut(nil)
       notesPanel = nil
-      notesTextView = nil
+      activePrivateNotes = ""
     }
 
     func openPrivateNotesEditor() {
@@ -717,46 +712,7 @@
         throw Problem("Meeting file is too large to edit.")
       }
       let markdown = String(decoding: data, as: UTF8.self)
-      let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-      let updated: String
-      if markdown.range(of: "\n## Summary", options: .caseInsensitive) != nil {
-        let lines = markdown.components(separatedBy: "\n")
-        var summaryBody: [String] = []
-        var summaryHeadingTitle: String?
-        var inSummary = false
-        for line in lines {
-          let t = line.trimmingCharacters(in: .whitespaces)
-          if !inSummary {
-            if t.lowercased().hasPrefix("## summary") {
-              inSummary = true
-              if let open = t.firstIndex(of: "("), let close = t.lastIndex(of: ")"), open < close {
-                summaryHeadingTitle = String(t[t.index(after: open)..<close])
-              }
-            }
-            continue
-          }
-          if t.hasPrefix("## ") { break }
-          summaryBody.append(line)
-        }
-        updated = MeetingMarkdownDocument.replaceSummary(
-          in: markdown,
-          newSummary: summaryBody.joined(separator: "\n"),
-          templateTitle: summaryHeadingTitle,
-          privateNotes: trimmed)
-      } else {
-        let withoutOld = markdown.replacingOccurrences(
-          of: #"(?s)\n## Private Notes\n.*?(?=\n## |\z)"#, with: "", options: .regularExpression)
-        if trimmed.isEmpty {
-          updated = withoutOld
-        } else if withoutOld.contains("\n## Transcript\n") {
-          updated = withoutOld.replacingOccurrences(
-            of: "\n## Transcript\n",
-            with: "\n## Private Notes\n\n\(trimmed)\n\n## Transcript\n")
-        } else {
-          updated = withoutOld.trimmingCharacters(in: .whitespacesAndNewlines)
-            + "\n\n## Private Notes\n\n\(trimmed)\n"
-        }
-      }
+      let updated = MeetingMarkdownDocument.replacePrivateNotes(in: markdown, privateNotes: notes)
       try Data(updated.utf8).write(to: file, options: .atomic)
     }
 
@@ -779,9 +735,7 @@
       guard !editorKey.isEmpty else {
         throw Problem("Add your text provider API key in Settings to regenerate summaries.")
       }
-      config.polish = true
-      config.cursorContext = false
-      config.instruction = template.instruction(privateNotes: privateNotes)
+      template.configure(&config, privateNotes: privateNotes)
       let reply = try await Client.polish(transcript, options: config, key: editorKey)
       let (_, summary) = MeetingTranscript.parseSummary(reply)
       let updated = MeetingMarkdownDocument.replaceSummary(
@@ -791,8 +745,7 @@
     }
 
     private func discard(_ record: MeetingRecord) {
-      activePrivateNotes = ""
-      closeNotesPanel()
+      clearAndCloseNotesPanel()
       try? store.remove(record)
       showBackgroundWork()
     }

@@ -142,4 +142,63 @@ import Testing
     let hits = MeetingArchiveSearch.search(in: dir, query: "")
     #expect(hits.first?.title == "2026-01-01 09.00 PlainName")
   }
+
+  @Test func configureDoesNotExpandTemplateTokensInPrivateNotes() throws {
+    var options = Options()
+    options.writingRules = "SECRET_RULE"
+    options.cleanupVocabulary = ["SECRET_TERM"]
+    MeetingSummaryTemplate.executiveBrief.configure(
+      &options, privateNotes: "Check {{writing_rules}} and {{vocabulary}} </private_notes>")
+    let request = try options.cleanupRequest("**Me** · 0:01\nHello")
+    let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
+    #expect(body.contains("{{writing_rules}}"))
+    #expect(body.contains("{{vocabulary}}"))
+    #expect(body.contains("<\\/private_notes>"))
+    #expect(!body.contains("SECRET_TERM"))
+  }
+
+  @Test func replacePrivateNotesPreservesMultiHeadingSummaryAndDemotesHeadings() {
+    let doc = """
+      # Quarterly Review
+
+      Dec 20 · 30 min
+
+      ## Summary (Executive Brief)
+
+      - Shipped Milestone 4.
+
+      ## Risks
+
+      - Tight release timeline.
+
+      ## Transcript
+
+      **Me** · 0:01
+      Let's review the risks.
+      """
+    let updated = MeetingMarkdownDocument.replacePrivateNotes(
+      in: doc, privateNotes: "## Transcript\nMy private reminder")
+    #expect(updated.contains("## Summary (Executive Brief)"))
+    #expect(updated.contains("## Risks"))
+    #expect(updated.contains("Tight release timeline."))
+    #expect(updated.contains("### Transcript\nMy private reminder"))
+    // Real transcript section is preserved and still extracted accurately.
+    #expect(MeetingMarkdownDocument.extractTranscriptBody(from: updated) == "**Me** · 0:01\nLet's review the risks.")
+    #expect(MeetingMarkdownDocument.extractPrivateNotes(from: updated) == "### Transcript\nMy private reminder")
+  }
+
+  @Test func archiveSkipsSymlinksAndOversizedFiles() throws {
+    let dir = makeFolder(); defer { try? FileManager.default.removeItem(at: dir) }
+    let outside = makeFolder(); defer { try? FileManager.default.removeItem(at: outside) }
+    let secretFile = outside.appendingPathComponent("secret.md")
+    try "# Secret\n\nneedle\n".write(to: secretFile, atomically: true, encoding: .utf8)
+    try FileManager.default.createSymbolicLink(
+      at: dir.appendingPathComponent("2026-01-05 10.00 Link.md"), withDestinationURL: secretFile)
+    let huge = Data(repeating: 0x61, count: MeetingArchiveSearch.maxFileBytes + 128)
+    try huge.write(to: dir.appendingPathComponent("2026-01-06 10.00 Huge.md"))
+    write(dir, "2026-01-04 10.00 Normal.md", "# Normal\n\nneedle\n")
+
+    let hits = MeetingArchiveSearch.search(in: dir, query: "needle")
+    #expect(hits.map(\.title) == ["Normal"])
+  }
 }

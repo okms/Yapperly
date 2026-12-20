@@ -1937,6 +1937,7 @@
     private var selectedFile: URL?
     private var searchQuery = ""
     private var regenerating = false
+    private var searchTask: Task<Void, Never>?
 
     private let searchField = NSSearchField()
     private let listStack = NSStackView()
@@ -1979,6 +1980,9 @@
     required init?(coder: NSCoder) { fatalError() }
 
     func showStandalone() {
+      if let idx = MeetingSummaryTemplate.allCases.firstIndex(of: MacMeetingSession.summaryTemplate) {
+        templatePopup.selectItem(at: idx)
+      }
       reload()
       window?.center()
       window?.makeKeyAndOrderFront(nil)
@@ -2098,12 +2102,29 @@
 
     func controlTextDidChange(_ obj: Notification) {
       searchQuery = searchField.stringValue
-      reload()
+      let query = searchQuery
+      let folder = MacMeetingSession.shared.transcriptsFolder
+      searchTask?.cancel()
+      searchTask = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .milliseconds(120))
+        guard !Task.isCancelled else { return }
+        let results = await Task.detached(priority: .userInitiated) {
+          MeetingArchiveSearch.search(in: folder, query: query, limit: 50)
+        }.value
+        guard !Task.isCancelled, let self, self.searchQuery == query else { return }
+        self.applySearchResults(results)
+      }
     }
 
     private func reload() {
-      hits = MeetingArchiveSearch.search(
+      searchTask?.cancel()
+      let results = MeetingArchiveSearch.search(
         in: MacMeetingSession.shared.transcriptsFolder, query: searchQuery, limit: 50)
+      applySearchResults(results)
+    }
+
+    private func applySearchResults(_ results: [MeetingArchiveSearch.Hit]) {
+      hits = results
       if let selected = selectedFile, !hits.contains(where: { $0.file == selected }) {
         selectedFile = hits.first?.file
       } else if selectedFile == nil {
@@ -2158,13 +2179,16 @@
         return
       }
       titleLabel.stringValue = hits.first(where: { $0.file == file })?.title ?? file.lastPathComponent
-      if let handle = try? FileHandle(forReadingFrom: file),
-        let data = try? handle.read(upToCount: MeetingArchiveSearch.maxFileBytes)
-      {
-        try? handle.close()
-        let md = String(decoding: data, as: UTF8.self)
-        notesTextView.string = MeetingMarkdownDocument.extractPrivateNotes(from: md)
-        previewTextView.string = md
+      if let handle = try? FileHandle(forReadingFrom: file) {
+        defer { try? handle.close() }
+        if let data = try? handle.read(upToCount: MeetingArchiveSearch.maxFileBytes) {
+          let md = String(decoding: data, as: UTF8.self)
+          notesTextView.string = MeetingMarkdownDocument.extractPrivateNotes(from: md)
+          previewTextView.string = md
+        } else {
+          notesTextView.string = ""
+          previewTextView.string = ""
+        }
       } else {
         notesTextView.string = ""
         previewTextView.string = ""
@@ -2223,12 +2247,14 @@
             for: file, template: template, privateNotes: notes)
           if self.selectedFile == file {
             self.previewTextView.string = updated
+            self.statusLabel.textColor = .secondaryLabelColor
+            self.statusLabel.stringValue = "Updated summary (\(template.title))."
           }
-          self.statusLabel.textColor = .secondaryLabelColor
-          self.statusLabel.stringValue = "Updated summary (\(template.title))."
         } catch {
-          self.statusLabel.textColor = .systemOrange
-          self.statusLabel.stringValue = error.localizedDescription
+          if self.selectedFile == file {
+            self.statusLabel.textColor = .systemOrange
+            self.statusLabel.stringValue = error.localizedDescription
+          }
         }
       }
     }
