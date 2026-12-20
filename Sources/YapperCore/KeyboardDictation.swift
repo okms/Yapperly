@@ -284,7 +284,7 @@ public struct KeyboardCleaner: Codable, Sendable, Equatable {
     _ = try text.cleanupRequest("")
     let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { throw KeyboardNotice.setup }
-    key = trimmed
+    self.key = trimmed
     var prompts: [UUID: String] = [:]
     var skips: [UUID] = []
     for preset in style.presets {
