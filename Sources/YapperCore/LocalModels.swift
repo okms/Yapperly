@@ -32,6 +32,9 @@ public struct LocalModel: Sendable, Equatable, Identifiable {
   public let licenseURL: URL
   public let sourceURL: URL
   public let summary: String
+  /// Prompt index by primary language subtag, for a model that chooses its output language with
+  /// a prompt model beside the encoder. A language the model writes without one is not listed.
+  public let prompts: [String: Int]
 
   public init(
     id: String,
@@ -46,7 +49,8 @@ public struct LocalModel: Sendable, Equatable, Identifiable {
     license: String,
     licenseURL: URL,
     sourceURL: URL,
-    summary: String
+    summary: String,
+    prompts: [String: Int] = [:]
   ) {
     self.id = id
     self.title = title
@@ -61,6 +65,13 @@ public struct LocalModel: Sendable, Equatable, Identifiable {
     self.licenseURL = licenseURL
     self.sourceURL = sourceURL
     self.summary = summary
+    self.prompts = prompts
+  }
+
+  /// The prompt that makes the model write `language`, for models that choose their output
+  /// language with one. Nil when the model writes that language without a prompt, or not at all.
+  public func promptIndex(for language: String) -> Int? {
+    prompts[Self.primarySubtag(of: language)]
   }
 
   /// The attribution line the settings screens show.
@@ -76,8 +87,12 @@ public struct LocalModel: Sendable, Equatable, Identifiable {
   }
   /// True when the primary subtag of a BCP 47 tag ("nb-NO", "nb_NO", "NB") is in `languages`. An empty tag is false.
   public func supports(language tag: String) -> Bool {
-    let primary = tag.split(whereSeparator: { $0 == "-" || $0 == "_" }).first?.lowercased() ?? ""
+    let primary = Self.primarySubtag(of: tag)
     return !primary.isEmpty && languages.contains(primary)
+  }
+
+  private static func primarySubtag(of tag: String) -> String {
+    tag.split(whereSeparator: { $0 == "-" || $0 == "_" }).first?.lowercased() ?? ""
   }
 }
 
@@ -90,7 +105,7 @@ public enum LocalModels {
       id: "klang-pianissimo-no",
       title: "Pianissimo Norwegian",
       shortTitle: "Pianissimo",
-      languages: ["nb", "no"],
+      languages: ["nb", "no", "nn"],
       runtime: .parakeetV3,
       repository: "KlangAI/pianissimo-no-coreml",
       revision: "d93fe7c49d87ab03355507324a58118990a025a3",
@@ -99,7 +114,10 @@ public enum LocalModels {
       license: "CC BY 4.0",
       licenseURL: URL(string: "https://creativecommons.org/licenses/by/4.0/")!,
       sourceURL: URL(string: "https://huggingface.co/KlangAI/pianissimo-no-coreml")!,
-      summary: "Norwegian speech recognition by Klang. Writes Bokmål."
+      summary:
+        "Norwegian speech recognition by Klang. Writes Bokmål, or Nynorsk when that is the dictation language.",
+      // Bokmål is what the model writes when its prompt model is left out.
+      prompts: ["nn": 104]
     ),
     LocalModel(
       id: "klang-pianissimo-da",
@@ -178,6 +196,22 @@ public struct LocalModelStore: Sendable {
     if complete { return .installed }
     let present = model.files.filter { matches($0, in: dir) }.reduce(0) { $0 + $1.bytes }
     return present > 0 ? .partial(bytes: present) : .missing
+  }
+
+  /// True when this model was completed once. If `state` is then not `.installed`, the catalog
+  /// entry has gained files since, or files have gone missing.
+  public func wasInstalled(_ model: LocalModel) -> Bool {
+    FileManager.default.fileExists(
+      atPath: directory(for: model).appendingPathComponent(".installed").path)
+  }
+
+  /// What to tell someone who dictates with this model while it cannot be used. Nil when it is
+  /// installed.
+  public func unusableNote(for model: LocalModel) -> String? {
+    if state(of: model) == .installed { return nil }
+    return wasInstalled(model)
+      ? "Part of \(model.title) is missing. Download the rest in Settings to dictate with it."
+      : "Download \(model.title) in Settings to dictate with it."
   }
 
   /// Files that are absent or have the wrong size, in catalog order.
@@ -261,7 +295,8 @@ private func sha256(of url: URL) throws -> String {
 }
 
 private extension LocalModels {
-  // KlangAI/pianissimo-no-coreml at revision d93fe7c49d87ab03355507324a58118990a025a3: 17 files, 639851007 bytes
+  // KlangAI/pianissimo-no-coreml at revision d93fe7c49d87ab03355507324a58118990a025a3: 21 files, 648782144 bytes.
+  // Prompt.mlmodelc is the language prompt that selects Nynorsk.
   static let pianissimoNorwegianFiles: [LocalModel.File] = [
     .init(path: "Decoder.mlmodelc/analytics/coremldata.bin", bytes: 243, sha256: "2f9c4f1ca8c41d5b96c216a73275578f90d8671c6471ca581f9e31d8988d9ec1"),
     .init(path: "Decoder.mlmodelc/coremldata.bin", bytes: 582, sha256: "a4affec3ec30eee0cafa90da8b89d0ca3186a3e62c781f839c29586b9a065327"),
@@ -279,6 +314,10 @@ private extension LocalModels {
     .init(path: "Preprocessor.mlmodelc/coremldata.bin", bytes: 521, sha256: "52bb8675d11867e13d0350692884ef7c4b841e983925c122a9a419f48ff7d932"),
     .init(path: "Preprocessor.mlmodelc/model.mil", bytes: 26318, sha256: "5a1c1e18e12ef020d578fd9269294c989fe74afaf479abea31dfe1c9e90143aa"),
     .init(path: "Preprocessor.mlmodelc/weights/weight.bin", bytes: 592384, sha256: "d374edc6e5cdb6e0429cfee7cc43b3a899150c3c3ebc24edcfb460046a3a9bf1"),
+    .init(path: "Prompt.mlmodelc/analytics/coremldata.bin", bytes: 243, sha256: "3846d234a584ee4a57b9b057c4afb17f11001f51097fb0319b0aaedc9c0894fe"),
+    .init(path: "Prompt.mlmodelc/coremldata.bin", bytes: 546, sha256: "a7590791993f3b24da802357f79e1e073f949a59fca8526c7633fdb5c9369526"),
+    .init(path: "Prompt.mlmodelc/model.mil", bytes: 6764, sha256: "6082adc8ab060c33dfc9a9b1ddf9714c32fff57f3046f3c427890eadfee3e221"),
+    .init(path: "Prompt.mlmodelc/weights/weight.bin", bytes: 8923584, sha256: "714865bfa8f43f88154e3cdd3e53be2d61ee461f8e12fc96eedcf3babfc29b6c"),
     .init(path: "parakeet_vocab.json", bytes: 151122, sha256: "7ec60e05f1b24480736ec0eed40900f4626bce1fa9a60fd700ec7e2a59198735"),
   ]
   // KlangAI/pianissimo-da-coreml at revision 9e6213c13d3a91b87f8e4a2310ac77bec45e54ef: 18 files, 631355155 bytes

@@ -88,11 +88,14 @@ enum OnDeviceSpeech {
     }
     try requireInstalled(model)
     let directory = store.directory(for: model)
+    let language = options.modelLanguage(device: Locale.preferredLanguages)
     #if os(macOS)
-      return try await MacExtrasLoader.transcribeModel(pcm, model: model, directory: directory)
+      return try await MacExtrasLoader.transcribeModel(
+        pcm, model: model, directory: directory, language: language)
     #else
       await watchMemory()
-      return try await ModelSpeech.shared.transcribe(pcm, model: model, directory: directory)
+      return try await ModelSpeech.shared.transcribe(
+        pcm, model: model, directory: directory, language: language)
     #endif
   }
 
@@ -113,9 +116,7 @@ enum OnDeviceSpeech {
   }
 
   private static func requireInstalled(_ model: LocalModel) throws {
-    guard store.state(of: model) == .installed else {
-      throw Problem("Download \(model.title) in Settings to dictate with it.")
-    }
+    if let note = store.unusableNote(for: model) { throw Problem(note) }
   }
 
   private static func prepare(_ model: LocalModel) async throws {

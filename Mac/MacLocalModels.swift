@@ -246,8 +246,11 @@
 
     @objc private func removePicked(_ sender: NSButton) {
       guard let model = (sender as? RowButton)?.row?.model else { return }
-      // Nothing usable is lost when the download never finished, so no confirmation.
-      if case .failed = OnDeviceSpeech.library.status(of: model) {
+      // Nothing usable is lost when the download never finished, so no confirmation. A complete
+      // model that an update added files to is a different matter.
+      if case .failed = OnDeviceSpeech.library.status(of: model),
+        !OnDeviceSpeech.store.wasInstalled(model)
+      {
         remove(model)
         return
       }

@@ -33,6 +33,7 @@
 		3DD5B106BCB0DD66447DDF3B /* YapperCore in Frameworks */ = {isa = PBXBuildFile; productRef = DD9FAD120195D06B1FFB07F9 /* YapperCore */; };
 		3E9B0D724BC35F87DF10EA1D /* LocalSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = C77484803DD5DF09F2BC116E /* LocalSpeech.swift */; };
 		427CFE3D52F82155E1CB10F9 /* MacStudioWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37EBE3FD734653C0C01577AA /* MacStudioWindow.swift */; };
+		4BF680C6ED701A0C6BB15978 /* PromptedParakeet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0756EBB1211161802B145BDE /* PromptedParakeet.swift */; };
 		4C3EA99CFF56DEE86B79D369 /* MacExtrasBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C687A9235DCF82B892C590A /* MacExtrasBridge.swift */; };
 		4E2988AE7DE98C28550EDB29 /* MacCallWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB36F52688F52A3652BD37EB /* MacCallWatcher.swift */; };
 		4F77B6D6564B451DB5E0DFE7 /* Recorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 795838AE87AD67D46C576007 /* Recorder.swift */; };
@@ -76,6 +77,7 @@
 		A99E289D07CBA2D33D4D7249 /* AccessGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAD445A2ABC95B1A49E3229F /* AccessGuide.swift */; };
 		CE92CC68866F4607C5790D34 /* MicrophoneWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 628DB2439515132DF2B2F234 /* MicrophoneWaveform.swift */; };
 		D3E4E2CC04A5AF1CA4E4003B /* MacUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E6DD37454064071036948E /* MacUpdates.swift */; };
+		D7427700769BF23102343F0B /* PromptedParakeet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0756EBB1211161802B145BDE /* PromptedParakeet.swift */; };
 		D8238A47011DFBC2E6803BA8 /* MacMeetingSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37A1BC5E23371B7C74D769E8 /* MacMeetingSession.swift */; };
 		D9995AB00D6AD62BCAFE8A38 /* Yapperly.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CEEAD2E6D95DA6FE98EEC6B /* Yapperly.swift */; };
 		E260D5CF4330FB6A661E83CC /* Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 844C014D42236759946E6459 /* Actions.swift */; };
@@ -148,6 +150,7 @@
 
 /* Begin PBXFileReference section */
 		03951BAE6E41F91CA55ABDD2 /* KeyboardController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardController.swift; sourceTree = "<group>"; };
+		0756EBB1211161802B145BDE /* PromptedParakeet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptedParakeet.swift; sourceTree = "<group>"; };
 		08E0766A960FFF3DAA7D6873 /* ModelSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelSpeech.swift; sourceTree = "<group>"; };
 		0C7F69A1A8F09A4BFE4DA671 /* MacPreferencesWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPreferencesWindow.swift; sourceTree = "<group>"; };
 		0D7497A8FEE474DAEC3ED893 /* MacLocalModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLocalModels.swift; sourceTree = "<group>"; };
@@ -361,6 +364,7 @@
 			isa = PBXGroup;
 			children = (
 				08E0766A960FFF3DAA7D6873 /* ModelSpeech.swift */,
+				0756EBB1211161802B145BDE /* PromptedParakeet.swift */,
 			);
 			path = Speech;
 			sourceTree = "<group>";
@@ -722,6 +726,7 @@
 				34400E7A2ADA6EB438E806E8 /* Nearby.swift in Sources */,
 				A2FD34A21FB2FFBD29C322F7 /* OnDeviceSpeech.swift in Sources */,
 				1F7F308B4A2E6CF5318BF55B /* Preferences.swift in Sources */,
+				4BF680C6ED701A0C6BB15978 /* PromptedParakeet.swift in Sources */,
 				3914B71742755E21B95C9AAD /* Recorder.swift in Sources */,
 				57014BFC418242F57267DE93 /* WaveformRenderer.swift in Sources */,
 				63F044B5585665BA0F938961 /* Welcome.swift in Sources */,
@@ -749,6 +754,7 @@
 				6C39D494706926BD14C35C48 /* MacMeetingVoices.swift in Sources */,
 				F37D3D0B22E96D7EB2A3B6FE /* MacNearby.swift in Sources */,
 				6AC6822094F0BB6B7EF7FCB2 /* ModelSpeech.swift in Sources */,
+				D7427700769BF23102343F0B /* PromptedParakeet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

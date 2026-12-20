@@ -511,3 +511,78 @@ private final class LibraryStatusRecorder {
     #expect(library.status(of: model) == .installed)
   }
 }
+
+@MainActor @Test(.timeLimit(.minutes(1))) func localModelLibraryAsksForTheRestWhenAnInstalledModelGainsFiles() async throws {
+  try await withLibraryTempDirectory { base in
+    let downloads = base.appendingPathComponent("downloads", isDirectory: true)
+    try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+    let store = LocalModelStore(root: base.appendingPathComponent("models"))
+    let current = libraryFixtureModel()
+    let earlier = libraryFixtureModel(files: [current.files[0]])
+    try store.place(
+      try writeLibraryTemp(libraryABCData, in: downloads), as: earlier.files[0], of: earlier)
+    try store.markInstalled(earlier)
+    #expect(store.state(of: earlier) == .installed)
+
+    final class Fetched: @unchecked Sendable {
+      private let lock = NSLock()
+      private var paths: [String] = []
+      func add(_ path: String) { lock.withLock { paths.append(path) } }
+      var all: [String] { lock.withLock { paths } }
+    }
+    let fetched = Fetched()
+    let fetch: LocalModelDownloader.Fetch = { url, _ in
+      fetched.add(url.lastPathComponent)
+      return try writeLibraryTemp(libraryHelloData, in: downloads)
+    }
+    let library = LocalModelLibrary(
+      store: store, downloader: libraryDownloader(store: store, fetch: fetch), models: [current])
+
+    // The same model and revision, now with one more file than the installed copy has.
+    #expect(
+      library.status(of: current)
+        == .failed("Part of this model is missing. Try again to download the rest."))
+    library.download(current)
+    await library.settle()
+    #expect(library.status(of: current) == .installed)
+    #expect(fetched.all == ["two.bin"])
+  }
+}
+
+/// Cancelling the download of files a newer catalog added stops only that download. The model was
+/// complete before, so its files stay, and the row asks for the rest again.
+@MainActor @Test(.timeLimit(.minutes(1))) func localModelLibraryCancelKeepsAModelThatWasComplete() async throws {
+  try await withLibraryTempDirectory { base in
+    let downloads = base.appendingPathComponent("downloads", isDirectory: true)
+    try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+    let store = LocalModelStore(root: base.appendingPathComponent("models"))
+    let current = libraryFixtureModel()
+    let earlier = libraryFixtureModel(files: [current.files[0]])
+    try store.place(
+      try writeLibraryTemp(libraryABCData, in: downloads), as: earlier.files[0], of: earlier)
+    try store.markInstalled(earlier)
+
+    let started = LibraryStartSignal()
+    let fetch: LocalModelDownloader.Fetch = { _, _ in
+      await started.signal()
+      try await Task.sleep(for: .seconds(60))
+      throw Problem("Unexpected fetch.")
+    }
+    let library = LocalModelLibrary(
+      store: store, downloader: libraryDownloader(store: store, fetch: fetch), models: [current])
+
+    library.download(current)
+    await started.wait()
+    library.cancel(current)
+    #expect(
+      library.status(of: current)
+        == .failed("Part of this model is missing. Try again to download the rest."))
+    await library.settle()
+
+    #expect(
+      library.status(of: current)
+        == .failed("Part of this model is missing. Try again to download the rest."))
+    #expect(store.state(of: current) == .partial(bytes: Int64(libraryABCData.count)))
+    #expect(store.wasInstalled(current))
+  }
+}

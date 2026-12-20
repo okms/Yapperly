@@ -119,12 +119,14 @@
       }
     }
 
-    static func transcribeModel(_ pcm: Data, model: LocalModel, directory: URL) async throws
-      -> String
-    {
+    static func transcribeModel(
+      _ pcm: Data, model: LocalModel, directory: URL, language: String
+    ) async throws -> String {
       let plugin = try load()
       return try await withCheckedThrowingContinuation { continuation in
-        plugin.transcribeModel(pcmData: pcm, model: model.id, directory: directory) { text, error in
+        plugin.transcribeModel(
+          pcmData: pcm, model: model.id, directory: directory, language: language
+        ) { text, error in
           if let error {
             continuation.resume(throwing: convertError(error))
           } else if let text {

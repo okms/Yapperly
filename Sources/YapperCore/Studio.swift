@@ -370,6 +370,21 @@ public enum InputPriority {
 
 /// Signed little-endian mono PCM at 16 kHz. Prefer a quiet 50 ms window near each cut.
 public enum AudioSegments {
+  /// Like `ranges(in:seconds:)`, except that a last piece shorter than `tail` seconds joins the
+  /// piece before it, so no piece is too short to recognize. A piece can then be up to
+  /// `seconds + tail` long.
+  public static func ranges(in data: Data, seconds: Int, absorbingTailUnder tail: Int)
+    -> [Range<Int>]
+  {
+    var result = ranges(in: data, seconds: seconds)
+    if result.count > 1, let last = result.last, last.count < tail * 32_000 {
+      result.removeLast()
+      let before = result.removeLast()
+      result.append(before.lowerBound..<last.upperBound)
+    }
+    return result
+  }
+
   public static func ranges(in data: Data, seconds: Int) -> [Range<Int>] {
     let maximum = min(max(seconds, 1), 7200) * 32_000
     let count = data.count
