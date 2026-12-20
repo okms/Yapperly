@@ -178,7 +178,7 @@ struct Preferences: View {
     guard !options.route.isLocal else { return [] }
     var gaps = [Missing]()
     if let account = try? options.account {
-      if needsKey(account) { gaps.append(.key) }
+      if let gap = keyGap(account) { gaps.append(gap) }
     } else {
       gaps.append(.endpoint)
     }
@@ -194,7 +194,7 @@ struct Preferences: View {
   private var textGaps: [Missing] {
     var gaps = [Missing]()
     if let account = try? options.editorAccount {
-      if needsKey(account) { gaps.append(.key) }
+      if let gap = keyGap(account) { gaps.append(gap) }
     } else {
       gaps.append(.endpoint)
     }
@@ -211,6 +211,13 @@ struct Preferences: View {
   }
   private func needsKey(_ account: String) -> Bool {
     checkedKeys && !stored.contains(account) && (keys[account] ?? "").isEmpty
+  }
+  /// A key field that was typed in and emptied again still stops Save, also when a saved
+  /// key exists, so the row has to say where.
+  private func keyGap(_ account: String) -> Missing? {
+    if needsKey(account) { return .key }
+    guard let typed = keys[account], typed.isBlank else { return nil }
+    return stored.contains(account) ? .replacement : .key
   }
 
   private var dictation: some View {
@@ -379,12 +386,21 @@ struct Preferences: View {
   /// before one is.
   private var translationKeyNote: String {
     guard options.translate else {
+      // Switched off here but not saved yet: the keyboard keeps what it was given.
+      if translationPublished {
+        let alsoSpeech =
+          (try? recorder.options.editorAccount).map(keyboardSpeechAccounts.contains) == true
+        return alsoSpeech
+          ? "The keyboard can still translate until you save. It keeps this key for speech."
+          : "The keyboard still has your text provider’s key for translation. Save to stop sharing it."
+      }
       // The keyboard may hold the same key already, for speech.
       if keyboardPublished, let account = try? options.editorAccount,
         keyboardSpeechAccounts.contains(account)
       {
-        return
-          "Your text model uses a key that the keyboard already holds for speech, through Keychain. Turning this on also lets the keyboard translate with it."
+        return (keys[account] ?? "").isEmpty
+          ? "Your text model uses a key that the keyboard already holds for speech, through Keychain. Turning this on also lets the keyboard translate with it."
+          : "The keyboard still has your previous key for speech. Turning this on and saving shares the replacement for translation through Keychain."
       }
       return "Turning this on shares your text provider’s key with the keyboard through Keychain."
     }
@@ -408,6 +424,14 @@ struct Preferences: View {
     } else {
       if text.contains(.key) { needs.append("your text provider’s API key") }
       if speech.contains(.key) { needs.append("your speech provider’s API key") }
+    }
+    if text.contains(.replacement), speech.contains(.replacement),
+      (try? options.account) == (try? options.editorAccount)
+    {
+      needs.append("the replacement key that your speech and text models share")
+    } else {
+      if text.contains(.replacement) { needs.append("your text provider’s replacement key") }
+      if speech.contains(.replacement) { needs.append("your speech provider’s replacement key") }
     }
     if text.contains(.model) { needs.append("a text model ID") }
     if speech.contains(.model) { needs.append("a speech model ID") }
@@ -503,7 +527,9 @@ struct Preferences: View {
             .id(options.localLanguage)
         } else {
           NavigationLink {
-            KeyboardModelsPage(options: $options, stored: $stored, warning: speechWarning)
+            KeyboardModelsPage(
+              options: $options, stored: $stored,
+              warning: speechMissing == .replacement ? nil : speechWarning)
           } label: {
             SettingSummary(title: "Models on the keyboard", detail: keyboardModelsSummary)
           }
@@ -528,6 +554,11 @@ struct Preferences: View {
   }
 
   private var keyboardModelsSummary: String {
+    // Without a usable speech model the keyboard is given nothing, extra providers included.
+    // An emptied replacement only stops Save and leaves the keyboard as it is.
+    if let gap = speechMissing, gap != .replacement {
+      return "Finish setting up your speech model to enable keyboard models."
+    }
     let extra = options.keyboardCandidates.filter { candidate in
       guard let account = try? candidate.account, stored.contains(account) else { return false }
       return options.hasKeyboardShortcut(candidate.route)
@@ -583,6 +614,19 @@ struct Preferences: View {
       keyProblem = error.localizedDescription
     }
   }
+  /// Says which model page holds the emptied key field, since both rows can look complete.
+  private func emptyKeyProblem(_ account: String) -> String {
+    var pages = [String]()
+    if !options.route.isLocal, (try? options.account) == account { pages.append("Speech model") }
+    if options.usesTextProvider, (try? options.editorAccount) == account {
+      pages.append("Text model")
+    }
+    let place = pages.isEmpty ? "" : " under " + pages.joined(separator: " and ")
+    return stored.contains(account)
+      ? "The replacement key" + place
+        + " is empty. Type the new key there, or tap Cancel to keep the saved key and discard your other changes."
+      : "Enter a valid key" + place + "."
+  }
   private func key(_ account: String) throws -> String {
     let field = keys[account] ?? ""
     return try field.isEmpty ? Vault.read(account) : field
@@ -595,7 +639,7 @@ struct Preferences: View {
       for account in accounts {
         if let value = keys[account] {
           guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw Problem("Enter a valid key.")
+            throw Problem(emptyKeyProblem(account))
           }
         }
       }
@@ -737,19 +781,13 @@ extension Options {
 
 /// What a model still lacks before it can be used.
 private enum Missing {
-  case endpoint, key, model
+  case endpoint, key, replacement, model
   var warning: String {
     switch self {
     case .endpoint: "Endpoint address needed"
     case .key: "API key needed"
+    case .replacement: "Replacement key is empty"
     case .model: "Model ID needed"
-    }
-  }
-  var noun: String {
-    switch self {
-    case .endpoint: "endpoint address"
-    case .key: "API key"
-    case .model: "model ID"
     }
   }
 }
@@ -949,6 +987,12 @@ private struct ProviderAccess: View {
             : endpoint ? "Endpoint API key" : "\(provider) API key",
           text: Binding(get: { keys[account] ?? "" }, set: { keys[account] = $0 }))
         if saved {
+          if let typed = keys[account], typed.isBlank {
+            Attention(
+              text:
+                "The replacement is empty. Type the new key, or tap Cancel in Settings to keep the saved key."
+            )
+          }
           Button("Forget \(provider) key", role: .destructive) { forget(account) }
         } else if (keys[account] ?? "").isBlank {
           Attention(text: "API key needed")
@@ -989,7 +1033,9 @@ private struct KeyboardModelsPage: View {
     Form {
       Section {
         Text(included)
-        if let warning { Attention(text: warning) }
+        if let warning {
+          Attention(text: warning + ". The keyboard gets no models until this is set up.")
+        }
       } header: {
         Text("Current speech provider")
       } footer: {
@@ -1006,7 +1052,10 @@ private struct KeyboardModelsPage: View {
         } else {
           // Stated before the first switch, so it is read before a key is shared.
           Text(
-            "Each switch shares that provider’s saved key with the keyboard through Keychain. Only the provider selected on the keyboard receives your recording."
+            (warning == nil
+              ? "Each switch shares that provider’s saved key with the keyboard through Keychain."
+              : "Until your speech model is set up, the keyboard gets no models, including the ones below. Once it is, each switch shares that provider’s saved key with the keyboard through Keychain.")
+              + " Only the provider selected on the keyboard receives your recording."
           )
           .font(.footnote).foregroundStyle(.secondary)
         }
@@ -1134,7 +1183,7 @@ private struct LanguageList: View {
         } footer: {
           Text(onDevice
             ? "On-device dictation uses one language. Auto uses your device language."
-            : "Choose up to two languages. Tap a checked language to remove it. Providers without support for two languages use automatic detection.")
+            : "Choose up to two languages. Tap a checked language to remove it. Models that can’t use both detect the language or fall back to their default. To be sure of one language, select it alone.")
         }
         Section("More languages") {
           ForEach(others, id: \.self) { id in row(id) }
