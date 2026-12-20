@@ -4,11 +4,87 @@ public enum Retention: String, CaseIterable, Sendable {
   case off = "Off", text = "Text only", audio = "Text and audio"
 }
 
-public struct Take: Identifiable, Codable, Sendable {
+public struct Take: Identifiable, Codable, Sendable, Equatable {
   public let id: UUID
   public let date: Date
   public let text: String
   public let hasAudio: Bool
+  public let durationSeconds: Int?
+  public let routeName: String?
+  public let modelName: String?
+  public let presetName: String?
+  public let wordCount: Int
+
+  public init(
+    id: UUID,
+    date: Date,
+    text: String,
+    hasAudio: Bool,
+    durationSeconds: Int? = nil,
+    routeName: String? = nil,
+    modelName: String? = nil,
+    presetName: String? = nil,
+    wordCount: Int? = nil
+  ) {
+    self.id = id
+    self.date = date
+    self.text = text
+    self.hasAudio = hasAudio
+    if let durationSeconds, durationSeconds >= 0 {
+      self.durationSeconds = durationSeconds
+    } else {
+      self.durationSeconds = nil
+    }
+    self.routeName = routeName
+    self.modelName = modelName
+    self.presetName = presetName
+    self.wordCount = wordCount ?? Self.countWords(in: text)
+  }
+
+  public static func countWords(in text: String) -> Int {
+    text.split(whereSeparator: { $0.isWhitespace }).count
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, date, text, hasAudio, durationSeconds, routeName, modelName, presetName, wordCount
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let id = try container.decode(UUID.self, forKey: .id)
+    let date = try container.decode(Date.self, forKey: .date)
+    let text = try container.decode(String.self, forKey: .text)
+    let hasAudio = try container.decode(Bool.self, forKey: .hasAudio)
+    let durationSeconds = try container.decodeIfPresent(Int.self, forKey: .durationSeconds)
+    let routeName = try container.decodeIfPresent(String.self, forKey: .routeName)
+    let modelName = try container.decodeIfPresent(String.self, forKey: .modelName)
+    let presetName = try container.decodeIfPresent(String.self, forKey: .presetName)
+    let wordCount = try container.decodeIfPresent(Int.self, forKey: .wordCount)
+    self.init(
+      id: id,
+      date: date,
+      text: text,
+      hasAudio: hasAudio,
+      durationSeconds: durationSeconds,
+      routeName: routeName,
+      modelName: modelName,
+      presetName: presetName,
+      wordCount: wordCount
+    )
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(id, forKey: .id)
+    try container.encode(date, forKey: .date)
+    try container.encode(text, forKey: .text)
+    try container.encode(hasAudio, forKey: .hasAudio)
+    try container.encodeIfPresent(durationSeconds, forKey: .durationSeconds)
+    try container.encodeIfPresent(routeName, forKey: .routeName)
+    try container.encodeIfPresent(modelName, forKey: .modelName)
+    try container.encodeIfPresent(presetName, forKey: .presetName)
+    try container.encode(wordCount, forKey: .wordCount)
+  }
 }
 
 public struct TakeStore: Sendable {
@@ -27,7 +103,15 @@ public struct TakeStore: Sendable {
   private func write(_ items: [Take]) throws {
     try JSONEncoder().encode(items).write(to: index, options: [.atomic, .completeFileProtection])
   }
-  public func save(_ text: String, audio: Data, mode: Retention) throws {
+  public func save(
+    _ text: String,
+    audio: Data,
+    mode: Retention,
+    durationSeconds: Int? = nil,
+    routeName: String? = nil,
+    modelName: String? = nil,
+    presetName: String? = nil
+  ) throws {
     guard mode != .off else { return }
     var location = folder
     try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true,
@@ -37,7 +121,16 @@ public struct TakeStore: Sendable {
       values.isExcludedFromBackup = true
       try location.setResourceValues(values)
     #endif
-    let take = Take(id: UUID(), date: Date(), text: text, hasAudio: mode == .audio)
+    let take = Take(
+      id: UUID(),
+      date: Date(),
+      text: text,
+      hasAudio: mode == .audio,
+      durationSeconds: durationSeconds,
+      routeName: routeName,
+      modelName: modelName,
+      presetName: presetName
+    )
     var items = try entries()
     items.insert(take, at: 0)
     if take.hasAudio {
@@ -51,6 +144,24 @@ public struct TakeStore: Sendable {
     for old in items.dropFirst(limit) where old.hasAudio {
       try FileManager.default.removeItem(at: file(old.id))
     }
+  }
+  public func updateText(id: UUID, text: String, presetName: String? = nil) throws -> Take? {
+    var items = try entries()
+    guard let index = items.firstIndex(where: { $0.id == id }) else { return nil }
+    let existing = items[index]
+    let updated = Take(
+      id: existing.id,
+      date: existing.date,
+      text: text,
+      hasAudio: existing.hasAudio,
+      durationSeconds: existing.durationSeconds,
+      routeName: existing.routeName,
+      modelName: existing.modelName,
+      presetName: presetName ?? existing.presetName
+    )
+    items[index] = updated
+    try write(items)
+    return updated
   }
   public func audio(_ take: Take) throws -> Data { try Data(contentsOf: file(take.id)) }
   public func remove(_ take: Take) throws {

@@ -1,5 +1,6 @@
 #if os(macOS)
   import AppKit
+  import UniformTypeIdentifiers
   import YapperCore
 
   /// Configures an NSTextView with zero SpellChecker / Grammar / TextReplacement overhead.
@@ -493,10 +494,12 @@
     private var message = ""
 
     private let retentionPopup = NSPopUpButton()
+    private let statsLabel = makeMacLabel("", font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor, wrapping: true)
     private let deleteAllButton = NSButton(title: "Delete all history", target: nil, action: nil)
     private let messageLabel = makeMacLabel("", font: .systemFont(ofSize: 12), color: .systemOrange, wrapping: true)
     private let searchField = NSSearchField()
     private let listStack = NSStackView()
+    private var reprocessingID: UUID?
 
     init(recorder: Recorder) {
       self.recorder = recorder
@@ -558,6 +561,7 @@
           "Keep the last 30 results. Turning this off stops future saves. Delete existing entries below.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
+      top.addArrangedSubview(statsLabel)
       deleteAllButton.target = self
       deleteAllButton.action = #selector(confirmEraseAll)
       top.addArrangedSubview(deleteAllButton)
@@ -624,7 +628,17 @@
       items.filter { searchQuery.isEmpty || $0.text.localizedCaseInsensitiveContains(searchQuery) }
     }
 
+    private func metadataLine(for item: Take) -> String {
+      var parts = [item.date.formatted(), "\(item.wordCount) words"]
+      if let secs = item.durationSeconds, secs > 0 { parts.append("\(secs)s") }
+      if let route = item.routeName, !route.isEmpty { parts.append(route) }
+      if let preset = item.presetName, !preset.isEmpty { parts.append(preset) }
+      return parts.joined(separator: " · ")
+    }
+
     private func renderList() {
+      statsLabel.stringValue = DictationStats.compute(from: items).summaryLine
+      statsLabel.isHidden = items.isEmpty
       deleteAllButton.isHidden = items.isEmpty
       messageLabel.stringValue = message
       messageLabel.isHidden = message.isEmpty
@@ -659,7 +673,7 @@
 
         inner.addArrangedSubview(
           makeMacLabel(
-            item.date.formatted(), font: .systemFont(ofSize: 11), color: .secondaryLabelColor))
+            metadataLine(for: item), font: .systemFont(ofSize: 11), color: .secondaryLabelColor))
         let textLabel = makeMacLabel(item.text, font: .systemFont(ofSize: 13), wrapping: true)
         textLabel.maximumNumberOfLines = 4
         textLabel.isSelectable = true
@@ -681,6 +695,13 @@
           row.addArrangedSubview(playBtn)
           row.addArrangedSubview(stopBtn)
         }
+        let reprocessBtn = NSButton(
+          title: reprocessingID == item.id ? "Working…" : "Reprocess ▾",
+          target: self, action: #selector(reprocessMenuClicked(_:)))
+        reprocessBtn.tag = idx
+        reprocessBtn.controlSize = .small
+        reprocessBtn.isEnabled = reprocessingID == nil && !recorder.busy
+        row.addArrangedSubview(reprocessBtn)
         let shareBtn = NSButton(title: "Share", target: self, action: #selector(shareItem(_:)))
         shareBtn.tag = idx
         shareBtn.controlSize = .small
@@ -747,6 +768,84 @@
 
     @objc private func stopPlayback() { recorder.library.stop() }
 
+    private struct ReprocessChoice {
+      let item: Take
+      let presetID: UUID?
+      let localOnly: Bool
+      let retranscribe: Bool
+    }
+
+    @objc private func reprocessMenuClicked(_ sender: NSButton) {
+      let visible = filteredItems()
+      guard sender.tag >= 0, sender.tag < visible.count, reprocessingID == nil, !recorder.busy
+      else { return }
+      let item = visible[sender.tag]
+      let menu = NSMenu()
+      let localItem = NSMenuItem(
+        title: "Apply local formatting & rules",
+        action: #selector(runReprocessMenuItem(_:)), keyEquivalent: "")
+      localItem.target = self
+      localItem.representedObject = ReprocessChoice(
+        item: item, presetID: nil, localOnly: true, retranscribe: false)
+      menu.addItem(localItem)
+      if recorder.options.polish {
+        menu.addItem(.separator())
+        for preset in recorder.style.presets {
+          let pItem = NSMenuItem(
+            title: "Preset: \(preset.name)",
+            action: #selector(runReprocessMenuItem(_:)), keyEquivalent: "")
+          pItem.target = self
+          pItem.representedObject = ReprocessChoice(
+            item: item, presetID: preset.id, localOnly: false, retranscribe: false)
+          menu.addItem(pItem)
+        }
+      }
+      if item.hasAudio {
+        menu.addItem(.separator())
+        let audioItem = NSMenuItem(
+          title: "Re-transcribe audio",
+          action: #selector(runReprocessMenuItem(_:)), keyEquivalent: "")
+        audioItem.target = self
+        audioItem.representedObject = ReprocessChoice(
+          item: item, presetID: nil, localOnly: false, retranscribe: true)
+        menu.addItem(audioItem)
+      }
+      menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc private func runReprocessMenuItem(_ sender: NSMenuItem) {
+      guard let choice = sender.representedObject as? ReprocessChoice else { return }
+      if choice.retranscribe {
+        do {
+          let pcm = try recorder.library.store.audio(choice.item)
+          doneTapped()
+          recorder.importPCM(pcm)
+        } catch {
+          message = error.localizedDescription
+          renderList()
+        }
+        return
+      }
+      guard reprocessingID == nil else { return }
+      reprocessingID = choice.item.id
+      message = ""
+      renderList()
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        defer {
+          self.reprocessingID = nil
+          self.renderList()
+        }
+        do {
+          _ = try await self.recorder.reprocess(
+            choice.item, presetID: choice.presetID, localOnly: choice.localOnly)
+          self.items = try self.recorder.library.store.entries()
+        } catch {
+          self.message = error.localizedDescription
+        }
+      }
+    }
+
     @objc private func shareItem(_ sender: NSButton) {
       let visible = filteredItems()
       guard sender.tag >= 0, sender.tag < visible.count else { return }
@@ -786,6 +885,9 @@
     private let vocabText: NSTextView
     private let vocabScroll: NSScrollView
     private let shareVocabularyCheck = NSButton(checkboxWithTitle: "Send to speech and text providers", target: nil, action: nil)
+    private let spokenFormattingCheck = NSButton(checkboxWithTitle: "Spoken punctuation & formatting", target: nil, action: nil)
+    private let selfCorrectionsCheck = NSButton(checkboxWithTitle: "Spoken self-corrections (“scratch that”, “no wait”)", target: nil, action: nil)
+    private let fuzzyVocabularyCheck = NSButton(checkboxWithTitle: "Fuzzy dictionary matching", target: nil, action: nil)
     private let modelInstructionsStack = NSStackView()
     private let errorLabel = makeMacLabel("", font: .systemFont(ofSize: 12), color: .systemOrange, wrapping: true)
 
@@ -928,6 +1030,28 @@
           "When this is on, dictionary terms and short replacements are sent as spelling hints to your speech provider where it supports them, and to the text model when cleanup is on.",
           font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
 
+      let importCSVBtn = NSButton(
+        title: "Import CSV or TSV…", target: self, action: #selector(importCSVTapped))
+      stack.addArrangedSubview(importCSVBtn)
+
+      let sepOffline = NSBox()
+      sepOffline.boxType = .separator
+      stack.addArrangedSubview(sepOffline)
+      sepOffline.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+      stack.addArrangedSubview(
+        makeMacLabel("Offline formatting", font: .systemFont(ofSize: 14, weight: .semibold)))
+      spokenFormattingCheck.state = style.spokenFormatting ? .on : .off
+      selfCorrectionsCheck.state = style.selfCorrections ? .on : .off
+      fuzzyVocabularyCheck.state = style.fuzzyVocabulary ? .on : .off
+      stack.addArrangedSubview(spokenFormattingCheck)
+      stack.addArrangedSubview(selfCorrectionsCheck)
+      stack.addArrangedSubview(fuzzyVocabularyCheck)
+      stack.addArrangedSubview(
+        makeMacLabel(
+          "Runs locally on this Mac with zero cloud calls. Spoken formatting converts commands like “new line”, “period”, and “bullet point”; self-corrections handle “scratch that” and “no wait”; fuzzy matching corrects near-miss dictionary terms.",
+          font: .systemFont(ofSize: 11), color: .secondaryLabelColor, wrapping: true))
+
       let sep2 = NSBox()
       sep2.boxType = .separator
       stack.addArrangedSubview(sep2)
@@ -996,6 +1120,45 @@
       style.rules = rulesText.string
       style.vocabulary = vocabText.string
       style.sharesVocabulary = shareVocabularyCheck.state == .on
+      style.spokenFormatting = spokenFormattingCheck.state == .on
+      style.selfCorrections = selfCorrectionsCheck.state == .on
+      style.fuzzyVocabulary = fuzzyVocabularyCheck.state == .on
+    }
+
+    @objc private func importCSVTapped() {
+      let panel = NSOpenPanel()
+      panel.title = "Import vocabulary or replacements (CSV / TSV)"
+      panel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
+      panel.allowsMultipleSelection = false
+      guard panel.runModal() == .OK, let url = panel.url else { return }
+      do {
+        let values = try url.resourceValues(forKeys: [.fileSizeKey])
+        if let size = values.fileSize, size > VocabCSV.maxBytes {
+          throw Problem("Import file is too large (maximum 64 KB).")
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: VocabCSV.maxBytes + 1) ?? Data()
+        guard data.count <= VocabCSV.maxBytes else {
+          throw Problem("Import file is too large (maximum 64 KB).")
+        }
+        guard let text = String(data: data, encoding: .utf8) else {
+          throw Problem("Choose a UTF-8 CSV or TSV file.")
+        }
+        let parsed = try VocabCSV.parse(text)
+        let merged = try VocabCSV.merge(
+          existingVocabulary: vocabText.string, existingRules: rulesText.string, imported: parsed)
+        vocabText.string = merged.vocabulary
+        rulesText.string = merged.rules
+        errorLabel.textColor = .secondaryLabelColor
+        errorLabel.stringValue =
+          "Imported \(parsed.vocabulary.count) terms and \(parsed.rules.count) replacements. Save to keep."
+        errorLabel.isHidden = false
+      } catch {
+        errorLabel.textColor = .systemOrange
+        errorLabel.stringValue = error.localizedDescription
+        errorLabel.isHidden = false
+      }
     }
 
     private func rebuildActivePopup() {
@@ -1191,6 +1354,7 @@
         guard let sheet = window else { return }
         hostWindow?.endSheet(sheet)
       } catch {
+        errorLabel.textColor = .systemOrange
         errorLabel.stringValue = error.localizedDescription
         errorLabel.isHidden = false
       }
