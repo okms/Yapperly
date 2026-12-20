@@ -1755,24 +1755,26 @@
       dismiss = nil
       removeEscapeMonitor()
       let recorder = activeRecorder
-      if immediately {
-        if let recorder, MacAccess.alwaysShowMiniCapsule, !MacAccess.panelStyle.isHidden {
-          activeRecorder?.clearCursorSwap()
-          syncPersistentMini(recorder, forceIdle: true)
-          return
-        }
-      }
       dismiss = Task {
         if !immediately {
           do { try await Task.sleep(for: .seconds(4)) } catch { return }
         }
         guard !Task.isCancelled else { return }
         if let recorder, MacAccess.alwaysShowMiniCapsule, !MacAccess.panelStyle.isHidden {
+          dismiss = nil
           recorder.clearCursorSwap()
           syncPersistentMini(recorder, forceIdle: true)
           return
         }
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+          if currentStyle == .bottomPanel {
+            let shrink = CABasicAnimation(keyPath: "transform.scale")
+            shrink.fromValue = 1
+            shrink.toValue = 0.981
+            shrink.duration = 0.26
+            shrink.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.contentView?.layer?.add(shrink, forKey: "classic.exit")
+          }
           NSAnimationContext.runAnimationGroup(
             { ctx in
               ctx.duration = 0.26
@@ -1790,7 +1792,7 @@
 
   /// Pure AppKit floating dictation strip (zero SwiftUI / AttributeGraph): adaptive Liquid Glass
   /// (or a black hardware-notch extension), draggable edge snapping, hover-reveal controls,
-  /// cancel guard, silent-mic switcher, monochrome songbird and gliding waveform.
+  /// cancel guard, silent-mic switcher, monochrome songbird and stationary speech meter.
   @MainActor
   private final class CaptureStripView: NSView {
     private enum Layout { case panel, capsule, notch }
@@ -1811,6 +1813,14 @@
     var isHardwareNotch: Bool { usesHardwareNotch }
     private let layoutKind: Layout
     private let classicStage = NSView()
+    private var cursorLeading: NSLayoutConstraint?
+    private lazy var resizeButton = MacClickButton(
+      title: layoutKind == .panel ? "↘" : "↗",
+      font: .systemFont(ofSize: 14, weight: .medium),
+      textColor: { dark, _ in MacTheme.hudSecondary(dark: dark) },
+      fill: { dark, active in active ? MacTheme.hudControlFillCG(dark: dark, active: true) : MacTheme.clearCG },
+      cornerRadius: 10, useAutoLayout: true,
+      onClick: { CapturePanel.toggleCompactStyle() })
     private var capsuleControlRow: NSStackView?
     private var stateToken: UUID?
     private var waveformToken: UUID?
@@ -1855,11 +1865,6 @@
     private let statusLabel: NSTextField
     private let compactStatusLabel = makeMacLabel(
       "", font: .monospacedDigitSystemFont(ofSize: 12, weight: .semibold))
-    private let timerLabel = makeMacLabel(
-      "", font: .monospacedDigitSystemFont(ofSize: 12, weight: .regular))
-    private let badgeContainer = NSView()
-    private let badgeLabel = makeMacLabel("", font: .systemFont(ofSize: 10.5, weight: .semibold))
-    private let modelLabel = makeMacLabel("", font: .systemFont(ofSize: 11.5))
     private let keycapContainer = NSView()
     private let keycapLabel = makeMacLabel("", font: .systemFont(ofSize: 10.5, weight: .semibold))
 
@@ -2049,7 +2054,7 @@
 
     private func miniVisibleControls() -> [NSView] {
       guard let row = capsuleControlRow else { return [] }
-      return [recordMiniButton, swapButton, sendButton, translateButton, finishButton, cancelButton]
+      return [resizeButton, recordMiniButton, swapButton, sendButton, translateButton, finishButton, cancelButton]
         .compactMap { $0 }
         .filter { !$0.isHidden && $0.superview === row }
     }
@@ -2521,16 +2526,23 @@
       previewHeightConstraint = previewHeight
       NSLayoutConstraint.activate([
         previewLabel.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
-        previewLabel.trailingAnchor.constraint(
-          equalTo: equalizerCursor.leadingAnchor, constant: -4),
+        previewLabel.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor, constant: -18),
         previewLabel.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor),
-        equalizerCursor.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
         equalizerCursor.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: -2),
         equalizerCursor.widthAnchor.constraint(equalToConstant: 14),
         equalizerCursor.heightAnchor.constraint(equalToConstant: 12),
         previewHeight,
         previewContainer.widthAnchor.constraint(equalToConstant: contentWidth),
       ])
+
+      cursorLeading = equalizerCursor.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor)
+      cursorLeading?.isActive = true
+      if layoutKind != .notch {
+        resizeButton.toolTip = layoutKind == .panel ? "Switch to Mini" : "Expand to Classic"
+        resizeButton.accessibilityText = resizeButton.toolTip
+        resizeButton.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        resizeButton.heightAnchor.constraint(equalToConstant: 20).isActive = true
+      }
 
       divider.wantsLayer = true
       divider.translatesAutoresizingMaskIntoConstraints = false
@@ -2552,14 +2564,10 @@
         recordingDot.heightAnchor.constraint(equalToConstant: 6),
       ])
 
-      for label in [compactStatusLabel, timerLabel, modelLabel, badgeLabel, keycapLabel, cancelGuardLabel, silentMicLabel] {
+      for label in [compactStatusLabel, keycapLabel, cancelGuardLabel, silentMicLabel] {
         label.maximumNumberOfLines = 1
       }
       compactStatusLabel.lineBreakMode = .byTruncatingTail
-      timerLabel.setContentHuggingPriority(.required, for: .horizontal)
-      timerLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-      modelLabel.lineBreakMode = .byTruncatingMiddle
-      badgeLabel.lineBreakMode = .byTruncatingTail
 
       keycapContainer.wantsLayer = true
       keycapContainer.layer?.cornerRadius = 6
@@ -2845,6 +2853,9 @@
 
       waveform.stationaryBarCount = 96
       classicStage.translatesAutoresizingMaskIntoConstraints = false
+      classicStage.addSubview(resizeButton)
+      resizeButton.topAnchor.constraint(equalTo: classicStage.topAnchor).isActive = true
+      resizeButton.trailingAnchor.constraint(equalTo: classicStage.trailingAnchor).isActive = true
       for view in [waveform, previewContainer, silentMicRow, cancelGuardRow] {
         classicStage.addSubview(view)
         view.centerXAnchor.constraint(equalTo: classicStage.centerXAnchor).isActive = true
@@ -2877,39 +2888,11 @@
         recordingDot.trailingAnchor.constraint(equalTo: songbirdBadge.trailingAnchor, constant: -2),
       ])
 
-      statusLabel.maximumNumberOfLines = 2
-      statusLabel.lineBreakMode = .byWordWrapping
-
-      badgeContainer.wantsLayer = true
-      badgeContainer.layer?.cornerRadius = 8
-      badgeContainer.translatesAutoresizingMaskIntoConstraints = false
-      badgeContainer.addSubview(badgeLabel)
-      NSLayoutConstraint.activate([
-        badgeLabel.leadingAnchor.constraint(equalTo: badgeContainer.leadingAnchor, constant: 7),
-        badgeLabel.trailingAnchor.constraint(equalTo: badgeContainer.trailingAnchor, constant: -7),
-        badgeLabel.topAnchor.constraint(equalTo: badgeContainer.topAnchor, constant: 2),
-        badgeLabel.bottomAnchor.constraint(equalTo: badgeContainer.bottomAnchor, constant: -2),
-      ])
-      badgeContainer.setContentHuggingPriority(.required, for: .horizontal)
-      badgeContainer.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-      let titleRow = horizontalRow(spacing: 8)
-      titleRow.addArrangedSubview(statusLabel)
-      titleRow.addArrangedSubview(badgeContainer)
-
-      let textStack = NSStackView()
-      textStack.orientation = .vertical
-      textStack.alignment = .leading
-      textStack.spacing = 2
-      textStack.translatesAutoresizingMaskIntoConstraints = false
-      textStack.addArrangedSubview(titleRow)
-      textStack.addArrangedSubview(modelLabel)
-      textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-      textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
+      statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
       let controlRow = horizontalRow(spacing: 8)
       controlRow.addArrangedSubview(songbirdBadge)
-      controlRow.addArrangedSubview(textStack)
+      controlRow.addArrangedSubview(statusLabel)
       if let swapButton { controlRow.addArrangedSubview(swapButton) }
       if let sendButton { controlRow.addArrangedSubview(sendButton) }
       if let translateButton {
@@ -2950,10 +2933,10 @@
       ])
 
       let capsuleRow = horizontalRow(spacing: 7)
+      capsuleRow.addArrangedSubview(resizeButton)
       capsuleRow.addArrangedSubview(songbird)
       capsuleRow.addArrangedSubview(recordingDot)
       capsuleRow.addArrangedSubview(waveform)
-      capsuleRow.addArrangedSubview(timerLabel)
       capsuleRow.addArrangedSubview(statusLabel)
       capsuleRow.addArrangedSubview(keycapContainer)
       if let recordMiniButton { capsuleRow.addArrangedSubview(recordMiniButton) }
@@ -3085,13 +3068,9 @@
       previewLabel.textColor = MacTheme.hudPrimary(dark: dark)
       statusLabel.textColor = MacTheme.hudPrimary(dark: dark)
       compactStatusLabel.textColor = MacTheme.hudPrimary(dark: true)
-      timerLabel.textColor = MacTheme.hudSecondary(dark: dark)
-      modelLabel.textColor = MacTheme.hudSecondary(dark: dark)
-      badgeLabel.textColor = MacTheme.hudSecondary(dark: dark)
       keycapLabel.textColor = MacTheme.hudSecondary(dark: dark)
       cancelGuardLabel.textColor = MacTheme.hudPrimary(dark: dark)
       silentMicLabel.textColor = NSColor.systemOrange
-      badgeContainer.layer?.backgroundColor = MacTheme.hudControlFillCG(dark: dark, active: false)
       keycapContainer.layer?.backgroundColor = MacTheme.hudControlFillCG(dark: dark, active: false)
       keycapContainer.layer?.borderColor = MacTheme.separatorCG(dark: dark)
       songbirdBadge.layer?.backgroundColor = MacTheme.hudControlFillCG(dark: dark, active: false)
@@ -3186,11 +3165,19 @@
       if showPreview {
         previewLabel.stringValue = preview
         let font = previewLabel.font ?? NSFont.systemFont(ofSize: 14, weight: .medium)
-        let measured = (preview as NSString).boundingRect(
-          with: NSSize(width: max(60, contentWidth - 18), height: 1000),
-          options: [.usesLineFragmentOrigin, .usesFontLeading],
-          attributes: [.font: font]
-        ).height
+        // Follow the last wrapped line, even as earlier lines scroll under the fade.
+        let text = NSTextStorage(string: preview, attributes: [.font: font])
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: max(60, contentWidth - 18), height: 1000))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        text.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        let measured = layout.usedRect(for: container).height
+        if layout.numberOfGlyphs > 0 {
+          let last = layout.lineFragmentUsedRect(forGlyphAt: layout.numberOfGlyphs - 1, effectiveRange: nil)
+          cursorLeading?.constant = min(contentWidth - 14, ceil(last.maxX) + 4)
+        }
         let line = ceil(font.ascender - font.descender + font.leading)
         let clampedHeight = min(line * 3 + 2, max(line, ceil(measured + 2)))
         previewHeightConstraint?.constant = clampedHeight
@@ -3220,13 +3207,13 @@
 
       recordingDot.isHidden = !recording
       let capsuleHoverActive = layoutKind != .capsule || isHovered || confirmingCancel
-      let showsFinish = recording && capsuleHoverActive
-      let showsSend = recording && sendButton != nil && (layoutKind == .panel || isHovered)
-      let showsTranslate = recording && translateButton != nil && capsuleHoverActive
-      let showsCancel = !idleMini && currentPhase != .idle && recorder.flow.canCancel && capsuleHoverActive
+      let showsFinish = recording && !confirmingCancel && capsuleHoverActive
+      let showsSend = recording && !confirmingCancel && sendButton != nil && (layoutKind == .panel || isHovered)
+      let showsTranslate = recording && !confirmingCancel && translateButton != nil && capsuleHoverActive
+      let showsCancel = !confirmingCancel && !idleMini && currentPhase != .idle && recorder.flow.canCancel && capsuleHoverActive
       let swapTitle = !idleMini && currentPhase == .idle ? recorder.cursorSwapTitle : nil
       recordMiniButton?.isHidden = !(idleMini && isHovered)
-      keycapContainer.isHidden = !(idleMini && !isHovered)
+      keycapContainer.isHidden = !idleMini || !isHovered
       keycapLabel.stringValue = MacAccess.activeKeycapLabel
       sendButton?.isHidden = !showsSend
       translateButton?.isHidden = !showsTranslate
@@ -3267,23 +3254,19 @@
 
       switch layoutKind {
       case .panel:
+        resizeButton.isHidden = showPreview || confirmingCancel || showSilentMic
         previewContainer.isHidden = !showPreview || confirmingCancel || showSilentMic
         waveform.isHidden = !recording || showPreview || confirmingCancel || showSilentMic
         statusLabel.stringValue = recording ? recorder.options.route.dictationTitle : statusText
         statusLabel.maximumNumberOfLines = 1
         statusLabel.lineBreakMode = .byTruncatingTail
-        badgeContainer.isHidden = true
-        modelLabel.isHidden = true
-        finishButton?.isHidden = !showsFinish || confirmingCancel
-        cancelButton?.isHidden = !showsCancel || confirmingCancel
         statusLabel.preferredMaxLayoutWidth = max(60, contentWidth - 240)
       case .capsule:
         divider.isHidden = !showPreview
         waveform.isHidden = !recording
-        timerLabel.isHidden = true
+        resizeButton.isHidden = !isHovered || confirmingCancel || !recording
         recordingDot.isHidden = true
         songbird.isHidden = recording && !confirmingCancel
-        keycapContainer.isHidden = !idleMini || !isHovered
         statusLabel.isHidden = recording || idleMini
         let wide = showPreview || confirmingCancel || showSilentMic || (!recording && !idleMini)
         let width = wide || isHovered ? stripWidth : (idleMini ? 44 : 112)
@@ -3298,7 +3281,6 @@
             }
           }
         }
-        timerLabel.stringValue = Self.clock(recorder.seconds)
         statusLabel.stringValue = recording ? "" : statusText
         setCornerRadius(showPreview || confirmingCancel || showSilentMic ? 18 : 22)
       case .notch:
