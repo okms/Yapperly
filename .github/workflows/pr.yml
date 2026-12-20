@@ -1,0 +1,73 @@
+# The required `checks` status: Apple verification for pull requests against main, skipped when only documentation changed.
+name: PR checks
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      apple: ${{ steps.diff.outputs.apple }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          printf 'Changed files:\n%s\n' "$files"
+          apple=true
+          if [[ -n "$files" ]] && ! grep -qvE '^docs/|\.md$|^LICENSE$' <<< "$files"; then apple=false; fi
+          echo "apple=$apple" | tee -a "$GITHUB_OUTPUT"
+  verify:
+    needs: scope
+    if: needs.scope.outputs.apple == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [build, onboarding]
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Select Xcode and check version settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode=$(ls -d /Applications/Xcode_27.*.app 2>/dev/null | grep -viE 'beta|rc' | sort -V | tail -n 1 || true)
+          if [[ -n "$xcode" ]]; then
+            echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+            export DEVELOPER_DIR="$xcode/Contents/Developer"
+          fi
+          xcodebuild -version
+          Scripts/testflight-tag.sh
+      - if: matrix.check == 'build'
+        run: Scripts/verify.sh
+      - if: matrix.check == 'onboarding'
+        run: Scripts/test-onboarding.sh CODE_SIGN_IDENTITY=-
+  checks:
+    name: checks
+    needs: [scope, verify]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          VERIFY: ${{ needs.verify.result }}
+        run: |
+          echo "scope=$SCOPE verify=$VERIFY"
+          [[ "$SCOPE" == success && ( "$VERIFY" == success || "$VERIFY" == skipped ) ]]

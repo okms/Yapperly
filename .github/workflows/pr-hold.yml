@@ -1,0 +1,26 @@
+# The required `hold` status: fails while a pull request is labeled needs-user.
+name: PR hold
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+permissions:
+  pull-requests: read
+concurrency:
+  group: pr-hold-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  hold:
+    name: hold
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels" --paginate --jq '.[].name')
+          if grep -qx needs-user <<< "$labels"; then
+            echo "::error::This pull request is labeled needs-user. Only the repository owner removes that label."
+            exit 1
+          fi
