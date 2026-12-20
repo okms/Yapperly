@@ -61,7 +61,7 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
 
 @Test func localModelCatalog() {
   let models = LocalModels.all
-  #expect(models.count == 3)
+  #expect(models.count == 4)
   #expect(Set(models.map(\.id)).count == models.count)
   #expect(models.allSatisfy { $0.id != LocalModels.appleSpeech })
 
@@ -74,6 +74,12 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
   #expect(danish?.files.count == 18)
   #expect(danish?.bytes == 631_355_155)
   #expect(danish?.files.reduce(0) { $0 + $1.bytes } == 631_355_155)
+
+  let swedish = LocalModels.model("klang-pianissimo-sv")
+  #expect(swedish?.files.count == 21)
+  #expect(swedish?.bytes == 631_365_103)
+  #expect(swedish?.languages == ["sv"])
+  #expect(swedish?.repository == "magnushjelm/pianissimo-sv-coreml")
 
   let parakeet = LocalModels.model("parakeet-tdt-v3")
   #expect(parakeet?.files.count == 21)
@@ -124,7 +130,7 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
       == ["klang-pianissimo-da", "parakeet-tdt-v3"])
   #expect(
     LocalModels.matching(languages: []).map(\.id)
-      == ["klang-pianissimo-no", "klang-pianissimo-da", "parakeet-tdt-v3"])
+      == ["klang-pianissimo-no", "klang-pianissimo-da", "klang-pianissimo-sv", "parakeet-tdt-v3"])
   #expect(LocalModels.matching(languages: ["nn-NO"]).isEmpty)
 }
 
@@ -348,4 +354,18 @@ private func problemMessage(_ body: () throws -> Void) -> String? {
   #expect(
     LocalModels.model("parakeet-tdt-v3")?.credit
       == "Parakeet v3 by NVIDIA, Core ML conversion by FluidInference, licensed CC BY 4.0.")
+}
+
+/// Klang publishes no Core ML build of Swedish Pianissimo, so the catalog uses a community
+/// conversion. Its credit names Klang, the model Klang fine-tuned and who converted it, and a
+/// Swedish speaker is offered it before the generic model.
+@Test func localModelCatalogOffersSwedishPianissimo() {
+  #expect(
+    LocalModels.model("klang-pianissimo-sv")?.credit
+      == "Pianissimo Swedish by Klang, fine-tuned from Parakeet TDT 0.6b v3 by NVIDIA, Core ML conversion by magnushjelm, licensed CC BY 4.0.")
+  #expect(
+    LocalModels.matching(languages: ["sv-SE"]).map(\.id) == ["klang-pianissimo-sv", "parakeet-tdt-v3"])
+  #expect(
+    LocalModels.model("klang-pianissimo-sv")?.sourceURL.absoluteString
+      == "https://huggingface.co/magnushjelm/pianissimo-sv-coreml")
 }
