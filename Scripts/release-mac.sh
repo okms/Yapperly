@@ -5,13 +5,63 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 repo=okms/Yapperly
-version=${1:?Usage: Scripts/release-mac.sh 0.4.0}
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
-tag="v$version"
+[[ $# -le 1 ]] || exit 2
+mode=${1:-minor}
 commit=$(git rev-parse HEAD)
 git fetch origin main --tags
 [[ "$commit" == "$(git rev-parse origin/main)" ]] || { echo "Release from the merged origin/main commit."; exit 1; }
+[[ -z "$(git status --porcelain)" ]] || { echo "Use a clean checkout."; exit 1; }
+baseline=$(Scripts/testflight-tag.sh)
+current=$(awk '$1=="MARKETING_VERSION:" {print $2}' project.yml)
+latest=$(gh release view --repo "$repo" --json tagName --jq .tagName)
+[[ $latest == v* ]] || exit 1
+# An explicit version is only valid for an already prepared release.
+if [[ $mode == "$current" && $current != "${latest#v}" ]]; then mode=minor; fi
+version=$(bash Scripts/release-version.sh "${latest#v}" "$current" "$mode")
+tag="v$version"
 if git rev-parse --verify --quiet "refs/tags/$tag"; then echo "Tag already exists."; exit 1; fi
+if [[ $version != "$current" ]]; then
+  branch="release/$tag"
+  existing=$(gh pr list --repo "$repo" --base main --head "$branch" --json url --jq '.[].url')
+  if [[ -n $existing ]]; then
+    echo "Pending version PR: $existing"
+    exit 0
+  fi
+  work=$(mktemp -d)
+  git worktree add --detach "$work" "$commit"
+  trap 'git worktree remove --force "$work"' EXIT
+  (
+    cd "$work"
+    project=Yapperly.xcodeproj/project.pbxproj
+    build=$((${baseline##*-} + 1))
+    sed -E -i.bak "s/MARKETING_VERSION: [0-9.]+/MARKETING_VERSION: $version/;s/CURRENT_PROJECT_VERSION: [0-9]+/CURRENT_PROJECT_VERSION: $build/" project.yml
+    sed -E -i.bak "s/MARKETING_VERSION = [0-9.]+;/MARKETING_VERSION = $version;/;s/CURRENT_PROJECT_VERSION = [0-9]+;/CURRENT_PROJECT_VERSION = $build;/" "$project"
+    rm project.yml.bak "$project.bak"
+    Scripts/testflight-tag.sh "testflight-$version-$build" >/dev/null
+    git diff --check
+    git commit -m "Prepare Mac release $tag" -- project.yml "$project"
+    # A previous attempt may have pushed successfully before PR creation failed.
+    remote=$(git ls-remote --heads origin "refs/heads/$branch")
+    if [[ -n $remote ]]; then
+      git fetch origin "refs/heads/$branch"
+      git diff --exit-code --quiet HEAD FETCH_HEAD || { echo "Existing release branch differs."; exit 1; }
+    else
+      git push origin "HEAD:refs/heads/$branch"
+    fi
+  )
+  gh pr create --repo "$repo" --draft --base main --head "$branch" --title "Prepare Mac release $tag"     --body "## Problem and fix
+The requested Mac release needs a new version after $latest. Set the shared marketing version to $version and increment the build base.
+
+## Verification
+Checked Xcode and project.yml version agreement. Complete independent review and required checks before merge.
+
+## Before merge
+- [x] Version metadata only, with no private data or signing changes
+- [x] No behavior or documentation changes
+- [x] No owner decision required"
+  echo "After review and merge, rerun from updated main to publish $tag."
+  exit 0
+fi
 team=${DEVELOPMENT_TEAM:-$(security find-identity -v -p codesigning | sed -nE 's/.*Developer ID Application: .*\(([A-Z0-9]{10})\)".*/\1/p' | sort -u)}
 [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "Set DEVELOPMENT_TEAM to your signing team."; exit 1; }
 # The key directory holds app-store-connect.p8, key-id and issuer-id. Each can be overridden.

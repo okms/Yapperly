@@ -74,3 +74,28 @@ private final class CLITestBundle: NSObject {}
   #expect(info?["ITSAppUsesNonExemptEncryption"] as? Bool == false)
 }
 #endif
+
+#if os(macOS) || os(Linux)
+@Test func macReleaseVersionSelection() throws {
+  for (published, current, mode, expected) in [
+    ("0.6.0", "0.6.0", "minor", "0.7.0"),
+    ("0.9.3", "0.9.3", "minor", "0.10.0"),
+    ("0.6.0", "0.6.0", "patch", "0.6.1"),
+    ("0.6.0", "0.7.0", "minor", "0.7.0"),
+    ("0.6.0", "0.6.1", "minor", "0.6.1"),
+    ("0.6.0", "1.0.0", "minor", "1.0.0"),
+    ("0.7.0", "0.6.0", "minor", ""),
+    ("0.6.0", "0.6.0", "major", "")
+  ] {
+    let process = Process(), output = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/bin/bash")
+    process.arguments = ["Scripts/release-version.sh", published, current, mode]
+    process.standardOutput = output
+    try process.run()
+    process.waitUntilExit()
+    let result = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    #expect(result.trimmingCharacters(in: .whitespacesAndNewlines) == expected)
+    #expect((process.terminationStatus == 0) == !expected.isEmpty)
+  }
+}
+#endif
