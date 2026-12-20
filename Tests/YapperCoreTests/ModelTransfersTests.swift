@@ -50,6 +50,7 @@ private final class FakeTransfers: ModelTransfers, @unchecked Sendable {
   private(set) var started: [URL] = []
   private(set) var discarded: [[URL]] = []
   var unattendedURLs: Set<URL> = []
+  var bytesHeld: [URL: Int64] = [:]
 
   init(directory: URL, scripts: [URL: Script]) {
     self.directory = directory
@@ -102,6 +103,10 @@ private final class FakeTransfers: ModelTransfers, @unchecked Sendable {
     lock.withLock { urls.filter(unattendedURLs.contains) }
   }
 
+  func bytesInHand(among urls: [URL]) async -> Int64 {
+    lock.withLock { urls.reduce(0) { $0 + (bytesHeld[$1] ?? 0) } }
+  }
+
   private func write(_ data: Data) throws -> URL {
     let url = directory.appendingPathComponent(UUID().uuidString)
     try data.write(to: url)
@@ -135,6 +140,28 @@ private func eventually(_ condition: @Sendable () -> Bool) async -> Bool {
     transfers.release(two)
     transfers.release(one)
     try await install.value
+    #expect(store.state(of: model) == .installed)
+  }
+}
+
+// What the transfers already hold is on the device, so the space check does not ask for it again.
+// Otherwise a download that finished in the background could not be installed on a device with
+// less free space than twice the model.
+@Test(.timeLimit(.minutes(1))) func localModelDownloaderCountsWhatTheTransfersHold() async throws {
+  try await withTransferDirectory { base in
+    let store = LocalModelStore(root: base.appendingPathComponent("models"))
+    let model = transferModel()
+    let one = model.url(for: model.files[0])
+    let two = model.url(for: model.files[1])
+    let transfers = FakeTransfers(
+      directory: base, scripts: [one: .body(transferABC), two: .body(transferHello)])
+    transfers.bytesHeld = [two: Int64(transferHello.count)]
+    // Enough for the 100 MB margin and the file that is not held, not for both files.
+    let free = 100_000_000 + Int64(transferABC.count) + 1
+    let downloader = LocalModelDownloader(
+      store: store, transfers: transfers, freeBytes: { _ in free })
+
+    try await downloader.install(model)
     #expect(store.state(of: model) == .installed)
   }
 }
@@ -413,6 +440,7 @@ private func stubbedTransfers(in directory: URL) -> SessionTransfers {
     try Data("held body".utf8).write(to: transfers.heldFile(for: url))
 
     #expect(await transfers.unattended(among: [url, other]) == [url])
+    #expect(await transfers.bytesInHand(among: [url, other]) == Int64("held body".utf8.count))
     let file = try await transfers.fetch(url) { _ in }
     #expect(try Data(contentsOf: file) == Data("held body".utf8))
     #expect(await transfers.unattended(among: [url, other]).isEmpty)

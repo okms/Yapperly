@@ -26,7 +26,8 @@ enum OnDeviceSpeech {
       store: store, downloader: LocalModelDownloader(store: store, transfers: transfers))
 
     /// The system woke the app because model downloads finished without it. `completion` is the
-    /// handler it passed; it runs once the finished files have been picked up.
+    /// handler it passed; it runs once the downloads that the finished files belong to have been
+    /// started again, which hands those files over. Checking and placing them continues after it.
     @MainActor static func finishBackgroundDownloads(_ completion: @escaping () -> Void) {
       struct Handler: @unchecked Sendable { let run: () -> Void }
       let handler = Handler(run: completion)

@@ -59,7 +59,9 @@ public struct LocalModelDownloader: Sendable {
     }
     let missing = store.missingFiles(of: model)
     let needed = missing.reduce(Int64(0)) { $0 + $1.bytes }
-    if let free = freeBytes(store.root), free < needed + 100_000_000 {
+    // What the transfers already hold is on this volume and counted as used.
+    let inHand = await transfers.bytesInHand(among: missing.map(model.url(for:)))
+    if let free = freeBytes(store.root), free < max(0, needed - inHand) + 100_000_000 {
       let megabytes = max(1, (needed + 999_999) / 1_000_000)
       throw Problem("Not enough free space to download \(model.title). It needs \(megabytes) MB.")
     }

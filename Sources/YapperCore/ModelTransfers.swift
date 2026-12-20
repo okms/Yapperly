@@ -17,6 +17,9 @@ public protocol ModelTransfers: Sendable {
   func discard(_ urls: [URL]) async
   /// The URLs among `urls` whose transfer is running, or has finished, with nobody waiting for it.
   func unattended(among urls: [URL]) async -> [URL]
+  /// Bytes of `urls` already on this device in the transfers' hands: files that finished with
+  /// nobody waiting, and what running transfers have received.
+  func bytesInHand(among urls: [URL]) async -> Int64
 }
 
 /// A plain download closure as `ModelTransfers`. Nothing outlives a call.
@@ -28,6 +31,7 @@ struct ClosureTransfers: ModelTransfers {
   }
   func discard(_ urls: [URL]) async {}
   func unattended(among urls: [URL]) async -> [URL] { [] }
+  func bytesInHand(among urls: [URL]) async -> Int64 { 0 }
 }
 
 /// `ModelTransfers` on one long-lived `URLSession`. With a background configuration the system
@@ -131,6 +135,22 @@ public final class SessionTransfers: NSObject, ModelTransfers, URLSessionDownloa
       !attended.contains(url)
         && (running.contains(url) || FileManager.default.fileExists(atPath: heldFile(for: url).path))
     }
+  }
+
+  public func bytesInHand(among urls: [URL]) async -> Int64 {
+    let wanted = Set(urls)
+    let session = activeSession()
+    let received: Int64 = await withCheckedContinuation { continuation in
+      session.getAllTasks { tasks in
+        let live = tasks.filter { Self.isLive($0) && Self.url(of: $0).map(wanted.contains) == true }
+        continuation.resume(returning: live.reduce(0) { $0 + max(0, $1.countOfBytesReceived) })
+      }
+    }
+    let held = urls.reduce(Int64(0)) { total, url in
+      let attributes = try? FileManager.default.attributesOfItem(atPath: heldFile(for: url).path)
+      return total + ((attributes?[.size] as? NSNumber)?.int64Value ?? 0)
+    }
+    return received + held
   }
 
   // MARK: Files
