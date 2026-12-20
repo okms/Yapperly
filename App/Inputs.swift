@@ -85,8 +85,16 @@ struct AudioInput: Identifiable, Sendable {
   /// The voice isolation switch for Settings. Rows only, so Settings chooses the section, and
   /// the switch writes nothing but its binding.
   struct VoiceIsolationRows: View {
-    static let note =
-      "Keeps your voice and reduces background sound on this device before the audio is transcribed. The app uses Apple’s sound isolation and the Yapperly keyboard uses Apple’s voice processing. It does not change where audio goes and is separate from Mic Mode in Control Center."
+    /// Read with the switch off as well, so it is worded as what turning it on does. The
+    /// keyboard records from iOS 26 only.
+    static var note: String {
+      var uses = "The app uses Apple’s sound isolation"
+      if #available(iOS 26.0, *) { uses += " and the Yapperly keyboard uses Apple’s voice processing" }
+      return
+        "When this is on, Yapperly keeps your voice and reduces background sound on this device before the audio is transcribed. "
+        + uses
+        + ". It does not change where audio goes and is separate from Mic Mode in Control Center."
+    }
 
     @Binding var isOn: Bool
     var showsNote = true

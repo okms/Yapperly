@@ -10,9 +10,13 @@ enum LocalSpeech {
   static func preflight(language: String = "") async throws {
     let status = await authorizationStatus()
     guard status == .authorized else {
-      throw Problem(status == .denied || status == .restricted
-        ? "Allow Speech Recognition in System Settings to use on-device dictation."
-        : "Speech Recognition permission is required for on-device dictation.")
+      // Settings cannot lift a restriction, so that state is not sent there.
+      throw Problem(
+        status == .restricted
+          ? "Speech Recognition is restricted on this device, for example by Screen Time."
+          : status == .denied
+            ? "Allow Speech Recognition in System Settings to use on-device dictation."
+            : "Speech Recognition permission is required for on-device dictation.")
     }
     guard let recognizer = makeRecognizer(language: language),
       recognizer.isAvailable, recognizer.supportsOnDeviceRecognition

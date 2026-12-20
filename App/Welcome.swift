@@ -160,7 +160,13 @@ struct Welcome: View {
 
   private var keyDisclosure: String {
     #if os(iOS)
-      "The app and keyboard use your key from Keychain to send audio to your provider. Usage may cost money."
+      // Nothing is stored before Save, and the keyboard is given the key from iOS 26 only.
+      if #available(iOS 26.0, *) {
+        return
+          "Saving stores your key in Keychain. The app and keyboard use it to send audio to your provider. Usage may cost money."
+      }
+      return
+        "Saving stores your key in Keychain. The app uses it to send audio to your provider. Usage may cost money."
     #else
       "Your key is saved in Keychain and sent only to your provider. Usage may cost money."
     #endif
