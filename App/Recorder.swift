@@ -513,7 +513,7 @@ final class Recorder {
   var text = "" {
     didSet {
       if oldValue != text {
-        wordCount = text.split(whereSeparator: \.isWhitespace).count
+        wordCount = Take.countWords(in: text)
         if let pair = translation, !pair.matches(text) {
           translation = nil
         }

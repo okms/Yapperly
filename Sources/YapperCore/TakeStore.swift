@@ -41,8 +41,26 @@ public struct Take: Identifiable, Codable, Sendable, Equatable {
     self.wordCount = wordCount ?? Self.countWords(in: text)
   }
 
+  /// Counts runs of non-whitespace, as splitting on whitespace characters would, without
+  /// building the pieces. The live preview recounts on every update, so this stays cheap: ASCII
+  /// is tested directly and other scalars by their Unicode whitespace property.
   public static func countWords(in text: String) -> Int {
-    text.split(whereSeparator: { $0.isWhitespace }).count
+    var count = 0
+    var inWord = false
+    for scalar in text.unicodeScalars {
+      let value = scalar.value
+      let space =
+        value < 0x80
+        ? value == 0x20 || (0x09...0x0D).contains(value)
+        : scalar.properties.isWhitespace
+      if space {
+        inWord = false
+      } else if !inWord {
+        inWord = true
+        count += 1
+      }
+    }
+    return count
   }
 
   private enum CodingKeys: String, CodingKey {

@@ -223,3 +223,19 @@ func saveWithMetadataAndUpdateTextPersistsFields() throws {
   let stats = DictationStats.compute(from: takes, now: d3, calendar: oslo)
   #expect(stats.currentStreakDays == 3)
 }
+
+/// The live word count runs on every preview update, so it walks the text instead of splitting
+/// it. It must count exactly as splitting on whitespace characters does.
+@Test func wordCountMatchesSplittingOnWhitespace() {
+  let samples = [
+    "", " ", "one", " one ", "one two", "one\ttwo\nthree\r\nfour", "a\u{00A0}b", "a\u{2003}b\u{3000}c",
+    "blåbærsyltetøy og æøå", "emoji 🙂 👩‍👩‍👧 end", "e\u{301} combining", "tab\t\t\tgap",
+    "line\u{2028}separator\u{2029}paragraph", "zero\u{200B}width", "dash — dash",
+    String(repeating: "word ", count: 500),
+  ]
+  for text in samples {
+    #expect(
+      Take.countWords(in: text) == text.split(whereSeparator: { $0.isWhitespace }).count,
+      "\(text.debugDescription)")
+  }
+}
