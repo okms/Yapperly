@@ -100,6 +100,19 @@ public actor LiveAudioPump {
     wakeDrain()
   }
 
+  /// Feed every captured frame into the pump until the capture ends. Frames are read on this
+  /// actor, so a take that runs on the main actor does not resume it once per frame. `onFrame`
+  /// sees each frame first, off the main actor.
+  public func consume(
+    _ frames: AsyncThrowingStream<Frame, Error>, onFrame: @Sendable (Frame) -> Void
+  ) async throws {
+    for try await frame in frames {
+      try Task.checkCancellation()
+      onFrame(frame)
+      try enqueue(frame)
+    }
+  }
+
   /// Record audio for retry without sending it to the provider.
   public func collectOnly(_ frame: Frame) {
     _ = record(frame)

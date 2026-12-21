@@ -249,3 +249,79 @@ public struct PauseFilter: Sendable {
     return output
   }
 }
+
+/// Microphone audio of a batch take: everything heard, when it is kept, and what survives pause
+/// filtering. The same bookkeeping `LiveAudioPump` does for a Live take.
+public struct CapturedAudio: Sendable {
+  public let filterPauses: Bool
+  public let retainOriginalPCM: Bool
+  public private(set) var originalPCM = Data()
+  public private(set) var filteredPCM = Data()
+  private var pauseFilter = PauseFilter()
+
+  public init(filterPauses: Bool, retainOriginalPCM: Bool) {
+    self.filterPauses = filterPauses
+    self.retainOriginalPCM = retainOriginalPCM
+  }
+
+  /// What a batch request uploads.
+  public var uploadPCM: Data { filterPauses ? filteredPCM : originalPCM }
+  public var trailingSilenceNeeded: Int { pauseFilter.trailingSilenceNeeded }
+
+  /// Records one frame and returns the audio to pass on: the frame itself, or what the pause
+  /// filter lets through.
+  public mutating func consume(_ frame: Frame) -> Data {
+    if retainOriginalPCM { originalPCM.append(frame.pcm) }
+    guard filterPauses else { return frame.pcm }
+    let audio = pauseFilter.consume(frame.pcm, rms: frame.level)
+    if !audio.isEmpty { filteredPCM.append(audio) }
+    return audio
+  }
+
+  /// Collects frames until the capture ends, off the caller's actor. `onFrame` sees each frame,
+  /// `onAudio` each piece of audio to pass on. What was collected stays when the capture fails,
+  /// for a retry.
+  public mutating func drain(
+    _ frames: AsyncThrowingStream<Frame, Error>, onFrame: @Sendable (Frame) -> Void,
+    onAudio: @Sendable (Data) -> Void
+  ) async throws {
+    for try await frame in frames {
+      try Task.checkCancellation()
+      onFrame(frame)
+      let audio = consume(frame)
+      if !audio.isEmpty { onAudio(audio) }
+    }
+  }
+}
+
+/// Hands values produced off the main actor to main-actor code in order, without making the
+/// producer wait. At most one main-actor job is pending; it delivers everything pushed meanwhile.
+public final class MainActorRelay<Element: Sendable>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var pending: [Element] = []
+  private var scheduled = false
+  private let deliver: @MainActor @Sendable ([Element]) -> Void
+
+  public init(deliver: @escaping @MainActor @Sendable ([Element]) -> Void) {
+    self.deliver = deliver
+  }
+
+  public func push(_ element: Element) {
+    lock.lock()
+    pending.append(element)
+    let schedule = !scheduled
+    scheduled = true
+    lock.unlock()
+    guard schedule else { return }
+    Task { @MainActor in self.flush() }
+  }
+
+  @MainActor private func flush() {
+    lock.lock()
+    let batch = pending
+    pending = []
+    scheduled = false
+    lock.unlock()
+    deliver(batch)
+  }
+}

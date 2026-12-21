@@ -863,15 +863,11 @@ final class Recorder {
     #endif
     // Avoid retaining a second unfiltered copy of PCM unless audio history is enabled.
     let retainOriginalPCM = !filterPauses || library.mode == .audio
-    var filter = PauseFilter()
     var filtered = Data()
-    func collect(_ frame: Frame) -> Data {
-      if retainOriginalPCM { pcm.append(frame.pcm) }
-      guard filterPauses else { return frame.pcm }
-      let audio = filter.consume(frame.pcm, rms: frame.level)
-      if !audio.isEmpty { filtered.append(audio) }
-      return audio
-    }
+    // Microphone frames of a batch take collect here, off the main actor.
+    var captured = CapturedAudio(filterPauses: filterPauses, retainOriginalPCM: retainOriginalPCM)
+    // True while a batch capture is still collecting into `captured`, so a failure keeps its audio.
+    var capturePending = false
     var capture: AsyncThrowingStream<Frame, Error>?
     if case .audio(let data) = source { pcm = data }
     let contextTask: Task<CursorContext?, Never>? =
@@ -1053,28 +1049,34 @@ final class Recorder {
       original = ""
 
       if let capture {
-        if let pump = activePump {
-          for try await frame in capture {
-            try Task.checkCancellation()
-            waterfall.markOnce(.firstFrame)
-            #if os(macOS)
-              updateSpeechMeter(frame)
-            #endif
-            try await pump.enqueue(frame)
+        // Frames are read off the main actor: the pump reads a Live take's on its own actor.
+        // Main-actor work per frame is only what observers need, handed over without waiting.
+        #if os(macOS)
+          let speechRelay = MainActorRelay<Frame> { [weak self] frames in
+            guard let self, self.flow.id == id else { return }
+            for frame in frames { self.updateSpeechMeter(frame) }
           }
+          let onFrame: @Sendable (Frame) -> Void = { frame in
+            waterfall.markOnce(.firstFrame)
+            speechRelay.push(frame)
+          }
+        #else
+          let onFrame: @Sendable (Frame) -> Void = { _ in waterfall.markOnce(.firstFrame) }
+        #endif
+        if let pump = activePump {
+          try await pump.consume(capture, onFrame: onFrame)
         } else {
           let encoder = streamingEncoder
-          for try await frame in capture {
-            try Task.checkCancellation()
-            waterfall.markOnce(.firstFrame)
-            #if os(macOS)
-              updateSpeechMeter(frame)
-            #endif
-            let audio = collect(frame)
-            if !audio.isEmpty, let encoder {
-              Self.encodeQueue.async { encoder.append(audio) }
-            }
+          let encodeQueue = Self.encodeQueue
+          capturePending = true
+          try await captured.drain(capture, onFrame: onFrame) { audio in
+            if let encoder { encodeQueue.async { encoder.append(audio) } }
           }
+          pcm = captured.originalPCM
+          filtered = captured.filteredPCM
+          // The take owns the audio now; the collector lets go so memory frees with the take.
+          captured = CapturedAudio(filterPauses: filterPauses, retainOriginalPCM: retainOriginalPCM)
+          capturePending = false
         }
       } else if config.route.isLive {
         let resolvedContext = await contextTask?.value
@@ -1120,7 +1122,7 @@ final class Recorder {
           streamingEncoder?.cancel()
           streamingEncoder = nil
           let padBytes = config.route.needsTrailingSilence
-            ? (filterPauses ? filter.trailingSilenceNeeded : Self.liveEndPadding.count) : 0
+            ? (filterPauses ? captured.trailingSilenceNeeded : Self.liveEndPadding.count) : 0
           if padBytes > 0 {
             let padding = padBytes == Self.liveEndPadding.count
               ? Self.liveEndPadding : Data(repeating: 0, count: padBytes)
@@ -1431,7 +1433,7 @@ final class Recorder {
         if let pump = activePump {
           do { for try await frame in capture { await pump.collectOnly(frame) } } catch {}
         } else {
-          do { for try await frame in capture { _ = collect(frame) } } catch {}
+          do { for try await frame in capture { _ = captured.consume(frame) } } catch {}
         }
       }
       let retryAudio: Data
@@ -1441,6 +1443,10 @@ final class Recorder {
         if livePump === pump { livePump = nil }
         activePump = nil
       } else {
+        if capturePending {
+          pcm = captured.originalPCM
+          filtered = captured.filteredPCM
+        }
         retryAudio = filterPauses ? filtered : pcm
       }
       guard flow.id == id else { return }
