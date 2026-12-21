@@ -50,10 +50,13 @@ jobs:
           xcrun stapler validate "$app"
           spctl -a -t exec "$app"
           archs=$(lipo -archs "$app/Contents/MacOS/Yapperly")
-          [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]]
+          # Older published releases may also contain an Intel slice.
+          [[ " $archs " == *" arm64 "* ]]
           [[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == org.yapperly.Yapperly ]]
           [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "${TAG#v}" ]]
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$archs" == arm64 ]]
+            [[ "$(lipo -archs "$app/Contents/PlugIns/YapperlyMacExtras.bundle/Contents/MacOS/YapperlyMacExtras")" == arm64 ]]
             [[ "$(plutil -extract YapperBuildChannel raw "$app/Contents/Info.plist")" == public ]]
             [[ "$(cat "$app/Contents/Resources/Revision.txt")" == "$GITHUB_SHA" ]]
           fi

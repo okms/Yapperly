@@ -16,6 +16,8 @@ build() {
 
 build YapperlyMac Release macOS ReleaseMac CODE_SIGN_IDENTITY=-
 mac=.build/ReleaseMac/Build/Products/Release/Yapperly.app
+[[ "$(lipo -archs "$mac/Contents/MacOS/Yapperly")" == arm64 ]]
+[[ "$(lipo -archs "$mac/Contents/PlugIns/YapperlyMacExtras.bundle/Contents/MacOS/YapperlyMacExtras")" == arm64 ]]
 codesign --verify --strict --deep "$mac"
 test -s "$mac/Contents/Resources/AppIcon.icns"
 test "$(plutil -extract YapperBuildChannel raw "$mac/Contents/Info.plist")" = development
@@ -30,8 +32,9 @@ for folder in .build/Phone/Build/Products/Debug-iphonesimulator .build/ReleasePh
   test "$(cat "$app/Revision.txt")" = "$revision"
   test "$(plutil -extract YapperBuildChannel raw "$app/Info.plist")" = development
   keyboard="$app/PlugIns/YapperlyKeyboard.appex"
-  test -s "$keyboard/YapperlyKeyboard"
-  test -s "$app/PlugIns/YapperlyActivity.appex/YapperlyActivity"
+  [[ "$(lipo -archs "$app/Yapperly")" == arm64 ]]
+  [[ "$(lipo -archs "$keyboard/YapperlyKeyboard")" == arm64 ]]
+  [[ "$(lipo -archs "$app/PlugIns/YapperlyActivity.appex/YapperlyActivity")" == arm64 ]]
   test "$(plutil -extract NSSupportsLiveActivities raw "$app/Info.plist")" = true
   test "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$app/Info.plist")" = false
   plutil -extract NSSpeechRecognitionUsageDescription raw "$app/Info.plist" >/dev/null

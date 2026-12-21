@@ -1,5 +1,6 @@
 # Yapperly contributor guide
 
+- Build all Apple targets and simulators for arm64 only. Do not add Intel support or ship universal binaries.
 - Keep this an independent, MIT-licensed Apple client. Use documented protocols and observable user behavior. Never copy third-party binaries, prompts, source, graphics, or decompiled logic. Keep external investigations outside this repository.
 - Start behavior changes with a failing Swift Testing example. Confirm the intended failure, implement the minimum change, then refactor and run the suite. Make small commits by behavior.
 - Keep protocol logic in Sources/YapperCore. Keep device APIs, views and entitlements in the app targets. Update docs/spec.md and docs/findings.md when behavior or assumptions change.
