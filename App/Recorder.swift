@@ -918,7 +918,10 @@ final class Recorder {
       let previewGate = LivePreviewGate()
       let onLiveUpdate: @Sendable (Transcript) -> Void = {
         [weak self, previewGate, incrementalCleaner] result in
-        if !(result.text + result.draft).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // Stops at the first visible character, so later, longer updates stay cheap.
+        if result.text.contains(where: { !$0.isWhitespace })
+          || result.draft.contains(where: { !$0.isWhitespace })
+        {
           waterfall.markOnce(.firstText)
         }
         guard previewGate.shouldDeliver(result) else { return }
