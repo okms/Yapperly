@@ -223,3 +223,126 @@ func saveWithMetadataAndUpdateTextPersistsFields() throws {
   let stats = DictationStats.compute(from: takes, now: d3, calendar: oslo)
   #expect(stats.currentStreakDays == 3)
 }
+
+@Test func statsPeriodTitlesAndBoundaries() throws {
+  let calendar = utcCalendar()
+  let now = utcDay(2026, 12, 16, hour: 12)
+  #expect(StatsPeriod.allCases == [.week, .month, .allTime])
+  #expect(StatsPeriod.week.title == "This week")
+  #expect(StatsPeriod.month.title == "This month")
+  #expect(StatsPeriod.allTime.title == "All time")
+
+  let week = try #require(calendar.dateInterval(of: .weekOfYear, for: now))
+  #expect(StatsPeriod.week.includes(week.start, now: now, calendar: calendar))
+  #expect(
+    StatsPeriod.week.includes(
+      week.end.addingTimeInterval(-1), now: now, calendar: calendar))
+  #expect(!StatsPeriod.week.includes(week.end, now: now, calendar: calendar))
+  #expect(
+    !StatsPeriod.week.includes(
+      week.start.addingTimeInterval(-1), now: now, calendar: calendar))
+
+  let month = try #require(calendar.dateInterval(of: .month, for: now))
+  #expect(StatsPeriod.month.includes(utcDay(2026, 12, 1, hour: 0), now: now, calendar: calendar))
+  #expect(
+    StatsPeriod.month.includes(
+      utcDay(2027, 1, 1, hour: 0).addingTimeInterval(-1), now: now, calendar: calendar))
+  #expect(
+    !StatsPeriod.month.includes(utcDay(2026, 11, 30, hour: 23), now: now, calendar: calendar))
+  #expect(!StatsPeriod.month.includes(utcDay(2027, 1, 1, hour: 0), now: now, calendar: calendar))
+  #expect(StatsPeriod.month.includes(month.start, now: now, calendar: calendar))
+
+  #expect(StatsPeriod.allTime.includes(utcDay(1990, 1, 1), now: now, calendar: calendar))
+  #expect(StatsPeriod.allTime.includes(utcDay(2035, 6, 15), now: now, calendar: calendar))
+}
+
+@Test func computeForPeriodFiltersTakesThenAppliesStatsRules() {
+  let calendar = utcCalendar()
+  let now = utcDay(2026, 12, 16, hour: 12)
+  let takes = [
+    Take(
+      id: UUID(), date: utcDay(2026, 12, 16, hour: 9), text: "", hasAudio: false,
+      durationSeconds: 60, wordCount: 120
+    ),
+    Take(
+      id: UUID(), date: utcDay(2026, 12, 10, hour: 9), text: "", hasAudio: false,
+      durationSeconds: 60, wordCount: 80
+    ),
+    Take(
+      id: UUID(), date: utcDay(2026, 11, 20, hour: 9), text: "", hasAudio: false,
+      durationSeconds: 60, wordCount: 50
+    ),
+    Take(id: UUID(), date: utcDay(2025, 1, 2, hour: 9), text: "", hasAudio: false, wordCount: 30),
+  ]
+
+  let week = DictationStats.compute(from: takes, period: .week, now: now, calendar: calendar)
+  #expect(week.totalTakes == 1)
+  #expect(week.totalWords == 120)
+  #expect(week.averageWPM == 120)
+
+  let month = DictationStats.compute(from: takes, period: .month, now: now, calendar: calendar)
+  #expect(month.totalTakes == 2)
+  #expect(month.totalWords == 200)
+  #expect(month.averageWPM == 100)
+
+  let allTime = DictationStats.compute(from: takes, period: .allTime, now: now, calendar: calendar)
+  #expect(allTime == DictationStats.compute(from: takes, now: now, calendar: calendar))
+  #expect(allTime.totalTakes == 4)
+  #expect(allTime.totalWords == 280)
+
+  let emptyWeek = DictationStats.compute(
+    from: takes.filter { $0.date < utcDay(2026, 1, 1) }, period: .week, now: now, calendar: calendar)
+  #expect(emptyWeek.totalTakes == 0)
+  #expect(emptyWeek.averageWPM == nil)
+}
+
+@Test func dailyWordsReturnsOldestFirstWithZeroFill() {
+  let calendar = utcCalendar()
+  let now = utcDay(2026, 12, 16, hour: 15)
+  let takes = [
+    Take(id: UUID(), date: utcDay(2026, 12, 16, hour: 8), text: "", hasAudio: false, wordCount: 12),
+    Take(id: UUID(), date: utcDay(2026, 12, 16, hour: 23), text: "", hasAudio: false, wordCount: 8),
+    Take(id: UUID(), date: utcDay(2026, 12, 14, hour: 10), text: "", hasAudio: false, wordCount: 25),
+    Take(id: UUID(), date: utcDay(2026, 12, 10, hour: 23), text: "", hasAudio: false, wordCount: 40),
+    Take(id: UUID(), date: utcDay(2026, 12, 9, hour: 23), text: "", hasAudio: false, wordCount: 99),
+    Take(id: UUID(), date: utcDay(2026, 12, 17, hour: 1), text: "", hasAudio: false, wordCount: 77),
+  ]
+  let result = DictationStats.dailyWords(from: takes, days: 7, now: now, calendar: calendar)
+  #expect(result.count == 7)
+  #expect(
+    result.map(\.day) == (0..<7).map {
+      calendar.startOfDay(for: calendar.date(byAdding: .day, value: $0 - 6, to: now)!)
+    })
+  #expect(result.map(\.words) == [40, 0, 0, 0, 25, 0, 20])
+  #expect(result.last?.day == calendar.startOfDay(for: now))
+
+  let thirty = DictationStats.dailyWords(from: takes, days: 30, now: now, calendar: calendar)
+  #expect(thirty.count == 30)
+  #expect(thirty.last?.words == 20)
+  #expect(DictationStats.dailyWords(from: takes, days: 0, now: now, calendar: calendar).isEmpty)
+}
+
+@Test func mostUsedPresetCountsTrimmedNamesAndBreaksTiesByRecency() {
+  #expect(DictationStats.mostUsedPreset(from: []) == nil)
+  #expect(
+    DictationStats.mostUsedPreset(from: [
+      Take(id: UUID(), date: utcDay(2026, 12, 15), text: "", hasAudio: false, presetName: "   "),
+      Take(id: UUID(), date: utcDay(2026, 12, 16), text: "", hasAudio: false, presetName: nil),
+    ]) == nil)
+
+  let frequent = [
+    Take(id: UUID(), date: utcDay(2026, 12, 10), text: "", hasAudio: false, presetName: " Email "),
+    Take(id: UUID(), date: utcDay(2026, 12, 11), text: "", hasAudio: false, presetName: "Email"),
+    Take(id: UUID(), date: utcDay(2026, 12, 12), text: "", hasAudio: false, presetName: "Notes"),
+  ]
+  #expect(DictationStats.mostUsedPreset(from: frequent) == "Email")
+
+  let tiedNewerWins = [
+    Take(id: UUID(), date: utcDay(2026, 12, 10), text: "", hasAudio: false, presetName: "Email"),
+    Take(id: UUID(), date: utcDay(2026, 12, 12), text: "", hasAudio: false, presetName: "Notes"),
+    Take(id: UUID(), date: utcDay(2026, 12, 14), text: "", hasAudio: false, presetName: "Email"),
+    Take(id: UUID(), date: utcDay(2026, 12, 15), text: "", hasAudio: false, presetName: "Notes"),
+    Take(id: UUID(), date: utcDay(2026, 12, 16), text: "", hasAudio: false, presetName: "   "),
+  ]
+  #expect(DictationStats.mostUsedPreset(from: tiedNewerWins) == "Notes")
+}
