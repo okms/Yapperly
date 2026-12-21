@@ -335,51 +335,20 @@ enum AccessGuide {
   @available(iOS 26.0, *)
   struct KeyboardSetup: View {
     let languages: [String]
-    /// In the settings sheet the language row is a few rows up, in the same list.
     var inSettings = false
-    @State private var preparing = false
-    @State private var message = ""
-    private var locale: Locale {
-      languages.first.map { Locale(identifier: $0) } ?? .current
-    }
 
     var body: some View {
+      let locale = languages.first.map { Locale(identifier: $0) } ?? .current
+      let name = Locale.current.localizedString(forIdentifier: locale.identifier) ?? locale.identifier
       VStack(alignment: .leading, spacing: 8) {
-        if inSettings {
-          Text("On-device keyboard")
-        } else {
-          Text("On-device keyboard").font(.subheadline.bold())
+        Text("On-device keyboard").font(inSettings ? .body : .subheadline.bold())
+        Text("The keyboard uses Apple speech for \(name). Missing language files download automatically.")
+          .foregroundStyle(.secondary)
+        if Recorder.shared.preparationLocale == locale, !Recorder.shared.preparationMessage.isEmpty {
+          Text(Recorder.shared.preparationMessage)
         }
-        let name =
-          Locale.current.localizedString(forIdentifier: locale.identifier) ?? "your device language"
-        Text(
-          "Yapperly automatically prepares Apple speech for \(name) when you save. This may download a speech model. "
-            + (inSettings
-              ? "Uses the language chosen under Dictation."
-              : "Change the language under Dictation in Yapperly Settings.")
-        )
-        .font(.footnote).foregroundStyle(.secondary)
-        Button(preparing ? "Preparing…" : "Retry keyboard preparation") {
-          let chosen = locale
-          preparing = true
-          message = ""
-          Task {
-            defer { preparing = false }
-            do {
-              let microphone = await AccessGuide.requestMicrophone()
-              guard microphone == .allowed else {
-                throw Problem(
-                  microphone == .restricted
-                    ? "Microphone access is restricted on this device."
-                    : "Allow microphone access for Yapperly in Settings.")
-              }
-              try await KeyboardSpeech.prepare(locale: chosen)
-              message = "Ready for on-device dictation."
-            } catch { message = error.localizedDescription }
-          }
-        }.disabled(preparing)
-        if !message.isEmpty { Text(message).font(.footnote) }
       }
+      .font(.footnote)
     }
   }
 #endif
