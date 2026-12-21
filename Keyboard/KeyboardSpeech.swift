@@ -9,7 +9,14 @@ enum KeyboardSpeech {
     let module = try await select(locale: locale, allowMissing: true)
     try Task.checkCancellation()
     if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
-      try await request.downloadAndInstall()
+      try Task.checkCancellation()
+      let progress = request.progress
+      try await withTaskCancellationHandler {
+        try await request.downloadAndInstall()
+      } onCancel: {
+        progress.cancel()
+      }
+      try Task.checkCancellation()
     }
     try await check(locale: locale)
   }

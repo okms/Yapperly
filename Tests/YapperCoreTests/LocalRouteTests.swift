@@ -200,3 +200,7 @@ import Testing
   options.route = .batch
   #expect(options.keyboardPreparationLocale == nil)
 }
+
+@Test func missingKeyboardLanguageRetriesOnOpen() {
+  #expect(KeyboardNotice.missingLanguage.localizedDescription.hasPrefix("Open Yapperly"))
+}

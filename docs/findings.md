@@ -59,7 +59,7 @@ The original Gemini discovery code removed every ID without a transcription subs
 
 [Hex capture](https://github.com/anomalyco/hex/blob/dev/ios/HEXKeyboard/KeyboardWebCapture.swift) and [local recognition](https://github.com/anomalyco/hex/blob/dev/ios/HEXKeyboard/KeyboardLocalDictation.swift) demonstrate WebKit capture with local speech on iOS 26. [Hex’s other mode](https://github.com/anomalyco/hex/blob/dev/ios/docs/dictation.md) keeps a microphone session running in the host. [Spokenly](https://spokenly.app/docs/ios/keyboard) documents a voice layout whose keyboard communicates with the containing app for recording and transcription.
 
-Yapperly creates a transient local page only after a tap, restricts microphone access to that page and sends PCM to the native extension. The page cannot load network resources. Apple SpeechAnalyzer processes audio in memory. The host can prepare language assets and shares the language identifier and microphone authorization status for this path. There is no idle microphone session. Existing provider recordings use a separate App Group handoff.
+Yapperly creates a transient local page only after a tap, restricts microphone access to that page and sends PCM to the native extension. The page cannot load network resources. Apple SpeechAnalyzer processes audio in memory. The host automatically prepares the first selected language (device locale for Auto) even when the app uses a downloaded recognizer, because the extension only runs Apple speech locally. It retries on foreground entry and shares the language identifier and microphone authorization status for this path. There is no idle microphone session. Existing provider recordings use a separate App Group handoff.
 
 ## Keyboard startup, build 7
 

@@ -301,12 +301,14 @@ struct Studio: View {
     .onChange(of: lifecycle) { _, state in
       if state == .active {
         recorder.refreshAccessIfNeeded()
+        if !configure { recorder.prepareKeyboardSpeech() }
         OnDeviceSpeech.adoptDownloads()
         if let take = recorder.failed, !take.permits(take.options) { recorder.failed = nil }
       }
     }
     .task {
       recorder.refreshAccessIfNeeded()
+      if !configure { recorder.prepareKeyboardSpeech() }
       OnDeviceSpeech.adoptDownloads()
     }
     .sheet(isPresented: $recorder.showingExtras, onDismiss: { recorder.refreshAccess() }) {

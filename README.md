@@ -72,7 +72,7 @@ Direct keyboard dictation is experimental. The keyboard uses the selected speech
 
 **Add your own writing rules** under **Settings → Writing rules** when cleanup or translation is on, for example “Never use em dashes.” The field is empty by default and applies to both.
 
-For an offline alternative, select **On-device** and prepare Apple speech for the chosen language in the app.
+For an offline alternative, select **On-device** and save. Yapperly automatically prepares Apple speech for the keyboard’s language.
 
 **Switch models** by tapping the model name on the idle keyboard. Choose Live or Batch for your provider where available. To add another saved provider, open **Yapperly → Settings → Keyboard → Models on the keyboard**, enable the desired models and save. The app shares these speech profiles and keys through device-only Keychain. Switching changes only the keyboard. Updating the shared configuration restores the app’s selection.
 

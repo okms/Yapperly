@@ -250,8 +250,33 @@ final class Recorder {
   private var transcriptTranslationID = UUID()
   #if os(iOS)
     var activity: String?
-    private var keyboardLocale: Locale?
     @ObservationIgnored private var preparationTask: Task<Void, Never>?
+    private(set) var preparationLocale: Locale?
+    private(set) var preparationMessage = ""
+
+    func prepareKeyboardSpeech(for selection: Options? = nil) {
+      guard #available(iOS 26.0, *) else { return }
+      let locale = (selection ?? options).keyboardPreparationLocale
+      if preparationLocale == locale, preparationTask != nil { return }
+      preparationTask?.cancel()
+      preparationTask = nil
+      preparationLocale = locale
+      preparationMessage = ""
+      guard let locale else { return }
+      preparationMessage = "Preparing Apple speech…"
+      preparationTask = Task {
+        do {
+          try await KeyboardSpeech.prepare(locale: locale)
+          guard !Task.isCancelled else { return }
+          preparationMessage = "Apple speech is ready."
+        } catch {
+          guard !Task.isCancelled else { return }
+          preparationMessage = error.localizedDescription
+        }
+        preparationTask = nil
+      }
+    }
+
     private var publishedSignature: KeyboardSignature?
     @ObservationIgnored private var publishTask: Task<Void, Never>?
     @ObservationIgnored private var handoffObserver: Bridge.HandoffObserver?
@@ -435,19 +460,6 @@ final class Recorder {
 
     @available(iOS 26.0, *)
     private func syncKeyboardProfiles(hasKey: Bool) {
-      // Existing installations can already have a published profile but no speech assets.
-      let locale = options.keyboardPreparationLocale
-      if keyboardLocale != locale {
-        preparationTask?.cancel()
-        keyboardLocale = locale
-        // Attempt once per locale. The keyboard reports unavailable assets before capture,
-        // and Settings offers an explicit retry without changing the app recorder's status.
-        preparationTask = locale.map { language in
-          Task<Void, Never> {
-            try? await KeyboardSpeech.prepare(locale: language)
-          }
-        }
-      }
       if !hasKey {
         publishTask?.cancel()
         publishTask = nil
@@ -635,6 +647,9 @@ final class Recorder {
       #endif
     }
     options = value
+    #if os(iOS)
+      prepareKeyboardSpeech()
+    #endif
     refreshAccess()
   }
 

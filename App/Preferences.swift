@@ -7,6 +7,7 @@ import YapperCore
 /// Everything that belongs to one model (provider, model ID, endpoint and key) is on that
 /// model's page.
 struct Preferences: View {
+  @Environment(\.scenePhase) private var scenePhase
   let recorder: Recorder
   @State var options: Options
   @Environment(\.dismiss) private var dismiss
@@ -95,7 +96,21 @@ struct Preferences: View {
     .sheet(isPresented: $showingCursorContextInfo) {
       CursorContextInfoSheet()
     }
-    .onChange(of: options) { clearReports() }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { recorder.prepareKeyboardSpeech(for: options) }
+    }
+    .onChange(of: options) { old, new in
+      clearReports()
+      if old.keyboardPreparationLocale != new.keyboardPreparationLocale
+        || (new.route.isLocal && old.model != new.model) {
+        recorder.prepareKeyboardSpeech(for: new)
+      }
+    }
+    .onDisappear {
+      if options.keyboardPreparationLocale != recorder.options.keyboardPreparationLocale {
+        recorder.prepareKeyboardSpeech()
+      }
+    }
     .onChange(of: keys) { clearReports() }
     .onChange(of: accounts) {
       keys = keys.filter { accounts.contains($0.key) }
@@ -604,7 +619,6 @@ struct Preferences: View {
       if #available(iOS 26.0, *) {
         if options.route.isLocal {
           KeyboardSetup(languages: options.languageChoices, inSettings: true)
-            .id(options.localLanguage)
         } else {
           NavigationLink {
             KeyboardModelsPage(
