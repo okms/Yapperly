@@ -1,6 +1,23 @@
 import Foundation
 import Testing
 import YapperCore
+@Test func keyboardReservesOnlyMissingSpeechAssets() async throws {
+  var checks = 0
+  var reservations = 0
+  try await KeyboardSpeechAssets.ensureReady(check: {
+    checks += 1
+    if checks == 1 { throw KeyboardNotice.missingLanguage }
+  }, reserve: { reservations += 1 })
+  #expect(checks == 2)
+  #expect(reservations == 1)
+  try await KeyboardSpeechAssets.ensureReady(check: {}, reserve: { reservations += 1 })
+  await #expect(throws: KeyboardNotice.unsupportedLanguage) {
+    try await KeyboardSpeechAssets.ensureReady(check: {
+      throw KeyboardNotice.unsupportedLanguage
+    }, reserve: { reservations += 1 })
+  }
+  #expect(reservations == 1)
+}
 
 @Test func keyboardDocumentOwnershipAndConflicts() throws {
   let document = UUID()

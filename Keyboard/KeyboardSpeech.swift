@@ -21,6 +21,19 @@ enum KeyboardSpeech {
     try await check(locale: locale)
   }
 
+  static func checkForCapture(locale: Locale) async throws {
+    try await KeyboardSpeechAssets.ensureReady {
+      try await check(locale: locale)
+    } reserve: {
+      // Only the containing app requests downloads. Reserve the existing assets for this process.
+      do {
+        _ = try await AssetInventory.reserve(locale: locale)
+      } catch {
+        throw KeyboardNotice.missingLanguage
+      }
+    }
+  }
+
   static func check(locale: Locale) async throws {
     _ = try await select(locale: locale, allowMissing: false)
   }

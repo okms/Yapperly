@@ -1333,7 +1333,7 @@ import os
         work = Task { [weak self] in
           do {
             Bridge.keyboardNotice = .checkingLanguage
-            try await KeyboardSpeech.check(locale: Self.locale(selected))
+            try await KeyboardSpeech.checkForCapture(locale: Self.locale(selected))
             self?.startCapture(id: id)
           } catch {
             if self?.take.id == id {
