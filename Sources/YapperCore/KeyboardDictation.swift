@@ -22,9 +22,10 @@ public struct KeyboardTake: Sendable {
   public static let maximumBytes = 600 * 32_000
   public init() {}
 
-  public mutating func start(document: UUID, fullAccess: Bool, hostBusy: Bool, streaming: Bool = false) throws -> UUID {
+  public mutating func start(document: UUID?, fullAccess: Bool, hostBusy: Bool, streaming: Bool = false) throws -> UUID {
     guard fullAccess else { throw Problem("Enable Allow Full Access in Settings.") }
     guard phase == .idle, !hostBusy else { throw Problem("Finish the current dictation first.") }
+    guard let document else { throw KeyboardNotice.destination }
     let token = UUID()
     self.document = document
     self.streaming = streaming

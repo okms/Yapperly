@@ -12,7 +12,7 @@ import YapperCore
   var onSpacebarHoldDictateBegan: (() -> Bool)?
   var onSpacebarHoldDictateEnded: (() -> Void)?
   /// The host document's identifier; every touch gesture is bound to the document it started in.
-  var documentIdentifier: (() -> UUID)?
+  var documentIdentifier: (() -> UUID?)?
 
   var spacebarHoldMode: SpacebarHoldMode {
     get { space.holdMode }
