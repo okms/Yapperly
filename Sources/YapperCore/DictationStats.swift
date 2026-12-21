@@ -1,5 +1,40 @@
 import Foundation
 
+public enum StatsPeriod: String, CaseIterable, Sendable {
+  case week, month, allTime
+
+  public var title: String {
+    switch self {
+    case .week: return "This week"
+    case .month: return "This month"
+    case .allTime: return "All time"
+    }
+  }
+
+  public func includes(_ date: Date, now: Date, calendar: Calendar) -> Bool {
+    switch self {
+    case .allTime:
+      return true
+    case .week:
+      guard let interval = calendar.dateInterval(of: .weekOfYear, for: now) else { return false }
+      return interval.contains(date)
+    case .month:
+      guard let interval = calendar.dateInterval(of: .month, for: now) else { return false }
+      return interval.contains(date)
+    }
+  }
+}
+
+public struct DailyWords: Sendable, Equatable {
+  public let day: Date
+  public let words: Int
+
+  public init(day: Date, words: Int) {
+    self.day = day
+    self.words = words
+  }
+}
+
 public struct DictationStats: Sendable, Equatable {
   public let totalTakes: Int
   public let totalWords: Int
@@ -84,6 +119,63 @@ public struct DictationStats: Sendable, Equatable {
       estimatedMinutesSaved: estimatedMinutesSaved,
       currentStreakDays: currentStreakDays
     )
+  }
+
+  public static func compute(
+    from takes: [Take],
+    period: StatsPeriod,
+    baselineTypingWPM: Double = 40,
+    now: Date = Date(),
+    calendar: Calendar = .current
+  ) -> DictationStats {
+    let filtered = takes.filter { period.includes($0.date, now: now, calendar: calendar) }
+    return compute(
+      from: filtered, baselineTypingWPM: baselineTypingWPM, now: now, calendar: calendar)
+  }
+
+  public static func dailyWords(
+    from takes: [Take],
+    days: Int,
+    now: Date,
+    calendar: Calendar
+  ) -> [DailyWords] {
+    guard days > 0 else { return [] }
+    let today = calendar.startOfDay(for: now)
+    var totals: [Date: Int] = [:]
+    for take in takes {
+      let day = calendar.startOfDay(for: take.date)
+      totals[day, default: 0] += take.wordCount
+    }
+    return (0..<days).reversed().map { offset in
+      let raw = calendar.date(byAdding: .day, value: -offset, to: today) ?? today
+      let day = calendar.startOfDay(for: raw)
+      return DailyWords(day: day, words: totals[day] ?? 0)
+    }
+  }
+
+  public static func mostUsedPreset(from takes: [Take]) -> String? {
+    var counts: [String: Int] = [:]
+    var latest: [String: Date] = [:]
+    for take in takes {
+      guard let raw = take.presetName else { continue }
+      let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !name.isEmpty else { continue }
+      counts[name, default: 0] += 1
+      if let existing = latest[name] {
+        if take.date > existing { latest[name] = take.date }
+      } else {
+        latest[name] = take.date
+      }
+    }
+    return counts.keys.max { a, b in
+      let countA = counts[a] ?? 0
+      let countB = counts[b] ?? 0
+      if countA != countB { return countA < countB }
+      let latestA = latest[a] ?? .distantPast
+      let latestB = latest[b] ?? .distantPast
+      if latestA != latestB { return latestA < latestB }
+      return a > b
+    }
   }
 
   public var summaryLine: String {
