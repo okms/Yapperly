@@ -137,10 +137,9 @@ import YapperCore
       period == .week ? .dateTime.weekday(.narrow) : .dateTime.day().month(.abbreviated)
     }
 
-    /// Every day in a week, otherwise about five evenly spaced days.
-    private func axisDays(_ days: [DailyWords]) -> [Date] {
-      let step = period == .week ? 1 : max(1, (days.count + 4) / 5)
-      return days.enumerated().filter { $0.offset % step == 0 }.map(\.element.day)
+    /// Label every day in a week, otherwise about five evenly spaced days.
+    private func labelStep(_ days: [DailyWords]) -> Int {
+      period == .week ? 1 : max(1, (days.count + 4) / 5)
     }
 
     private static func count(_ value: Int, _ noun: String) -> String {
@@ -184,7 +183,8 @@ import YapperCore
       let filtered = takes.filter { period.includes($0.date, now: now, calendar: calendar) }
       if filtered.isEmpty {
         ContentUnavailableView(
-          takes.isEmpty ? "No dictations yet" : "No dictations " + period.title.lowercased(),
+          takes.isEmpty || period == .allTime
+            ? "No dictations yet" : "No dictations " + period.title.lowercased(),
           systemImage: "chart.bar",
           description: Text("Stats come from History on this device.")
         )
@@ -297,10 +297,14 @@ import YapperCore
         }
         .frame(height: 160)
         .chartXAxis {
-          // One label per chosen day, centered under its bar, so short spans never repeat a
-          // date or show tomorrow.
-          AxisMarks(values: axisDays(days)) { _ in
-            AxisValueLabel(format: axisFormat, centered: true)
+          // A mark on every bar keeps adjacent marks one day apart, so a centered label sits
+          // under its own bar. Only every step-th day shows its label, and short spans never
+          // repeat a date or show tomorrow.
+          let step = labelStep(days)
+          AxisMarks(values: days.map(\.day)) { value in
+            if value.index % step == 0 {
+              AxisValueLabel(format: axisFormat, centered: true)
+            }
           }
         }
         .accessibilityLabel("Words per day")
@@ -315,7 +319,7 @@ import YapperCore
       -> String
     {
       var lines = ["Yapperly stats, \(period.title.lowercased())"]
-      if let wpm = stats.averageWPM { lines.append("\(wpm) words per minute") }
+      if let wpm = stats.averageWPM { lines.append(Self.count(wpm, "word") + " per minute") }
       lines.append(Self.count(saved, "minute") + " saved")
       lines.append(Self.count(stats.totalWords, "word") + " in " + Self.count(stats.totalTakes, "take"))
       lines.append(Self.count(streak, "day") + " in a row")
