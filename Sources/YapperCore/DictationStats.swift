@@ -15,12 +15,11 @@ public enum StatsPeriod: String, CaseIterable, Sendable {
     switch self {
     case .allTime:
       return true
-    case .week:
-      guard let interval = calendar.dateInterval(of: .weekOfYear, for: now) else { return false }
-      return interval.contains(date)
-    case .month:
-      guard let interval = calendar.dateInterval(of: .month, for: now) else { return false }
-      return interval.contains(date)
+    case .week, .month:
+      let unit: Calendar.Component = self == .week ? .weekOfYear : .month
+      guard let interval = calendar.dateInterval(of: unit, for: now) else { return false }
+      // DateInterval.contains includes the end, which is the first instant of the next period.
+      return date >= interval.start && date < interval.end
     }
   }
 }
