@@ -425,3 +425,7 @@ A take warms the text provider while the user speaks when cleanup or translation
 ## iPhone and iPad recorder · 2026-12-21
 
 The main screen follows the publicly documented recorder pattern of other dictation apps: microphone and mode at the top, a large meter and one record control at the bottom with Cancel beside it. Yapperly's mode is the writing preset. Translation stays one tap away while recording, as in the Mac capsule. The translation check reads the Keychain once when a take starts, never while drawing. Only public screenshots and documentation informed the layout; no third-party binaries were inspected for it.
+
+## iOS stats · 2026-12-21
+
+- iOS **Stats** are computed only from local History stored on the device and are never uploaded.
