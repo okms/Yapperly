@@ -2537,7 +2537,7 @@
         let fontSize: CGFloat = layoutKind == .notch ? 10.5 : 11.5
         let hPad: CGFloat = layoutKind == .notch ? 6 : 8
         let button = MacClickButton(
-          title: target.compactLabel,
+          title: layoutKind == .notch ? target.shortCode : target.compactLabel,
           font: .systemFont(ofSize: fontSize, weight: .semibold),
           textColor: { dark, _ in MacTheme.hudTranslateForeground(dark: dark || forced) },
           fill: { dark, active in MacTheme.hudTranslateTintFillCG(dark: dark || forced, active: active) },
@@ -3217,6 +3217,7 @@
         statusLabel.setAccessibilityLabel(statusText)
         setCornerRadius(showPreview || confirmingCancel || showSilentMic ? 18 : 22)
       case .notch:
+        songbird.isHidden = showsTranslate
         waveform.isHidden = !recording
         let succeeded =
           result.isEmpty || result.hasPrefix("Inserted") || result.hasPrefix("Copied")
