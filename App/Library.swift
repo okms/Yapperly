@@ -114,70 +114,31 @@ import YapperCore
 #endif
 
 #if os(iOS)
+  /// Stats for this device, computed from local History only.
   struct StatsSheet: View {
     let recorder: Recorder
     @Environment(\.dismiss) private var dismiss
-    @State private var takes = [Take]()
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var takes: [Take]?
+    @State private var problem = ""
     @State private var period: StatsPeriod = .week
     @State private var now = Date()
+    /// The hero number grows with Dynamic Type from 64 points at the default size.
+    @ScaledMetric(relativeTo: .largeTitle) private var heroSize = 64.0
 
     private var calendar: Calendar { .current }
-
-    private var filteredTakes: [Take] {
-      takes.filter { period.includes($0.date, now: now, calendar: calendar) }
-    }
-
-    private var stats: DictationStats {
-      DictationStats.compute(
-        from: takes, period: period, baselineTypingWPM: 40, now: now, calendar: calendar)
-    }
-
-    private var chartDays: Int { period == .week ? 7 : 30 }
-
-    private var dailyWords: [DailyWords] {
-      DictationStats.dailyWords(
-        from: filteredTakes, days: chartDays, now: now, calendar: calendar)
-    }
-
-    private var averageDailyWords: Int {
-      Int(
-        (Double(dailyWords.reduce(0) { $0 + $1.words }) / Double(max(1, chartDays))).rounded())
+    /// Song blue is too dark on a dark surface, so bars use a lighter blue there.
+    private var barColor: Color {
+      scheme == .dark ? Color(red: 0.45, green: 0.55, blue: 1.0) : .song
     }
 
     private var axisFormat: Date.FormatStyle {
-      period == .week ? .dateTime.weekday(.narrow) : .dateTime.day()
+      period == .week ? .dateTime.weekday(.narrow) : .dateTime.day().month(.abbreviated)
     }
 
-    private var wpmText: String {
-      stats.averageWPM.map(String.init) ?? "—"
-    }
-
-    private var shareSummary: String {
-      var lines = ["Yapperly stats — \(period.title)"]
-      lines.append(
-        stats.averageWPM.map { "\($0) words per minute" } ?? "Words per minute: —")
-      lines.append("\(Int(stats.estimatedMinutesSaved.rounded())) minutes saved")
-      lines.append("\(stats.totalWords) words across \(stats.totalTakes) takes")
-      lines.append("\(stats.currentStreakDays)-day streak")
-      if let preset = DictationStats.mostUsedPreset(from: filteredTakes) {
-        lines.append("Most used preset: \(preset)")
-      }
-      return lines.joined(separator: "\n")
-    }
-
-    private func metric(title: String, value: String, accessibility: String) -> some View {
-      VStack(alignment: .leading, spacing: 4) {
-        Text(value)
-          .font(.system(size: 26, weight: .semibold, design: .rounded))
-          .lineLimit(1)
-          .minimumScaleFactor(0.7)
-        Text(title)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(accessibility)
+    private static func count(_ value: Int, _ noun: String) -> String {
+      "\(value) \(noun)\(value == 1 ? "" : "s")"
     }
 
     var body: some View {
@@ -185,118 +146,16 @@ import YapperCore
         ScrollView {
           VStack(spacing: 20) {
             Picker("Period", selection: $period) {
-              ForEach(StatsPeriod.allCases, id: \.self) { period in
-                Text(period.title).tag(period)
-              }
+              ForEach(StatsPeriod.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
-
-            if filteredTakes.isEmpty {
-              ContentUnavailableView(
-                "No dictations yet",
-                systemImage: "chart.bar",
-                description: Text("Stats come from History on this device.")
-              )
-              .padding(.top, 48)
-            } else {
-              VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(wpmText)
-                    .font(.system(size: 64, weight: .bold, design: .rounded))
-                  Text("Words per minute")
-                    .font(.subheadline.weight(.medium))
-                    .opacity(0.85)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Words per minute: \(wpmText)")
-
-                HStack(alignment: .top, spacing: 28) {
-                  VStack(alignment: .leading, spacing: 2) {
-                    Text("\(Int(stats.estimatedMinutesSaved.rounded()))")
-                      .font(.system(size: 30, weight: .semibold, design: .rounded))
-                    Text("Minutes saved")
-                      .font(.caption)
-                      .opacity(0.85)
-                  }
-                  .accessibilityElement(children: .ignore)
-                  .accessibilityLabel(
-                    "Minutes saved: \(Int(stats.estimatedMinutesSaved.rounded()))")
-
-                  if let preset = DictationStats.mostUsedPreset(from: filteredTakes) {
-                    VStack(alignment: .leading, spacing: 2) {
-                      Text(preset)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                      Text("Most used preset")
-                        .font(.caption)
-                        .opacity(0.85)
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Most used preset: \(preset)")
-                  }
-                }
-              }
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(22)
-              .foregroundStyle(.white)
-              .background(
-                LinearGradient(
-                  colors: [Color.song, Color(red: 0.12, green: 0.15, blue: 0.63)],
-                  startPoint: .topLeading,
-                  endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: 25)
-              )
-
-              VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top, spacing: 16) {
-                  metric(
-                    title: "Total words", value: "\(stats.totalWords)",
-                    accessibility: "Total words: \(stats.totalWords)")
-                  metric(
-                    title: "Total takes", value: "\(stats.totalTakes)",
-                    accessibility: "Total takes: \(stats.totalTakes)")
-                  metric(
-                    title: "Current streak", value: "\(stats.currentStreakDays)",
-                    accessibility: "Current streak: \(stats.currentStreakDays) days")
-                }
-
-                Divider()
-
-                Chart {
-                  ForEach(dailyWords, id: \.day) { entry in
-                    BarMark(
-                      x: .value("Day", entry.day, unit: .day),
-                      y: .value("Words", entry.words)
-                    )
-                    .foregroundStyle(Color.song)
-                    .cornerRadius(3)
-                  }
-                  RuleMark(y: .value("Average", averageDailyWords))
-                    .foregroundStyle(.secondary)
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                }
-                .frame(height: 160)
-                .chartXAxis {
-                  AxisMarks(values: .automatic(desiredCount: period == .week ? 7 : 5)) { _ in
-                    AxisGridLine().hidden()
-                    AxisTick().hidden()
-                    AxisValueLabel(format: axisFormat)
-                  }
-                }
-                .accessibilityLabel("Words per day")
-              }
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(20)
-              .background(.background.secondary, in: RoundedRectangle(cornerRadius: 25))
-
-              ShareLink(item: shareSummary) {
-                Label("Share", systemImage: "square.and.arrow.up")
-                  .fontWeight(.semibold)
-                  .frame(maxWidth: .infinity, minHeight: 44)
-              }
-              .buttonStyle(.borderedProminent)
-              .tint(Color.song)
+            if !problem.isEmpty {
+              Text(problem).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let takes {
+              content(for: takes)
+            } else if problem.isEmpty {
+              ProgressView().padding(.top, 48)
             }
           }
           .padding(20)
@@ -309,10 +168,149 @@ import YapperCore
           do {
             takes = try recorder.library.store.entries()
           } catch {
-            takes = []
+            problem = error.localizedDescription
           }
         }
       }
+    }
+
+    @ViewBuilder private func content(for takes: [Take]) -> some View {
+      let filtered = takes.filter { period.includes($0.date, now: now, calendar: calendar) }
+      if filtered.isEmpty {
+        ContentUnavailableView(
+          takes.isEmpty ? "No dictations yet" : "No dictations " + period.title.lowercased(),
+          systemImage: "chart.bar",
+          description: Text("Stats come from History on this device.")
+        )
+        .padding(.top, 48)
+      } else {
+        let stats = DictationStats.compute(from: filtered, now: now, calendar: calendar)
+        // The streak runs through today whatever the period, as in History.
+        let streak = DictationStats.compute(from: takes, now: now, calendar: calendar)
+          .currentStreakDays
+        let preset = DictationStats.mostUsedPreset(from: filtered)
+        let days = DictationStats.dailyWords(
+          from: takes, period: period, now: now, calendar: calendar)
+        let average = DictationStats.averageDailyWords(days, now: now, calendar: calendar)
+        let saved = Int(stats.estimatedMinutesSaved.rounded())
+        hero(stats: stats, saved: saved, preset: preset)
+        totals(stats: stats, streak: streak, days: days, average: average)
+        ShareLink(item: summary(stats: stats, saved: saved, streak: streak, preset: preset)) {
+          Label("Share", systemImage: "square.and.arrow.up")
+            .fontWeight(.semibold)
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(Color.song)
+      }
+    }
+
+    private func hero(stats: DictationStats, saved: Int, preset: String?) -> some View {
+      VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(stats.averageWPM.map(String.init) ?? "—")
+            .font(.system(size: heroSize, weight: .bold, design: .rounded))
+            .minimumScaleFactor(0.5).lineLimit(1)
+          Text("Words per minute").font(.subheadline.weight(.medium)).opacity(0.85)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+          "Words per minute: " + (stats.averageWPM.map(String.init) ?? "unavailable"))
+        let layout = typeSize.isAccessibilitySize
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+          : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 28))
+        layout {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("\(saved)").font(.system(.title, design: .rounded).weight(.semibold))
+            Text("Minutes saved").font(.caption).opacity(0.85)
+          }
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(Self.count(saved, "minute") + " saved")
+          if let preset {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(preset).font(.system(.title3, design: .rounded).weight(.semibold))
+                .lineLimit(2)
+              Text("Most used preset").font(.caption).opacity(0.85)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Most used preset: \(preset)")
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(22)
+      .foregroundStyle(.white)
+      .background(
+        LinearGradient(
+          colors: [Color.song, Color(red: 0.12, green: 0.15, blue: 0.63)],
+          startPoint: .topLeading, endPoint: .bottomTrailing),
+        in: RoundedRectangle(cornerRadius: 25))
+    }
+
+    private func metric(_ value: Int, _ title: String, spoken: String) -> some View {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("\(value)").font(.system(.title2, design: .rounded).weight(.semibold))
+        Text(title).font(.caption).foregroundStyle(.secondary)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(spoken)
+    }
+
+    private func totals(stats: DictationStats, streak: Int, days: [DailyWords], average: Double)
+      -> some View
+    {
+      VStack(alignment: .leading, spacing: 16) {
+        let layout = typeSize.isAccessibilitySize
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+          : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        layout {
+          metric(stats.totalWords, "Words", spoken: Self.count(stats.totalWords, "word"))
+          metric(stats.totalTakes, "Takes", spoken: Self.count(stats.totalTakes, "take"))
+          metric(streak, "Day streak", spoken: Self.count(streak, "day") + " in a row")
+        }
+        Divider()
+        Text(period == .allTime ? "Words per day since your oldest saved take" : "Words per day")
+          .font(.subheadline.weight(.medium))
+        Chart {
+          ForEach(days, id: \.day) { entry in
+            BarMark(x: .value("Day", entry.day, unit: .day), y: .value("Words", entry.words))
+              .foregroundStyle(barColor)
+              .cornerRadius(3)
+          }
+          if average > 0 {
+            RuleMark(y: .value("Average", average))
+              .foregroundStyle(.secondary)
+              .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+              .annotation(position: .top, alignment: .trailing) {
+                Text("Average").font(.caption2).foregroundStyle(.secondary)
+              }
+          }
+        }
+        .frame(height: 160)
+        .chartXAxis {
+          AxisMarks(values: .automatic(desiredCount: period == .week ? 7 : 5)) { _ in
+            AxisValueLabel(format: axisFormat)
+          }
+        }
+        .accessibilityLabel("Words per day")
+        .accessibilityValue("Average \(Int(average.rounded())) words a day")
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(20)
+      .background(.background.secondary, in: RoundedRectangle(cornerRadius: 25))
+    }
+
+    private func summary(stats: DictationStats, saved: Int, streak: Int, preset: String?)
+      -> String
+    {
+      var lines = ["Yapperly stats, \(period.title.lowercased())"]
+      if let wpm = stats.averageWPM { lines.append("\(wpm) words per minute") }
+      lines.append(Self.count(saved, "minute") + " saved")
+      lines.append(Self.count(stats.totalWords, "word") + " in " + Self.count(stats.totalTakes, "take"))
+      lines.append(Self.count(streak, "day") + " in a row")
+      if let preset { lines.append("Most used preset: \(preset)") }
+      return lines.joined(separator: "\n")
     }
   }
 
