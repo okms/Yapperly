@@ -581,8 +581,11 @@ struct Studio: View {
             .id("end")
         }
         .scrollIndicators(.hidden)
-        .onChange(of: preview) { reader.scrollTo("end", anchor: .bottom) }
+        .onChange(of: preview, initial: true) { reader.scrollTo("end", anchor: .bottom) }
       }
+      // Inside the screen's scroll view the height is open, so bound the ideal height. Otherwise
+      // long Live text would grow the stage past the screen and push the controls away.
+      .frame(minHeight: 72, idealHeight: 140, maxHeight: .infinity)
     } else if phase == .recording {
       Text(
         recorder.options.route.isLive
@@ -728,7 +731,7 @@ struct Studio: View {
         // iPad shows the same guidance inside its stage.
         Text(controls.status).font(.subheadline.weight(.semibold))
         Text(guidance).font(.caption).foregroundStyle(.secondary)
-          .multilineTextAlignment(.center).lineLimit(3)
+          .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
       }
       if phase == .idle && recorder.consent.next == .request {
         Button("Allow microphone for the keyboard", systemImage: "keyboard") {
