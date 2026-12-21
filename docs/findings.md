@@ -386,3 +386,11 @@ Documented provider interfaces for speech biasing, vocabulary hints and model-sp
 ## Build architecture · 2026-12-20
 
 Generic archives can include Intel slices by default. Set ARCHS to arm64 and verify each app and plug-in executable. Manual checks of older published releases still accept universal binaries containing arm64.
+
+## Mac recorder presentation
+
+Classic and Mini retain the stored Bottom panel and Bottom capsule values. Classic uses a fixed 62-point content area above a 30-point control row so the controls stay still when Live text arrives. Its entrance uses a slight horizontal overshoot over 175 ms and dismissal fades over 260 ms. Mini uses a 400 ms hover reveal. The glass surface and outer window have separate dimensions so the panel can keep its screen anchor while controls move.
+
+The floating meters use the most recent 256 samples of each 16 kHz mono frame to measure 64 frequency bins through 4 kHz. The meter subtracts the frame mean before windowing to reject microphone bias. Each bar covers a fixed frequency interval for a given width, with roughly three points or more per bar. Its height combines relative band strength and normalized microphone energy, with separate attack and release smoothing. Only the derived levels persist in the meter. Studio, meeting meters and the phone keyboard retain their historical displays.
+
+Mini keeps status messages separate from dictated text. Empty and cancelled takes detach before the idle update so a result message cannot flash during dismissal. Clipboard warnings remain distinct from the paste shortcut.

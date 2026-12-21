@@ -119,6 +119,23 @@ final class Recorder {
     @ObservationIgnored private var stateObservers: [UUID: @MainActor () -> Void] = [:]
     @ObservationIgnored private var waveformObservers: [UUID: @MainActor () -> Void] = [:]
     @ObservationIgnored var onStateChange: (@MainActor () -> Void)?
+    @ObservationIgnored private var speechObservers: [UUID: @MainActor (Frame) -> Void] = [:]
+
+    func addSpeechObserver(_ observer: @escaping @MainActor (Frame) -> Void) -> UUID {
+      let id = UUID()
+      speechObservers[id] = observer
+      return id
+    }
+
+    func removeSpeechObserver(_ id: UUID) {
+      speechObservers.removeValue(forKey: id)
+    }
+
+    private func updateSpeechMeter(_ frame: Frame) {
+      guard flow.phase == .recording else { return }
+      for observer in speechObservers.values { observer(frame) }
+    }
+
     @ObservationIgnored var onWaveform: (@MainActor () -> Void)?
 
     @discardableResult
@@ -1040,6 +1057,9 @@ final class Recorder {
           for try await frame in capture {
             try Task.checkCancellation()
             waterfall.markOnce(.firstFrame)
+            #if os(macOS)
+              updateSpeechMeter(frame)
+            #endif
             try await pump.enqueue(frame)
           }
         } else {
@@ -1047,6 +1067,9 @@ final class Recorder {
           for try await frame in capture {
             try Task.checkCancellation()
             waterfall.markOnce(.firstFrame)
+            #if os(macOS)
+              updateSpeechMeter(frame)
+            #endif
             let audio = collect(frame)
             if !audio.isEmpty, let encoder {
               Self.encodeQueue.async { encoder.append(audio) }
@@ -1557,6 +1580,11 @@ final class Recorder {
       cursorSwap = nil
       swappingCursor = false
     #endif
+    #if os(macOS)
+      let quietMini = destination != nil && MacAccess.panelStyle.isCompact
+        && MiniStatus.result(shortcutResult).isEmpty
+      if quietMini { CapturePanel.finish(immediately: true) }
+    #endif
     let cancelledID = flow.id
     flow.cancel()
     signalStartWaiters(for: cancelledID)
@@ -1578,7 +1606,7 @@ final class Recorder {
       if keyboard { Bridge.clear() }
       endBackground()
     #else
-      if destination != nil { CapturePanel.finish() }
+      if destination != nil && !quietMini { CapturePanel.finish() }
       destination = nil
       MacMemory.relievePressure()
     #endif

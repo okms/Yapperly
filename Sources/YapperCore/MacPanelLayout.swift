@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where the Mac dictation panel sits. Raw values double as stored values and Settings labels.
+/// Where the Mac dictation panel sits. Keep legacy raw values for saved preferences.
 public enum MacPanelStyle: String, Codable, CaseIterable, Sendable {
   case bottomPanel = "Bottom panel"
   case bottomCapsule = "Bottom capsule"
@@ -17,7 +17,15 @@ public enum MacPanelStyle: String, Codable, CaseIterable, Sendable {
     self = Self(rawValue: storedRawValue ?? "") ?? .defaultStyle
   }
 
-  public var anchorsAtTop: Bool { self == .notch || self == .topCenter }
+  public var displayName: String {
+    switch self {
+    case .bottomPanel: "Classic"
+    case .bottomCapsule: "Mini"
+    default: rawValue
+    }
+  }
+
+  public var anchorsAtTop: Bool { self == .bottomCapsule || self == .notch || self == .topCenter }
   public var isCompact: Bool { self == .bottomCapsule }
   public var isHidden: Bool { self == .none }
 
@@ -31,8 +39,8 @@ public enum MacPanelStyle: String, Codable, CaseIterable, Sendable {
 
   public var summary: String {
     switch self {
-    case .bottomPanel: "Floating glass panel near the bottom of the active display."
-    case .bottomCapsule: "Compact glass pill with an inline waveform near the bottom."
+    case .bottomPanel: "Centered recorder with a waveform or inline live text."
+    case .bottomCapsule: "Compact recorder below the menu bar. Hover for controls."
     case .notch: "Expands from the MacBook notch, or top center on external displays."
     case .topCenter: "Floating glass panel centered below the menu bar."
     case .none: "Menu bar indicator only; no floating dictation panel."
@@ -129,9 +137,9 @@ public enum MacPanelGeometry: Sendable {
       return min(max(240, metrics.screenFrame.width - 48), desired)
     }
     if style == .bottomCapsule {
-      return min(324, max(240, metrics.visibleFrame.width - 32))
+      return min(240, max(200, metrics.visibleFrame.width - 32))
     }
-    return min(388, max(260, metrics.visibleFrame.width - 32))
+    return min(style == .bottomPanel ? 429 : 388, max(260, metrics.visibleFrame.width - 32))
   }
 
   /// Room on each side of the hardware notch, so neither wing reaches the camera housing.
@@ -154,14 +162,16 @@ public enum MacPanelGeometry: Sendable {
       y = metrics.screenFrame.maxY - safeHeight
     } else if style.anchorsAtTop {
       x = visible.midX - width / 2
-      y = visible.maxY - safeHeight - 10
+      y = visible.maxY - safeHeight - (style.isCompact ? 2 : 10)
     } else {
       x = visible.midX - width / 2
-      y = visible.minY + (style == .bottomCapsule ? 20 : 24)
+      y = style == .bottomPanel ? visible.midY - safeHeight / 2 : visible.minY + 24
     }
     if style.anchorsAtTop {
       if visible.height >= safeHeight + edgeMargin {
         y = max(y, visible.minY + edgeMargin)
+      } else {
+        y = max(visible.minY, y)
       }
     } else {
       y = max(visible.minY, min(y, visible.maxY - safeHeight))
@@ -175,10 +185,12 @@ public enum MacPanelGeometry: Sendable {
     guard newHeight.isFinite, newHeight > 0 else { return current }
     let visible = metrics.visibleFrame
     let y: Double
-    if style.anchorsAtTop {
+    if style == .bottomPanel {
+      y = max(visible.minY, min(visible.maxY - newHeight, visible.midY - newHeight / 2))
+    } else if style.anchorsAtTop {
       let top =
         usesHardwareNotch(style: style, metrics: metrics) ? metrics.screenFrame.maxY : current.maxY
-      y = max(visible.minY + edgeMargin, top - newHeight)
+      y = max(visible.minY + (style.isCompact ? 0 : edgeMargin), top - newHeight)
     } else if current.y + newHeight > visible.maxY - edgeMargin {
       y = max(visible.minY, visible.maxY - edgeMargin - newHeight)
     } else {
