@@ -603,7 +603,10 @@ struct Studio: View {
   /// Cancel, one large record or finish control, and the translated finish when available.
   private var controlBar: some View {
     HStack(alignment: .center) {
-      Group {
+      // ZStacks, not Groups: an empty Group has no frame, which would pull the primary control
+      // off center whenever a side has nothing to show.
+      ZStack(alignment: .leading) {
+        Color.clear.frame(width: 0, height: 0)
         if controls.showsCancel {
           Button {
             requestCancel()
@@ -623,8 +626,8 @@ struct Studio: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       primaryButton
-
-      Group {
+      ZStack(alignment: .trailing) {
+        Color.clear.frame(width: 0, height: 0)
         if let title = controls.translateTitle, let target = translationTarget {
           Button {
             recorder.stop(translate: true, target: target)
