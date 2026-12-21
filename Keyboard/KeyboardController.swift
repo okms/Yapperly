@@ -1700,7 +1700,7 @@ import os
   }
 
   func clear() {
-    bars.reset()
     isHidden = true
+    bars.reset()
   }
 }

@@ -1,5 +1,6 @@
 #if os(iOS)
 import AVFoundation
+import Combine
 import UniformTypeIdentifiers
 import SwiftUI
 import YapperCore
@@ -242,6 +243,7 @@ struct Studio: View {
   @Environment(\.scenePhase) private var lifecycle
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.horizontalSizeClass) private var widthClass
+  @Environment(\.dynamicTypeSize) private var typeSize
   enum Tool: String, Identifiable {
     case history, writing, nearby, inputs
     var id: String { rawValue }
@@ -367,11 +369,17 @@ struct Studio: View {
 
   @ViewBuilder private var studio: some View {
     presentations(
-      Group {
-        if regular { padLayout } else { phoneLayout }
+      // Fills a portrait screen without scrolling, and scrolls when landscape, the software
+      // keyboard, notices or large text need more height than the screen has.
+      GeometryReader { proxy in
+        ScrollView {
+          Group {
+            if regular { padLayout } else { phoneLayout }
+          }
+          .padding(regular ? 24 : 16)
+          .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .top)
+        }
       }
-      .padding(regular ? 24 : 16)
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
       .background(canvas)
     )
     .task {
@@ -379,15 +387,22 @@ struct Studio: View {
       if Bridge.hasHandoffFile { _ = Bridge.read() }
       refreshMicrophoneName()
     }
-    .onChange(of: phase) { old, new in
-      if old == .idle && new != .idle {
+    .onChange(of: phase, initial: true) { _, new in
+      if new != .recording { confirmCancel = false }
+      if new == .idle {
+        translationTarget = nil
+      } else if translationTarget == nil {
+        // Also covers a take that started before this screen appeared, such as from Shortcuts.
         translationTarget = recorder.options.macTranslationTarget(
           hasKey: { account in Vault.cachedContains(account) ?? Vault.contains(account) })
-      } else if new == .idle {
-        translationTarget = nil
-        confirmCancel = false
       }
     }
+    .onChange(of: lifecycle) { _, state in
+      if state == .active { refreshMicrophoneName() }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+      .receive(on: RunLoop.main))
+    { _ in refreshMicrophoneName() }
   }
 
   /// iPhone: the stage takes the screen while a take runs, the transcript otherwise.
@@ -430,34 +445,39 @@ struct Studio: View {
   // MARK: Top bar
 
   private var topBar: some View {
-    HStack(spacing: 10) {
+    HStack(spacing: 8) {
       Button {
         tool = .inputs
       } label: {
-        Label(microphoneName, systemImage: "mic")
-          .lineLimit(1)
-          .font(.subheadline.weight(.medium))
-          .padding(.horizontal, 12).frame(height: 36)
-          .background(.quaternary, in: Capsule())
+        // iPhone shows the icon only, so the preset name keeps the room.
+        Group {
+          if regular && !typeSize.isAccessibilitySize {
+            Label(microphoneName, systemImage: "mic").lineLimit(1)
+              .padding(.horizontal, 14)
+          } else {
+            Image(systemName: "mic").frame(minWidth: 44)
+          }
+        }
+        .font(.subheadline.weight(.medium))
+        .frame(minHeight: 44)
+        .background(.quaternary, in: Capsule())
       }
       .buttonStyle(.plain)
       .accessibilityLabel("Microphones")
       .accessibilityValue(microphoneName)
-      .frame(maxWidth: regular ? 260 : 150, alignment: .leading)
-      Spacer(minLength: 4)
-      presetMenu
-      Spacer(minLength: 4)
+      .frame(maxWidth: regular ? 260 : nil, alignment: .leading)
+      presetMenu.frame(maxWidth: .infinity)
       Button {
         tool = .history
       } label: {
-        Image(systemName: "clock.arrow.circlepath").font(.title3).frame(width: 40, height: 40)
+        Image(systemName: "clock.arrow.circlepath").font(.title3).frame(width: 44, height: 44)
           .background(.quaternary, in: Circle())
       }
       .buttonStyle(.plain).accessibilityLabel("Open history")
       Button {
         configure = true
       } label: {
-        Image(systemName: "slider.horizontal.3").font(.title3).frame(width: 40, height: 40)
+        Image(systemName: "slider.horizontal.3").font(.title3).frame(width: 44, height: 44)
           .background(.quaternary, in: Circle())
       }
       .buttonStyle(.plain).accessibilityLabel("Settings")
@@ -493,12 +513,13 @@ struct Studio: View {
         Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(.secondary)
       }
       .font(.subheadline.weight(.semibold))
-      .padding(.horizontal, 14).frame(height: 36)
+      .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
       .background(.quaternary, in: Capsule())
     }
     .buttonStyle(.plain)
     .accessibilityLabel("Writing preset")
-    .accessibilityValue(activePreset?.name ?? "Provider settings")
+    .accessibilityValue(
+      activePreset.map { $0.name.isEmpty ? "Unnamed" : $0.name } ?? "Provider settings")
   }
 
   // MARK: Stage
@@ -555,13 +576,13 @@ struct Studio: View {
             .font(.system(regular ? .title2 : .title3, design: .rounded).weight(.medium))
             .opacity(phase == .translating ? 0.55 : 1)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("Live transcript")
+            .accessibilityValue(preview)
             .id("end")
         }
         .scrollIndicators(.hidden)
         .onChange(of: preview) { reader.scrollTo("end", anchor: .bottom) }
       }
-      .accessibilityLabel("Live transcript")
-      .accessibilityValue(preview)
     } else if phase == .recording {
       Text(
         recorder.options.route.isLive
@@ -581,9 +602,12 @@ struct Studio: View {
     HStack(alignment: .center) {
       Group {
         if controls.showsCancel {
-          Button("Cancel") { requestCancel() }
-            .font(.body.weight(.medium))
-            .foregroundStyle(.secondary)
+          Button {
+            requestCancel()
+          } label: {
+            Text("Cancel").font(.body.weight(.medium)).foregroundStyle(.secondary)
+              .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }
         } else if !recorder.busy {
           Button {
             recorder.showingExtras = true
@@ -594,10 +618,9 @@ struct Studio: View {
           .keyboardShortcut("d", modifiers: [.command, .shift])
         }
       }
-      .frame(width: 96, alignment: .leading)
-      Spacer()
+      .frame(maxWidth: .infinity, alignment: .leading)
       primaryButton
-      Spacer()
+
       Group {
         if let title = controls.translateTitle, let target = translationTarget {
           Button {
@@ -605,7 +628,7 @@ struct Studio: View {
           } label: {
             Label(target.shortCode, systemImage: "globe")
               .font(.subheadline.weight(.semibold))
-              .padding(.horizontal, 12).frame(height: 36)
+              .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 44)
               .background(.quaternary, in: Capsule())
           }
           .accessibilityLabel(title)
@@ -613,7 +636,7 @@ struct Studio: View {
           toolsMenu
         }
       }
-      .frame(width: 96, alignment: .trailing)
+      .frame(maxWidth: .infinity, alignment: .trailing)
     }
     .buttonStyle(.plain)
     .confirmationDialog(

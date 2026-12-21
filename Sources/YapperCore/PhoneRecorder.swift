@@ -60,7 +60,9 @@ public enum SpeechBarDensity {
   public static let maximum = 96
 
   public static func count(width: Double, pitch: Double = 4) -> Int {
-    guard width.isFinite, width > 0, pitch > 0 else { return minimum }
-    return min(maximum, max(minimum, Int(width / pitch)))
+    guard width.isFinite, width > 0, pitch.isFinite, pitch > 0 else { return minimum }
+    let ratio = width / pitch
+    guard ratio.isFinite else { return maximum }
+    return Int(min(Double(maximum), max(Double(minimum), ratio)))
   }
 }

@@ -63,7 +63,10 @@ struct MicrophoneWaveform: View {
     func reset() {
       history.reset()
       envelope = RecorderEnvelope(pcm: Data())
-      retarget()
+      targets = Array(repeating: 0, count: barCount)
+      smoother = WaveformSmoother(count: barCount)
+      stopLink()
+      setNeedsDisplay()
     }
 
     override func layoutSubviews() {
@@ -98,8 +101,14 @@ struct MicrophoneWaveform: View {
       animate()
     }
 
+    /// A link runs only while the bars can be seen and may move.
+    private var canAnimate: Bool {
+      window != nil && !isHidden && superview?.isHidden != true
+        && !UIAccessibility.isReduceMotionEnabled
+    }
+
     private func animate() {
-      if UIAccessibility.isReduceMotionEnabled || window == nil {
+      if !canAnimate {
         // Jump straight to the target so a hidden or reduced-motion meter never runs a link.
         _ = smoother.step(toward: targets, attack: 1, release: 1)
         stopLink()
@@ -117,6 +126,12 @@ struct MicrophoneWaveform: View {
     }
 
     @objc private func tick() {
+      guard canAnimate else {
+        _ = smoother.step(toward: targets, attack: 1, release: 1)
+        stopLink()
+        setNeedsDisplay()
+        return
+      }
       _ = smoother.step(toward: targets)
       setNeedsDisplay()
       if smoother.isSettled(against: targets) { stopLink() }

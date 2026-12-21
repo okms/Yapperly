@@ -79,5 +79,10 @@ import YapperCore
     #expect(SpeechBarDensity.count(width: 200) == 50)
     #expect(SpeechBarDensity.count(width: 2000) == SpeechBarDensity.maximum)
     #expect(SpeechBarDensity.count(width: 200, pitch: 5) == 40)
+    #expect(SpeechBarDensity.count(width: -10) == SpeechBarDensity.minimum)
+    #expect(SpeechBarDensity.count(width: .infinity) == SpeechBarDensity.minimum)
+    #expect(SpeechBarDensity.count(width: 200, pitch: .infinity) == SpeechBarDensity.minimum)
+    #expect(SpeechBarDensity.count(width: 200, pitch: 0) == SpeechBarDensity.minimum)
+    #expect(SpeechBarDensity.count(width: 1e300, pitch: 1e-300) == SpeechBarDensity.maximum)
   }
 }
