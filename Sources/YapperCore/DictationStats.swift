@@ -152,6 +152,50 @@ public struct DictationStats: Sendable, Equatable {
     }
   }
 
+  /// Words per day across the days the period covers: the calendar week, every day of the
+  /// calendar month, or the oldest take's day through today. Oldest first, zero where empty.
+  public static func dailyWords(
+    from takes: [Take], period: StatsPeriod, now: Date, calendar: Calendar
+  ) -> [DailyWords] {
+    let today = calendar.startOfDay(for: now)
+    let first: Date
+    let end: Date
+    switch period {
+    case .week, .month:
+      let unit: Calendar.Component = period == .week ? .weekOfYear : .month
+      guard let interval = calendar.dateInterval(of: unit, for: now) else { return [] }
+      first = calendar.startOfDay(for: interval.start)
+      end = interval.end
+    case .allTime:
+      first = takes.map { calendar.startOfDay(for: $0.date) }.filter { $0 <= today }.min() ?? today
+      end = calendar.date(byAdding: .day, value: 1, to: today) ?? today
+    }
+    var totals: [Date: Int] = [:]
+    for take in takes where period.includes(take.date, now: now, calendar: calendar) {
+      totals[calendar.startOfDay(for: take.date), default: 0] += take.wordCount
+    }
+    var days: [DailyWords] = []
+    var day = first
+    // Step by calendar day, so a daylight-saving change never repeats or skips a day.
+    while day < end {
+      days.append(DailyWords(day: day, words: totals[day] ?? 0))
+      guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+      day = calendar.startOfDay(for: next)
+    }
+    return days
+  }
+
+  /// Average words per day over the days that have begun, so future days in the current week
+  /// or month do not pull the average down.
+  public static func averageDailyWords(_ days: [DailyWords], now: Date, calendar: Calendar)
+    -> Double
+  {
+    let today = calendar.startOfDay(for: now)
+    let elapsed = days.filter { $0.day <= today }
+    guard !elapsed.isEmpty else { return 0 }
+    return Double(elapsed.reduce(0) { $0 + $1.words }) / Double(elapsed.count)
+  }
+
   public static func mostUsedPreset(from takes: [Take]) -> String? {
     var counts: [String: Int] = [:]
     var latest: [String: Date] = [:]
