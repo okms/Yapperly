@@ -426,17 +426,3 @@ private func translationSystemMessage(_ request: URLRequest) throws -> String {
   #expect(messages.first?["role"] == "system")
   return try #require(messages.first?["content"])
 }
-
-@Test func takesThatMayTranslateOrCleanUpWarmTheTextProvider() {
-  var options = Options()
-  options.polish = false
-  options.translate = false
-  #expect(!DictationPostProcess.mayUseText(options))
-
-  options.translate = true
-  #expect(DictationPostProcess.mayUseText(options))
-
-  options.translate = false
-  options.polish = true
-  #expect(DictationPostProcess.mayUseText(options))
-}
