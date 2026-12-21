@@ -109,3 +109,5 @@ At launch and hourly while running, the Mac app checks GitHub Releases. The stat
 ### Release numbering
 
 Public Mac releases default to the next minor with patch zero. Hotfixes can increment patch instead. Major changes require manual preparation. A draft version PR advances the shared marketing version and build base once. Ordinary TestFlight uploads continue adding the workflow run number to that base.
+
+On iOS 26+, saving or loading local speech settings automatically prepares Apple Speech for the first dictation language (device locale on Auto). Keyboard settings offer a manual retry. Direct dictation starts capture immediately and checks installed assets at transcription.

@@ -4,9 +4,10 @@ import YapperCore
 
 @available(iOS 26.0, *)
 enum KeyboardSpeech {
-  // Only the setup action in the containing app requests a download.
+  // Only the containing app requests a download.
   static func prepare(locale: Locale) async throws {
     let module = try await select(locale: locale, allowMissing: true)
+    try Task.checkCancellation()
     if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
       try await request.downloadAndInstall()
     }

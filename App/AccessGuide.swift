@@ -353,13 +353,13 @@ enum AccessGuide {
         let name =
           Locale.current.localizedString(forIdentifier: locale.identifier) ?? "your device language"
         Text(
-          "Prepare Apple speech for \(name). This may download a speech model. "
+          "Yapperly automatically prepares Apple speech for \(name) when you save. This may download a speech model. "
             + (inSettings
               ? "Uses the language chosen under Dictation."
               : "Change the language under Dictation in Yapperly Settings.")
         )
         .font(.footnote).foregroundStyle(.secondary)
-        Button(preparing ? "Preparing…" : "Prepare keyboard dictation") {
+        Button(preparing ? "Preparing…" : "Retry keyboard preparation") {
           let chosen = locale
           preparing = true
           message = ""

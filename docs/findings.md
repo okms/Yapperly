@@ -429,3 +429,7 @@ The main screen follows the publicly documented recorder pattern of other dictat
 ## iOS stats · 2026-12-21
 
 - iOS **Stats** are computed only from local History stored on the device and are never uploaded.
+
+## Local keyboard startup
+
+Manual preparation did not prevent a reported return from the keyboard with Pianissimo Norwegian. The keyboard checked Apple Speech before opening the microphone and again after recording. The app now prepares assets independently of profile publication, including on upgrades with cached profiles. The keyboard retains the second check. Whether the first check caused an extension exit remains unconfirmed on hardware.

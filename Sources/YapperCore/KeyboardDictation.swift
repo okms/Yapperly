@@ -166,7 +166,7 @@ public enum KeyboardNotice: String, LocalizedError, Sendable {
     case .transcribing: "Last step — transcribing audio."
     case .translating: "Last step — translating the text."
     case .unsupportedLanguage: "Apple dictation is unavailable for this language. Choose another in Yapperly."
-    case .missingLanguage: "In Yapperly Settings, tap Prepare keyboard dictation."
+    case .missingLanguage: "Open Yapperly to finish preparing keyboard dictation."
     case .permission: "Open Yapperly and allow microphone access, then retry."
     case .unsupported: "iOS did not expose a microphone to the keyboard."
     case .ended: "iOS ended microphone capture. Tap to retry."

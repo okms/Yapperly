@@ -250,6 +250,8 @@ final class Recorder {
   private var transcriptTranslationID = UUID()
   #if os(iOS)
     var activity: String?
+    private var keyboardLocale: Locale?
+    @ObservationIgnored private var preparationTask: Task<Void, Never>?
     private var publishedSignature: KeyboardSignature?
     @ObservationIgnored private var publishTask: Task<Void, Never>?
     @ObservationIgnored private var handoffObserver: Bridge.HandoffObserver?
@@ -433,6 +435,23 @@ final class Recorder {
 
     @available(iOS 26.0, *)
     private func syncKeyboardProfiles(hasKey: Bool) {
+      // Existing installations can already have a published profile but no speech assets.
+      let locale = options.keyboardPreparationLocale
+      if keyboardLocale != locale {
+        preparationTask?.cancel()
+        keyboardLocale = locale
+        if let locale {
+          preparationTask = Task { [weak self] in
+            do {
+              try await KeyboardSpeech.prepare(locale: locale)
+            } catch {
+              guard !Task.isCancelled, let self, self.keyboardLocale == locale else { return }
+              self.keyboardLocale = nil
+              self.notice = "Keyboard dictation: " + error.localizedDescription
+            }
+          }
+        }
+      }
       if !hasKey {
         publishTask?.cancel()
         publishTask = nil
