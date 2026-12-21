@@ -1659,7 +1659,7 @@ struct CursorContextInfoSheet: View {
           ForEach(CursorContextInfo.providerRows.filter { $0.id != "cleanup" }) { row in
             VStack(alignment: .leading, spacing: 4) {
               HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(row.provider)
+                Text(row.id == "apple" ? Route.apple.label : row.provider)
                   .font(.subheadline.weight(.semibold))
                 Spacer(minLength: 4)
                 Text(row.support)
