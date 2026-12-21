@@ -21,12 +21,27 @@ enum KeyboardSpeech {
     try await check(locale: locale)
   }
 
+  static func checkForCapture(locale: Locale) async throws {
+    try await KeyboardSpeechAssets.ensureReady {
+      try await check(locale: locale)
+    } reserve: {
+      // Only the containing app requests downloads. Reserve the existing assets for this process.
+      do {
+        let module = try await select(locale: locale, allowMissing: true)
+        guard let language = module.selectedLocales.first else { throw KeyboardNotice.missingLanguage }
+        _ = try await AssetInventory.reserve(locale: language)
+      } catch {
+        throw KeyboardNotice.missingLanguage
+      }
+    }
+  }
+
   static func check(locale: Locale) async throws {
     _ = try await select(locale: locale, allowMissing: false)
   }
 
-  private static func select(locale: Locale, allowMissing: Bool) async throws -> any SpeechModule {
-    var preferred: (any SpeechModule)?
+  private static func select(locale: Locale, allowMissing: Bool) async throws -> any LocaleDependentSpeechModule {
+    var preferred: (any LocaleDependentSpeechModule)?
     if SpeechTranscriber.isAvailable,
       let language = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
       let module = SpeechTranscriber(locale: language, preset: .transcription)

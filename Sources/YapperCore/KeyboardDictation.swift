@@ -476,3 +476,19 @@ public enum KeyboardWarmup {
     Client.textPreconnectURL(translator.options)
   }
 }
+
+public enum KeyboardSpeechAssets {
+  /// The app and its extension can have separate reservations for the same installed model.
+  public static func ensureReady(
+    check: () async throws -> Void, reserve: () async throws -> Void
+  ) async throws {
+    do {
+      try await check()
+    } catch KeyboardNotice.missingLanguage {
+      try Task.checkCancellation()
+      try await reserve()
+      try Task.checkCancellation()
+      try await check()
+    }
+  }
+}
