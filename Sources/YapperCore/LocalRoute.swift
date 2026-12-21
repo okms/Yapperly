@@ -47,6 +47,12 @@ extension Options {
   /// app uses a downloaded model.
   public var keyboardUsesAppleSpeechInstead: Bool { localModel != nil }
 
+  /// The keyboard uses Apple Speech for every local model, including downloaded ones.
+  public var keyboardPreparationLocale: Locale? {
+    guard route.isLocal else { return nil }
+    return languageChoices.first.map { Locale(identifier: $0) } ?? .current
+  }
+
   /// These settings as the keyboard runs them.
   var forKeyboard: Options {
     guard keyboardUsesAppleSpeechInstead else { return self }

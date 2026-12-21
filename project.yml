@@ -197,6 +197,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         SharedGroup: $(SHARED_GROUP)
         NSMicrophoneUsageDescription: Tap Dictate to record your voice for transcription by your selected provider.
+        NSSpeechRecognitionUsageDescription: Yapperly uses Apple Speech for on-device keyboard dictation.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardController

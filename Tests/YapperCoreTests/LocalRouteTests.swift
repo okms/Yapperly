@@ -187,3 +187,16 @@ import Testing
   // Nothing the model covers: the first language stands.
   #expect(options.modelLanguage(device: ["en-US", "de-DE"]) == "en-US")
 }
+
+@Test func keyboardPreparationFollowsLocalSpeechOnly() {
+  var options = Options()
+  options.route = .apple
+  options.model = "klang-pianissimo-no"
+  options.languageChoices = ["nb-NO"]
+  #expect(options.keyboardPreparationLocale == Locale(identifier: "nb-NO"))
+  options.model = LocalModels.appleSpeech
+  options.languageChoices = []
+  #expect(options.keyboardPreparationLocale == Locale.current)
+  options.route = .batch
+  #expect(options.keyboardPreparationLocale == nil)
+}
