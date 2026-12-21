@@ -387,7 +387,7 @@ Documented provider interfaces for speech biasing, vocabulary hints and model-sp
 
 Generic archives can include Intel slices by default. Set ARCHS to arm64 and verify each app and plug-in executable. Manual checks of older published releases still accept universal binaries containing arm64.
 
-### Mac recorder presentation
+## Mac recorder presentation
 
 Classic and Mini retain the stored Bottom panel and Bottom capsule values. Classic uses a fixed 62-point content area above a 30-point control row so the controls stay still when Live text arrives. Its entrance uses a slight horizontal overshoot over 175 ms and dismissal fades over 260 ms. Mini uses a 400 ms hover reveal. The glass surface and outer window have separate dimensions so the panel can keep its screen anchor while controls move.
 
