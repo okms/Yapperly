@@ -4,7 +4,12 @@ import YapperCore
 
 @Suite struct MacPanelLayoutTests {
   @Test func capsuleOffersTranslationWithoutHover() {
+    for panel in [MacPanelStyle.bottomPanel, .notch, .topCenter] {
+      #expect(panel.showsRecordingControls(hovered: false, confirmingCancel: false, offersTranslation: false))
+      #expect(!panel.showsRecordingControls(hovered: false, confirmingCancel: true, offersTranslation: true))
+    }
     let style = MacPanelStyle.bottomCapsule
+    #expect(!style.showsRecordingControls(hovered: false, confirmingCancel: true, offersTranslation: true))
     #expect(!style.showsRecordingControls(hovered: true, confirmingCancel: true, offersTranslation: true))
     #expect(style.showsRecordingControls(hovered: false, confirmingCancel: false, offersTranslation: true))
     #expect(!style.showsRecordingControls(hovered: false, confirmingCancel: false, offersTranslation: false))

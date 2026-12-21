@@ -1996,12 +1996,13 @@
       hoverCollapseTask?.cancel()
       hoverCollapseTask = nil
       guard !isHovered else { return }
+      let hiddenControls = capsuleControlRow?.arrangedSubviews.filter { $0.isHidden } ?? []
       isHovered = true
       refresh()
       guard layoutKind == .capsule, let row = capsuleControlRow,
         !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
       layoutSubtreeIfNeeded()
-      for control in row.arrangedSubviews where !control.isHidden &&
+      for control in hiddenControls where !control.isHidden &&
         (control is MacClickButton || control === keycapContainer) {
         control.wantsLayer = true
         let offset = control.frame.midX - row.bounds.midX
