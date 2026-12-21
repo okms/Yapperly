@@ -1282,6 +1282,7 @@ import YapperCore
       let id = try take.start(document: textDocumentProxy.documentIdentifier,
         fullAccess: hasFullAccess, hostBusy: Bridge.read() != nil, streaming: selected.options.route.isLive)
       provider = selected
+      if !selected.requiresSpeechAssets { Self.warm(selected, presetID: activePresetID) }
       if selected.options.cursorContext, textDocumentProxy.isSecureTextEntry != true,
         !Self.holdsSensitiveText(textDocumentProxy.textContentType ?? nil)
       {
@@ -1312,6 +1313,16 @@ import YapperCore
         startCapture(id: id)
       }
     } catch { reset(error as? KeyboardNotice ?? .destination) }
+  }
+
+  /// Opens the connections this take will use after the user stops, while they speak. The
+  /// requests carry no key or audio, and the Keychain reads stay off the tap.
+  private nonisolated static func warm(_ provider: KeyboardProvider, presetID: UUID?) {
+    Task.detached(priority: .utility) {
+      let urls = KeyboardWarmup.urls(
+        provider: provider, cleaner: Bridge.keyboardCleaner(), presetID: presetID)
+      for url in urls { Client.preconnect(to: url) }
+    }
   }
 
   private static func locale(_ provider: KeyboardProvider) -> Locale {
@@ -1359,6 +1370,16 @@ import YapperCore
     meter.clear()
     stopCapture?()
     stopCapture = nil
+    if translate {
+      // Translation follows transcription, so its connection opens while the words are fetched.
+      Task.detached(priority: .utility) {
+        if let translator = try? Bridge.keyboardTranslator(),
+          let url = KeyboardWarmup.url(for: translator)
+        {
+          Client.preconnect(to: url)
+        }
+      }
+    }
     do {
       let pcm = try take.finish(id: id, translate: translate)
       if let liveInput {

@@ -443,3 +443,32 @@ public struct KeyboardProvider: Codable, Sendable, Equatable {
     }
   }
 }
+
+/// The hosts a keyboard take will call after the user stops, for credential-free preconnects
+/// while they speak. A Live take opens its socket at the tap and an on-device take sends nothing,
+/// so only a batch speech host is listed. Cleanup and translation hosts follow, each host once.
+public enum KeyboardWarmup {
+  public static func urls(
+    provider: KeyboardProvider, cleaner: KeyboardCleaner?, translator: KeyboardTranslator? = nil,
+    presetID: UUID?
+  ) -> [URL] {
+    var urls: [URL] = []
+    func add(_ url: URL?) {
+      guard let url, !urls.contains(where: { $0.host() == url.host() && $0.port == url.port })
+      else { return }
+      urls.append(url)
+    }
+    let route = provider.options.route
+    if !route.isLive && !route.isLocal { add(Client.speechPreconnectURL(provider.options)) }
+    if let cleaner, !cleaner.skipsCleanup(for: presetID) {
+      add(Client.textPreconnectURL(cleaner.options))
+    }
+    if let translator { add(url(for: translator)) }
+    return urls
+  }
+
+  /// The translation host alone, for a take whose user asks for translation as they stop.
+  public static func url(for translator: KeyboardTranslator) -> URL? {
+    Client.textPreconnectURL(translator.options)
+  }
+}
