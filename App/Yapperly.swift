@@ -219,7 +219,7 @@ struct YapperlyApp: App {
 extension Route {
   var label: String {
     switch self {
-    case .apple: return "Apple on-device"
+    case .apple: return provider
     case .live: return "Gemini Live"
     case .batch: return "Gemini batch"
     case .compatible: return "Custom · batch"
