@@ -11,7 +11,16 @@ public enum StatsPeriod: String, CaseIterable, Sendable {
     }
   }
 
+  /// The first instant after today. Takes dated later, such as after a clock change, count in
+  /// no period, so totals, chart and average always agree.
+  static func endOfToday(_ now: Date, calendar: Calendar) -> Date {
+    let today = calendar.startOfDay(for: now)
+    guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) else { return now }
+    return calendar.startOfDay(for: tomorrow)
+  }
+
   public func includes(_ date: Date, now: Date, calendar: Calendar) -> Bool {
+    guard date < Self.endOfToday(now, calendar: calendar) else { return false }
     switch self {
     case .allTime:
       return true
@@ -132,28 +141,12 @@ public struct DictationStats: Sendable, Equatable {
       from: filtered, baselineTypingWPM: baselineTypingWPM, now: now, calendar: calendar)
   }
 
-  public static func dailyWords(
-    from takes: [Take],
-    days: Int,
-    now: Date,
-    calendar: Calendar
-  ) -> [DailyWords] {
-    guard days > 0 else { return [] }
-    let today = calendar.startOfDay(for: now)
-    var totals: [Date: Int] = [:]
-    for take in takes {
-      let day = calendar.startOfDay(for: take.date)
-      totals[day, default: 0] += take.wordCount
-    }
-    return (0..<days).reversed().map { offset in
-      let raw = calendar.date(byAdding: .day, value: -offset, to: today) ?? today
-      let day = calendar.startOfDay(for: raw)
-      return DailyWords(day: day, words: totals[day] ?? 0)
-    }
-  }
+  /// Days an all-time chart covers at most, ending today.
+  public static let allTimeChartDays = 30
 
   /// Words per day across the days the period covers: the calendar week, every day of the
-  /// calendar month, or the oldest take's day through today. Oldest first, zero where empty.
+  /// calendar month, or for all time the last 30 days from the oldest take's day at the
+  /// earliest. Oldest first, zero where empty.
   public static func dailyWords(
     from takes: [Take], period: StatsPeriod, now: Date, calendar: Calendar
   ) -> [DailyWords] {
@@ -167,8 +160,11 @@ public struct DictationStats: Sendable, Equatable {
       first = calendar.startOfDay(for: interval.start)
       end = interval.end
     case .allTime:
-      first = takes.map { calendar.startOfDay(for: $0.date) }.filter { $0 <= today }.min() ?? today
-      end = calendar.date(byAdding: .day, value: 1, to: today) ?? today
+      let window = calendar.date(byAdding: .day, value: 1 - allTimeChartDays, to: today)
+        .map { calendar.startOfDay(for: $0) } ?? today
+      let oldest = takes.map { calendar.startOfDay(for: $0.date) }.filter { $0 <= today }.min()
+      first = max(window, oldest ?? today)
+      end = StatsPeriod.endOfToday(now, calendar: calendar)
     }
     var totals: [Date: Int] = [:]
     for take in takes where period.includes(take.date, now: now, calendar: calendar) {
