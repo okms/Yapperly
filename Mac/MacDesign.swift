@@ -596,14 +596,33 @@
     private var smoother = WaveformSmoother()
     nonisolated(unsafe) private var link: CADisplayLink?
 
-    var spectrumBarCount: Int?
+    var spectrumBarCount: Int? {
+      didSet { sizeSpectrum() }
+    }
+
+    override func layout() {
+      super.layout()
+      sizeSpectrum()
+    }
+
+    private func sizeSpectrum() {
+      guard let maximum = spectrumBarCount else { return }
+      let count = bounds.width > 0 ? min(maximum, max(1, Int(bounds.width / 3))) : maximum
+      guard targets.count != count else { return }
+      targets = speechEnvelope.bars(level: history.bars.last ?? 0, count: count)
+      smoother = WaveformSmoother(count: count)
+      if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+        !smoother.isSettled(against: targets) { startLinkIfNeeded() }
+      needsDisplay = true
+    }
+
     var speechEnvelope = RecorderEnvelope(pcm: Data())
     private var targets = MicrophoneHistory().bars
 
     var history = MicrophoneHistory() {
       didSet {
-        if let spectrumBarCount {
-          targets = speechEnvelope.bars(level: history.bars.last ?? 0, count: spectrumBarCount)
+        if spectrumBarCount != nil {
+          targets = speechEnvelope.bars(level: history.bars.last ?? 0, count: targets.count)
         } else {
           targets = history.bars
         }

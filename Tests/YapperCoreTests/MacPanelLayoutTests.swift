@@ -544,7 +544,7 @@ import YapperCore
   }
   let low = RecorderEnvelope(pcm: tone(375))
   let high = RecorderEnvelope(pcm: tone(2000))
-  for count in [28, 48, 96] {
+  for count in [14, 16, 28, 96] {
     let a = low.bars(level: 0.8, count: count)
     let b = high.bars(level: 0.8, count: count)
     #expect(a.count == count)
@@ -554,5 +554,14 @@ import YapperCore
     #expect(a.allSatisfy { $0.isFinite && (0...0.8).contains($0) })
     #expect(low.bars(level: 0, count: count).allSatisfy { $0 == 0 })
     #expect(RecorderEnvelope(pcm: Data(count: 1024)).bars(level: 1, count: count).allSatisfy { $0 == 0 })
+  }
+}
+
+@Test func spectrumRejectsConstantOffsetAndInvalidLevels() {
+  for size in [0, 1, 3, 17, 256, 513, 1024] {
+    let meter = RecorderEnvelope(pcm: Data(repeating: 7, count: size))
+    for level in [Float(1), .infinity, .nan] {
+      #expect(meter.bars(level: level, count: 14).allSatisfy { $0 == 0 })
+    }
   }
 }

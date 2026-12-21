@@ -2884,7 +2884,7 @@
     // MARK: C. Hardware notch
 
     private func setupNotchLayout() {
-      waveform.spectrumBarCount = 48
+      waveform.spectrumBarCount = 16
       stack.spacing = 6
       let wingWidth = CGFloat(
         MacPanelGeometry.wingWidth(
@@ -2924,7 +2924,11 @@
       rightWing.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 0)
       rightWing.addArrangedSubview(flexSpacer)
       rightWing.addArrangedSubview(waveform)
-      if let translateButton { rightWing.addArrangedSubview(translateButton) }
+      let preferredWidth = waveform.widthAnchor.constraint(equalToConstant: 96)
+      preferredWidth.priority = .defaultHigh
+      preferredWidth.isActive = true
+      // Leave the meter its own space beside Stop and Cancel, even with translation enabled.
+      if let translateButton { leftWing.addArrangedSubview(translateButton) }
       if let finishButton, let cancelButton {
         rightWing.addArrangedSubview(finishButton)
         rightWing.addArrangedSubview(cancelButton)

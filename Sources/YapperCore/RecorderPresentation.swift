@@ -84,12 +84,18 @@ public struct RecorderEnvelope: Sendable {
   public init(pcm: Data) {
     let size = min(Self.length, pcm.count / 2)
     guard size >= 2 else { levels = []; return }
-    let samples: [Double] = pcm.withUnsafeBytes { bytes in
+    var samples: [Double] = pcm.withUnsafeBytes { bytes in
       (0..<size).map { i in
         let offset = (pcm.count / 2 - size + i) * 2
         let value = bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self)
-        return Double(Int16(littleEndian: value)) * Self.window[i + (Self.length - size) / 2]
+        return Double(Int16(littleEndian: value))
       }
+    }
+    // Remove microphone bias before the taper can spread it into the lowest bin.
+    let mean = samples.reduce(0, +) / Double(size)
+    for i in samples.indices {
+      let windowIndex = i * (Self.length - 1) / (size - 1)
+      samples[i] = (samples[i] - mean) * Self.window[windowIndex]
     }
     // Goertzel recurrence. Compress the dynamic range so softer harmonics remain visible.
     let energy = Self.coefficients.map { coefficient in
