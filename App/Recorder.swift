@@ -118,26 +118,29 @@ final class Recorder {
     return .milliseconds(ms)
   }
 
+  /// Speech meters on every platform receive captured frames directly, outside observation,
+  /// so a meter redraws without invalidating the views around it.
+  @ObservationIgnored private var speechObservers: [UUID: @MainActor (Frame) -> Void] = [:]
+
+  func addSpeechObserver(_ observer: @escaping @MainActor (Frame) -> Void) -> UUID {
+    let id = UUID()
+    speechObservers[id] = observer
+    return id
+  }
+
+  func removeSpeechObserver(_ id: UUID) {
+    speechObservers.removeValue(forKey: id)
+  }
+
+  private func updateSpeechMeter(_ frame: Frame) {
+    guard flow.phase == .recording, !speechObservers.isEmpty else { return }
+    for observer in speechObservers.values { observer(frame) }
+  }
+
   #if os(macOS)
     @ObservationIgnored private var stateObservers: [UUID: @MainActor () -> Void] = [:]
     @ObservationIgnored private var waveformObservers: [UUID: @MainActor () -> Void] = [:]
     @ObservationIgnored var onStateChange: (@MainActor () -> Void)?
-    @ObservationIgnored private var speechObservers: [UUID: @MainActor (Frame) -> Void] = [:]
-
-    func addSpeechObserver(_ observer: @escaping @MainActor (Frame) -> Void) -> UUID {
-      let id = UUID()
-      speechObservers[id] = observer
-      return id
-    }
-
-    func removeSpeechObserver(_ id: UUID) {
-      speechObservers.removeValue(forKey: id)
-    }
-
-    private func updateSpeechMeter(_ frame: Frame) {
-      guard flow.phase == .recording else { return }
-      for observer in speechObservers.values { observer(frame) }
-    }
 
     @ObservationIgnored var onWaveform: (@MainActor () -> Void)?
 
@@ -1056,18 +1059,14 @@ final class Recorder {
       if let capture {
         // Frames are read off the main actor: the pump reads a Live take's on its own actor.
         // Main-actor work per frame is only what observers need, handed over without waiting.
-        #if os(macOS)
-          let speechRelay = MainActorRelay<Frame> { [weak self] frames in
-            guard let self, self.flow.id == id else { return }
-            for frame in frames { self.updateSpeechMeter(frame) }
-          }
-          let onFrame: @Sendable (Frame) -> Void = { frame in
-            waterfall.markOnce(.firstFrame)
-            speechRelay.push(frame)
-          }
-        #else
-          let onFrame: @Sendable (Frame) -> Void = { _ in waterfall.markOnce(.firstFrame) }
-        #endif
+        let speechRelay = MainActorRelay<Frame> { [weak self] frames in
+          guard let self, self.flow.id == id else { return }
+          for frame in frames { self.updateSpeechMeter(frame) }
+        }
+        let onFrame: @Sendable (Frame) -> Void = { frame in
+          waterfall.markOnce(.firstFrame)
+          speechRelay.push(frame)
+        }
         if let pump = activePump {
           try await pump.consume(capture, onFrame: onFrame)
         } else {
