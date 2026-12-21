@@ -980,12 +980,8 @@ final class Recorder {
             streamingEncoder = StreamingM4AEncoder()
           }
         }
-        #if os(macOS)
-          let shouldPreconnectText = config.polish || config.translate
-        #else
-          let shouldPreconnectText = config.polish
-        #endif
-        if shouldPreconnectText, let editorKey = try? prefetchedEditorKey?.get(), !editorKey.isEmpty {
+        // iPhone and iPad can also translate on finish, so warm the text host for either.
+        if DictationPostProcess.mayUseText(config), let editorKey = try? prefetchedEditorKey?.get(), !editorKey.isEmpty {
           Client.preconnectText(config)
         }
 

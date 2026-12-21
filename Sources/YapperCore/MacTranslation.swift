@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a finished Mac dictation sends to the text provider before it is delivered.
+/// What a finished dictation sends to the text provider before it is delivered.
 public enum DictationPostProcess: Sendable, Equatable {
   case none
   case polish
@@ -14,6 +14,12 @@ public enum DictationPostProcess: Sendable, Equatable {
     }
     if options.polish { return .polish }
     return .none
+  }
+
+  /// Whether a take may send its words to the text provider when it finishes,
+  /// so recording can warm that connection while the user speaks.
+  public static func mayUseText(_ options: Options) -> Bool {
+    options.polish || options.translate
   }
 }
 
