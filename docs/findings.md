@@ -383,6 +383,10 @@ Documented provider interfaces for speech biasing, vocabulary hints and model-sp
 - **Incremental live cleanup (`IncrementalCleanup`, `LiveIncrementalCleaner`):** During polished Live takes without cursor/app context or selected-text commands, completed sentence chunks (`>= 80` characters) clean in the background while speaking. At stop, `finalize(finalRaw:)` verifies verbatim prefix alignment and every cached chunk before cleaning only the remaining tail; any retroactive provider rewrite, failure, or missing segment transparently falls back to a full-pass cleanup.
 - **Still assumed:** Real-world incremental live cleanup latency savings on long streaming sessions and in-place selected-text replacement across Electron/web editors remain to be validated manually on macOS hardware.
 
+
+## Release preparation
+
+The Mac archive must match its annotated tag and merged source. Comparing the shared project version with the latest published GitHub release lets a signing retry reuse a prepared version. A tag alone does not establish successful publication. Release preparation and signing are separate invocations so review can finish between them.
 ## Build architecture · 2026-12-20
 
 Generic archives can include Intel slices by default. Set ARCHS to arm64 and verify each app and plug-in executable. Manual checks of older published releases still accept universal binaries containing arm64.

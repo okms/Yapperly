@@ -99,3 +99,7 @@ The phone studio, Mac studio, Mac settings and status menu show the marketing ve
 ## Mac updates
 
 At launch and hourly while running, the Mac app checks GitHub Releases. The status menu offers the newer version’s release page or a manual check. Only a higher numeric major.minor.patch version with the published Mac ZIP qualifies. Background failures are silent. Download and installation remain manual.
+
+### Release numbering
+
+Public Mac releases default to the next minor with patch zero. Hotfixes can increment patch instead. Major changes require manual preparation. A draft version PR advances the shared marketing version and build base once. Ordinary TestFlight uploads continue adding the workflow run number to that base.
