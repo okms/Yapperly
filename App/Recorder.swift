@@ -440,15 +440,11 @@ final class Recorder {
       if keyboardLocale != locale {
         preparationTask?.cancel()
         keyboardLocale = locale
-        if let locale {
-          preparationTask = Task { [weak self] in
-            do {
-              try await KeyboardSpeech.prepare(locale: locale)
-            } catch {
-              guard !Task.isCancelled, let self, self.keyboardLocale == locale else { return }
-              self.keyboardLocale = nil
-              self.notice = "Keyboard dictation: " + error.localizedDescription
-            }
+        // Attempt once per locale. The keyboard reports unavailable assets before capture,
+        // and Settings offers an explicit retry without changing the app recorder's status.
+        preparationTask = locale.map { language in
+          Task<Void, Never> {
+            try? await KeyboardSpeech.prepare(locale: language)
           }
         }
       }

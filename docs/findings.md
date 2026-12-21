@@ -432,4 +432,4 @@ The main screen follows the publicly documented recorder pattern of other dictat
 
 ## Local keyboard startup
 
-Manual preparation did not prevent a reported return from the keyboard with Pianissimo Norwegian. The keyboard checked Apple Speech before opening the microphone and again after recording. The app now prepares assets independently of profile publication, including on upgrades with cached profiles. The keyboard retains the second check. Whether the first check caused an extension exit remains unconfirmed on hardware.
+Manual preparation did not prevent a reported return from the keyboard with Pianissimo Norwegian. The keyboard checked Apple Speech before opening the microphone and again after recording. The app now prepares assets independently of profile publication, including on upgrades with cached profiles. Both checks remain to avoid recording with unavailable assets. The extension now declares its Apple Speech use alongside microphone use. Whether a privacy check or another failure caused the reported exit remains unconfirmed on hardware.

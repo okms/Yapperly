@@ -1320,11 +1320,25 @@ import os
       } else {
         takeContext = nil
       }
-      // The app prepares Apple Speech. Recheck availability at transcription, off the tap path.
-      if selected.options.route.isLive {
-        startLiveStream(selected, id: id, context: takeContext)
+      if selected.requiresSpeechAssets {
+        work = Task { [weak self] in
+          do {
+            Bridge.keyboardNotice = .checkingLanguage
+            try await KeyboardSpeech.check(locale: Self.locale(selected))
+            self?.startCapture(id: id)
+          } catch {
+            if self?.take.id == id {
+              self?.reset(error as? KeyboardNotice ?? .recognition)
+              self?.refresh()
+            }
+          }
+        }
+      } else {
+        if selected.options.route.isLive {
+          startLiveStream(selected, id: id, context: takeContext)
+        }
+        startCapture(id: id)
       }
-      startCapture(id: id)
     } catch { reset(error as? KeyboardNotice ?? .destination) }
   }
 
@@ -1352,7 +1366,7 @@ import os
   }
 
   private static func locale(_ provider: KeyboardProvider) -> Locale {
-    provider.options.keyboardPreparationLocale ?? .current
+    provider.options.languageChoices.first.map { Locale(identifier: $0) } ?? .current
   }
 
   @available(iOS 26.0, *)

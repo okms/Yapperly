@@ -40,6 +40,8 @@
 	</dict>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Tap Dictate to record your voice for transcription by your selected provider.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Yapperly uses Apple Speech for on-device keyboard dictation.</string>
 	<key>SharedGroup</key>
 	<string>$(SHARED_GROUP)</string>
 </dict>
