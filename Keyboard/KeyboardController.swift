@@ -1450,7 +1450,9 @@ import os
   private func deliver(_ text: String, id: UUID) {
     guard take.id == id else { return }
     // Batch words arrive here. A streamed take marked its first partial earlier.
-    waterfall?.markOnce(.firstText)
+    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      waterfall?.markOnce(.firstText)
+    }
     waterfall?.mark(.transcriptionDone)
     refresh()
     guard take.id == id else { return }
@@ -1471,7 +1473,7 @@ import os
         work = Task { [weak self] in
           let polished = try? await job.value
           guard !Task.isCancelled else { return }
-          self?.waterfall?.mark(.postProcessDone)
+          if self?.take.id == id { self?.waterfall?.mark(.postProcessDone) }
           if let polished, !polished.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             self?.complete(polished, id: id)
           } else {
@@ -1498,7 +1500,7 @@ import os
     work = Task { [weak self] in
       let translated = try? await job.value
       guard !Task.isCancelled else { return }
-      self?.waterfall?.mark(.postProcessDone)
+      if self?.take.id == id { self?.waterfall?.mark(.postProcessDone) }
       if let translated {
         self?.complete(translated, id: id, translatedFrom: spoken, target: translator.target)
       } else {

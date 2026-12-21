@@ -1213,7 +1213,9 @@ final class Recorder {
         }
       }
       // Batch words arrive with the result. A Live take marked its first partial earlier.
-      waterfall.markOnce(.firstText)
+      if !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        waterfall.markOnce(.firstText)
+      }
       waterfall.mark(.transcriptionDone)
       try Task.checkCancellation()
       #if os(macOS)
