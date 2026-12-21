@@ -878,7 +878,7 @@ final class Recorder {
       try Task.checkCancellation()
       _ = try config.route.resolve(config.model)
       let speechAccount = config.route.isLocal ? nil : try config.account
-      let editorAccount = (config.polish || config.translate) ? (try? config.editorAccount) : nil
+      let editorAccount = config.usesTextProvider ? (try? config.editorAccount) : nil
       let credentials: (speechKey: String, editorKey: Result<String, Error>?) =
         try await Task.detached(priority: .userInitiated) {
           let key = try speechAccount.map { try Vault.read($0) } ?? ""
@@ -980,12 +980,8 @@ final class Recorder {
             streamingEncoder = StreamingM4AEncoder()
           }
         }
-        #if os(macOS)
-          let shouldPreconnectText = config.polish || config.translate
-        #else
-          let shouldPreconnectText = config.polish
-        #endif
-        if shouldPreconnectText, let editorKey = try? prefetchedEditorKey?.get(), !editorKey.isEmpty {
+        // Warm the text host for cleanup or translation; iPhone and iPad can translate on finish too.
+        if config.usesTextProvider, let editorKey = try? prefetchedEditorKey?.get(), !editorKey.isEmpty {
           Client.preconnectText(config)
         }
 
