@@ -414,3 +414,10 @@ The pump now reads a Live take's frames on its own actor (`LiveAudioPump.consume
 ## Text host warm-up on iPhone and iPad · 2026-12-21
 
 A take warms the text provider while the user speaks when cleanup or translation is on. Before this, only the Mac counted translation, because only the Mac could translate on finish. The iPhone and iPad recorder is gaining a translate-on-finish button, so a take with translation on and cleanup off would otherwise open its text connection only after stop. The warm-up is a credential-free HEAD to the text host, the same request the Mac already sends.
+
+## iOS timing in the field · 2026-12-21
+
+`DictationWaterfall` timed every app take before this, but the result stayed in memory and was never shown, so no device numbers existed for tap to audio, tap to first words, or launch. Two stages are added. The first words mark the first Live partial, or the batch result when there is no stream. Tap to first frame is reported on its own because the keyboard has no microphone-start event: there `micStarted` means the capture page was requested, and the gap to the first frame is WebKit opening the microphone. The app and the keyboard log each finished take, and launch and keyboard open times, as numbers only (see docs/spec.md, Timing diagnostics). Read them in Console with the device attached, filtered by subsystem, or from a sysdiagnose.
+
+- **Process start time** comes from the kernel (`sysctl` `KERN_PROC_PID`), wall clock. iOS can start an app before the user opens it ("prewarm"). Such a launch line says `prewarmed=true`, and its number includes time the user never waited.
+- **Still assumed:** none of these intervals has been measured on an iPhone or iPad yet. Collect a few cold and warm takes per route before ranking further start-path work.

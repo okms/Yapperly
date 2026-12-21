@@ -96,6 +96,10 @@ Mac cursor dictation and iOS/iPadOS cloud microphone dictation (in both the main
 
 The phone studio, Mac studio, Mac settings and status menu show the marketing version and six Git characters when available. Direct installs use `0.4.0-abcdef (Dev)` even for Release builds. A star after the hash marks a dirty checkout, including staged or untracked files. TestFlight shows the archived Apple build number, e.g. `0.4.0-abcdef (34)`. Public Mac releases show `0.4.0-abcdef`. The label never changes the bundle version or build number.
 
+## Timing diagnostics
+
+Each finished take writes one line to the unified log with its route and stage times in whole milliseconds: tap to microphone start, to the first audio frame and to the first words from the provider, the app's Live handshake, and stop to transcript, cleanup and insertion. The keyboard's Live handshake runs inside the provider stream and is not timed on its own. A take that returns no words has no first-words time. The app logs under `org.yapperly.app` (category `timing`), the keyboard under `org.yapperly.keyboard`. On iPhone and iPad the app also logs process start to launch completion and to its first screen, and the keyboard logs load and process start to on screen. Lines carry no words, audio, keys, app names or document identifiers.
+
 ## Mac updates
 
 At launch and hourly while running, the Mac app checks GitHub Releases. The status menu offers the newer version’s release page or a manual check. Only a higher numeric major.minor.patch version with the published Mac ZIP qualifies. Background failures are silent. Download and installation remain manual.

@@ -13,8 +13,21 @@ final class PhoneDelegate: NSObject, UIApplicationDelegate {
     // Joins the download session early, so what finished while the app was away has arrived
     // before the first screen asks about it.
     OnDeviceSpeech.transfers.connect()
+    Self.logLaunch("didFinishLaunching")
     return true
   }
+
+  /// Logs process start to `stage` once per stage, in milliseconds only. iOS can start the
+  /// process ahead of a tap ("prewarm"), which the line says, since that time is not the user's.
+  @MainActor static func logLaunch(_ stage: String) {
+    guard !loggedLaunchStages.contains(stage), let elapsed = ProcessLaunch.elapsed() else { return }
+    loggedLaunchStages.insert(stage)
+    let prewarmed = ProcessInfo.processInfo.environment["ActivePrewarm"] == "1"
+    Recorder.timingLog.notice(
+      "launch \(stage, privacy: .public)=\(DictationTimings.milliseconds(elapsed))ms prewarmed=\(prewarmed)")
+  }
+
+  @MainActor private static var loggedLaunchStages: Set<String> = []
 
   func application(
     _ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
@@ -72,7 +85,10 @@ struct YapperlyApp: App {
     #else
       WindowGroup {
         Studio(recorder: recorder, configure: $configure)
-          .onAppear { Recorder.bindListeningActivityActions() }
+          .onAppear {
+            Recorder.bindListeningActivityActions()
+            PhoneDelegate.logLaunch("firstAppear")
+          }
       }
     #endif
   }

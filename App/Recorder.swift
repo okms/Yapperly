@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 #if os(iOS)
   import AVFoundation
   import ActivityKit
@@ -106,6 +107,8 @@ private final class WaterfallTracker: @unchecked Sendable {
 @MainActor @Observable
 final class Recorder {
   static let shared = Recorder()
+  /// Per-take stage timings: route and milliseconds only, never words or audio.
+  nonisolated static let timingLog = Logger(subsystem: "org.yapperly.app", category: "timing")
   private static let liveEndPadding = Data(repeating: 0, count: 12800)
   private static let encodeQueue = DispatchQueue(label: "yapperly.m4a.encode", qos: .utility)
 
@@ -915,6 +918,12 @@ final class Recorder {
       let previewGate = LivePreviewGate()
       let onLiveUpdate: @Sendable (Transcript) -> Void = {
         [weak self, previewGate, incrementalCleaner] result in
+        // Stops at the first visible character, so later, longer updates stay cheap.
+        if result.text.contains(where: { !$0.isWhitespace })
+          || result.draft.contains(where: { !$0.isWhitespace })
+        {
+          waterfall.markOnce(.firstText)
+        }
         guard previewGate.shouldDeliver(result) else { return }
         Task { @MainActor in
           guard let self, self.flow.id == id, self.original.isEmpty else { return }
@@ -1208,6 +1217,10 @@ final class Recorder {
           }
         }
       }
+      // Batch words arrive with the result. A Live take marked its first partial earlier.
+      if !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        waterfall.markOnce(.firstText)
+      }
       waterfall.mark(.transcriptionDone)
       try Task.checkCancellation()
       #if os(macOS)
@@ -1340,7 +1353,9 @@ final class Recorder {
       guard flow.complete(id) else { return }
       if !selectedCommandFailed { completedTakeCount += 1 }
       waterfall.mark(.delivered)
-      lastTimings = waterfall.timings()
+      let timings = waterfall.timings()
+      lastTimings = timings
+      Self.timingLog.notice("take \(timings.summary, privacy: .public)")
       activeTranslationTarget = nil
       stream = nil
       livePump = nil

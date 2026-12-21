@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import YapperCore
 
@@ -32,7 +33,7 @@ import YapperCore
   #expect(timings.stopToDelivered == .milliseconds(242))
   #expect(timings.total == .milliseconds(2242))
   #expect(timings.summary ==
-    "route=live start=24ms first=45ms ws=110ms encode=10ms stop2tx=180ms post=30ms deliver=32ms stop2deliver=242ms total=2242ms")
+    "route=live start=24ms first=45ms frame=69ms ws=110ms encode=10ms stop2tx=180ms post=30ms deliver=32ms stop2deliver=242ms total=2242ms")
 }
 
 @Test func batchTakeWithEncodingAndNoLiveOrPostProcess() {
@@ -63,7 +64,7 @@ import YapperCore
   #expect(timings.stopToDelivered == .milliseconds(330))
   #expect(timings.total == .milliseconds(1330))
   #expect(timings.summary ==
-    "route=batch start=20ms first=20ms encode=20ms stop2tx=300ms deliver=30ms stop2deliver=330ms total=1330ms")
+    "route=batch start=20ms first=20ms frame=40ms encode=20ms stop2tx=300ms deliver=30ms stop2deliver=330ms total=1330ms")
 }
 
 @Test func markOncePreservesFirstFrame() {
@@ -135,4 +136,52 @@ import YapperCore
   #expect(!timings.summary.contains("\n"))
   let allNil = DictationTimings(route: .compatible)
   #expect(allNil.summary == "route=compatible")
+}
+
+@Test func firstTextMeasuresTapToFirstProviderWords() {
+  let t0 = ContinuousClock.now
+  func at(_ ms: Int) -> ContinuousClock.Instant {
+    t0.advanced(by: .milliseconds(ms))
+  }
+
+  var waterfall = DictationWaterfall(route: .live, start: t0)
+  waterfall.mark(.micStarted, at: at(30))
+  waterfall.mark(.firstFrame, at: at(70))
+  waterfall.mark(.liveConnecting, at: at(35))
+  waterfall.mark(.liveReady, at: at(160))
+  // The first words arrive while recording; later updates must not move the mark.
+  waterfall.markOnce(.firstText, at: at(900))
+  waterfall.markOnce(.firstText, at: at(1500))
+  waterfall.mark(.stopped, at: at(2000))
+  waterfall.mark(.transcriptionDone, at: at(2150))
+
+  let timings = waterfall.timings()
+  #expect(timings.startToFirstFrame == .milliseconds(70))
+  #expect(timings.startToFirstText == .milliseconds(900))
+  #expect(timings.summary ==
+    "route=live start=30ms first=40ms frame=70ms ws=125ms text=900ms stop2tx=150ms total=2150ms")
+}
+
+@Test func firstFrameWithoutMicStartStillMeasuresFromTap() {
+  let t0 = ContinuousClock.now
+  var waterfall = DictationWaterfall(route: .batch, start: t0)
+  waterfall.markOnce(.firstFrame, at: t0.advanced(by: .milliseconds(410)))
+  let timings = waterfall.timings()
+  #expect(timings.micToFirstFrame == nil)
+  #expect(timings.startToFirstFrame == .milliseconds(410))
+  #expect(timings.startToFirstText == nil)
+  #expect(timings.summary == "route=batch frame=410ms")
+}
+
+@Test func processLaunchReportsTimeSinceTheProcessStarted() {
+  #if canImport(Darwin)
+    let elapsed = ProcessLaunch.elapsed()
+    #expect(elapsed != nil)
+    if let elapsed {
+      #expect(elapsed > .zero)
+      #expect(elapsed < .seconds(86_400))
+    }
+    // A clock reading from before the process started yields nothing rather than a negative time.
+    #expect(ProcessLaunch.elapsed(now: Date(timeIntervalSince1970: 0)) == nil)
+  #endif
 }
