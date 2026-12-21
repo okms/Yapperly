@@ -346,3 +346,49 @@ func saveWithMetadataAndUpdateTextPersistsFields() throws {
   ]
   #expect(DictationStats.mostUsedPreset(from: tiedNewerWins) == "Notes")
 }
+
+@Test func dailyWordsForPeriodMatchesThePeriodFilter() {
+  var calendar = utcCalendar()
+  calendar.firstWeekday = 2  // Monday
+  let now = utcDay(2026, 12, 16, hour: 12)  // Wednesday
+  let takes = [
+    Take(id: UUID(), date: utcDay(2026, 12, 14, hour: 9), text: "", hasAudio: false, wordCount: 10),
+    Take(id: UUID(), date: utcDay(2026, 12, 13, hour: 9), text: "", hasAudio: false, wordCount: 7),
+    Take(id: UUID(), date: utcDay(2026, 12, 1, hour: 0), text: "", hasAudio: false, wordCount: 5),
+    Take(id: UUID(), date: utcDay(2026, 10, 2, hour: 9), text: "", hasAudio: false, wordCount: 3),
+  ]
+
+  // A calendar week: Monday through Sunday, later days at zero, last week's takes excluded.
+  let week = DictationStats.dailyWords(from: takes, period: .week, now: now, calendar: calendar)
+  #expect(week.count == 7)
+  #expect(week.first?.day == utcDay(2026, 12, 14, hour: 0))
+  #expect(week.map(\.words) == [10, 0, 0, 0, 0, 0, 0])
+  #expect(DictationStats.averageDailyWords(week, now: now, calendar: calendar) == 10.0 / 3)
+
+  // Every day of the calendar month, including the first.
+  let month = DictationStats.dailyWords(from: takes, period: .month, now: now, calendar: calendar)
+  #expect(month.count == 31)
+  #expect(month.first?.day == utcDay(2026, 12, 1, hour: 0))
+  #expect(month.first?.words == 5)
+  #expect(month.reduce(0) { $0 + $1.words } == 22)
+  #expect(DictationStats.averageDailyWords(month, now: now, calendar: calendar) == 22.0 / 16)
+
+  // All time spans the oldest take through today.
+  let all = DictationStats.dailyWords(from: takes, period: .allTime, now: now, calendar: calendar)
+  #expect(all.first?.day == utcDay(2026, 10, 2, hour: 0))
+  #expect(all.last?.day == utcDay(2026, 12, 16, hour: 0))
+  #expect(all.reduce(0) { $0 + $1.words } == 25)
+  #expect(DictationStats.dailyWords(from: [], period: .allTime, now: now, calendar: calendar).count == 1)
+}
+
+@Test func dailyWordsForPeriodFollowsDaylightSavingDays() {
+  var oslo = Calendar(identifier: .gregorian)
+  oslo.timeZone = TimeZone(identifier: "Europe/Oslo")!
+  oslo.firstWeekday = 2
+  // The week containing the spring-forward Sunday, 29 March 2026.
+  let now = oslo.date(from: DateComponents(year: 2026, month: 3, day: 29, hour: 20))!
+  let week = DictationStats.dailyWords(from: [], period: .week, now: now, calendar: oslo)
+  #expect(week.count == 7)
+  #expect(Set(week.map(\.day)).count == 7)
+  #expect(week.last?.day == oslo.startOfDay(for: now))
+}
