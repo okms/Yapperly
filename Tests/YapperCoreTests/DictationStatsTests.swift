@@ -234,9 +234,8 @@ func saveWithMetadataAndUpdateTextPersistsFields() throws {
 
   let week = try #require(calendar.dateInterval(of: .weekOfYear, for: now))
   #expect(StatsPeriod.week.includes(week.start, now: now, calendar: calendar))
-  #expect(
-    StatsPeriod.week.includes(
-      week.end.addingTimeInterval(-1), now: now, calendar: calendar))
+  let lastOfWeek = week.end.addingTimeInterval(-1)
+  #expect(StatsPeriod.week.includes(lastOfWeek, now: lastOfWeek, calendar: calendar))
   #expect(!StatsPeriod.week.includes(week.end, now: now, calendar: calendar))
   #expect(
     !StatsPeriod.week.includes(
@@ -244,16 +243,18 @@ func saveWithMetadataAndUpdateTextPersistsFields() throws {
 
   let month = try #require(calendar.dateInterval(of: .month, for: now))
   #expect(StatsPeriod.month.includes(utcDay(2026, 12, 1, hour: 0), now: now, calendar: calendar))
-  #expect(
-    StatsPeriod.month.includes(
-      utcDay(2027, 1, 1, hour: 0).addingTimeInterval(-1), now: now, calendar: calendar))
+  let lastOfMonth = utcDay(2027, 1, 1, hour: 0).addingTimeInterval(-1)
+  #expect(StatsPeriod.month.includes(lastOfMonth, now: lastOfMonth, calendar: calendar))
   #expect(
     !StatsPeriod.month.includes(utcDay(2026, 11, 30, hour: 23), now: now, calendar: calendar))
   #expect(!StatsPeriod.month.includes(utcDay(2027, 1, 1, hour: 0), now: now, calendar: calendar))
   #expect(StatsPeriod.month.includes(month.start, now: now, calendar: calendar))
 
   #expect(StatsPeriod.allTime.includes(utcDay(1990, 1, 1), now: now, calendar: calendar))
-  #expect(StatsPeriod.allTime.includes(utcDay(2035, 6, 15), now: now, calendar: calendar))
+  // Takes dated after today, for example after a clock change, count in no period.
+  #expect(!StatsPeriod.allTime.includes(utcDay(2035, 6, 15), now: now, calendar: calendar))
+  #expect(!StatsPeriod.week.includes(utcDay(2026, 12, 17, hour: 0), now: now, calendar: calendar))
+  #expect(StatsPeriod.allTime.includes(utcDay(2026, 12, 16, hour: 23), now: now, calendar: calendar))
 }
 
 @Test func computeForPeriodFiltersTakesThenAppliesStatsRules() {
@@ -294,32 +295,6 @@ func saveWithMetadataAndUpdateTextPersistsFields() throws {
     from: takes.filter { $0.date < utcDay(2026, 1, 1) }, period: .week, now: now, calendar: calendar)
   #expect(emptyWeek.totalTakes == 0)
   #expect(emptyWeek.averageWPM == nil)
-}
-
-@Test func dailyWordsReturnsOldestFirstWithZeroFill() {
-  let calendar = utcCalendar()
-  let now = utcDay(2026, 12, 16, hour: 15)
-  let takes = [
-    Take(id: UUID(), date: utcDay(2026, 12, 16, hour: 8), text: "", hasAudio: false, wordCount: 12),
-    Take(id: UUID(), date: utcDay(2026, 12, 16, hour: 23), text: "", hasAudio: false, wordCount: 8),
-    Take(id: UUID(), date: utcDay(2026, 12, 14, hour: 10), text: "", hasAudio: false, wordCount: 25),
-    Take(id: UUID(), date: utcDay(2026, 12, 10, hour: 23), text: "", hasAudio: false, wordCount: 40),
-    Take(id: UUID(), date: utcDay(2026, 12, 9, hour: 23), text: "", hasAudio: false, wordCount: 99),
-    Take(id: UUID(), date: utcDay(2026, 12, 17, hour: 1), text: "", hasAudio: false, wordCount: 77),
-  ]
-  let result = DictationStats.dailyWords(from: takes, days: 7, now: now, calendar: calendar)
-  #expect(result.count == 7)
-  #expect(
-    result.map(\.day) == (0..<7).map {
-      calendar.startOfDay(for: calendar.date(byAdding: .day, value: $0 - 6, to: now)!)
-    })
-  #expect(result.map(\.words) == [40, 0, 0, 0, 25, 0, 20])
-  #expect(result.last?.day == calendar.startOfDay(for: now))
-
-  let thirty = DictationStats.dailyWords(from: takes, days: 30, now: now, calendar: calendar)
-  #expect(thirty.count == 30)
-  #expect(thirty.last?.words == 20)
-  #expect(DictationStats.dailyWords(from: takes, days: 0, now: now, calendar: calendar).isEmpty)
 }
 
 @Test func mostUsedPresetCountsTrimmedNamesAndBreaksTiesByRecency() {
@@ -373,12 +348,23 @@ func saveWithMetadataAndUpdateTextPersistsFields() throws {
   #expect(month.reduce(0) { $0 + $1.words } == 22)
   #expect(DictationStats.averageDailyWords(month, now: now, calendar: calendar) == 22.0 / 16)
 
-  // All time spans the oldest take through today.
+  // All time charts at most the last 30 days, starting no earlier than the oldest take.
   let all = DictationStats.dailyWords(from: takes, period: .allTime, now: now, calendar: calendar)
-  #expect(all.first?.day == utcDay(2026, 10, 2, hour: 0))
+  #expect(all.count == 30)
+  #expect(all.first?.day == utcDay(2026, 11, 17, hour: 0))
   #expect(all.last?.day == utcDay(2026, 12, 16, hour: 0))
-  #expect(all.reduce(0) { $0 + $1.words } == 25)
+  #expect(all.reduce(0) { $0 + $1.words } == 22)
+  let recent = [Take(id: UUID(), date: utcDay(2026, 12, 15, hour: 9), text: "", hasAudio: false, wordCount: 4)]
+  let short = DictationStats.dailyWords(from: recent, period: .allTime, now: now, calendar: calendar)
+  #expect(short.map(\.words) == [4, 0])
   #expect(DictationStats.dailyWords(from: [], period: .allTime, now: now, calendar: calendar).count == 1)
+  // A corrupt, very old date never expands the chart.
+  let ancient = [Take(id: UUID(), date: Date(timeIntervalSince1970: 0), text: "", hasAudio: false, wordCount: 1)]
+  #expect(DictationStats.dailyWords(from: ancient, period: .allTime, now: now, calendar: calendar).count == 30)
+  // A future-dated take is not charted or averaged.
+  let future = [Take(id: UUID(), date: utcDay(2026, 12, 18, hour: 9), text: "", hasAudio: false, wordCount: 9)]
+  let futureWeek = DictationStats.dailyWords(from: future, period: .week, now: now, calendar: calendar)
+  #expect(futureWeek.allSatisfy { $0.words == 0 })
 }
 
 @Test func dailyWordsForPeriodFollowsDaylightSavingDays() {
@@ -391,4 +377,17 @@ func saveWithMetadataAndUpdateTextPersistsFields() throws {
   #expect(week.count == 7)
   #expect(Set(week.map(\.day)).count == 7)
   #expect(week.last?.day == oslo.startOfDay(for: now))
+}
+
+@Test func dailyWordsHandlesMidnightDaylightSavingChanges() {
+  var havana = Calendar(identifier: .gregorian)
+  havana.timeZone = TimeZone(identifier: "America/Havana")!
+  // Clocks jump from 00:00 to 01:00 on 8 March 2026 in Havana.
+  let now = havana.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 12))!
+  let today = havana.startOfDay(for: now)
+  let all = DictationStats.dailyWords(
+    from: [Take(id: UUID(), date: now, text: "", hasAudio: false, wordCount: 3)],
+    period: .allTime, now: now, calendar: havana)
+  #expect(all.map(\.day) == [today])
+  #expect(all.map(\.words) == [3])
 }
