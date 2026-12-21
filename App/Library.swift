@@ -1,5 +1,6 @@
 #if os(iOS)
   import AVFoundation
+  import Charts
   import SwiftUI
   import UniformTypeIdentifiers
 #else
@@ -113,10 +114,225 @@ import YapperCore
 #endif
 
 #if os(iOS)
+  /// Stats for this device, computed from local History only.
+  struct StatsSheet: View {
+    let recorder: Recorder
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var takes: [Take]?
+    @State private var problem = ""
+    @State private var period: StatsPeriod = .week
+    @State private var now = Date()
+    /// The hero number grows with Dynamic Type from 64 points at the default size.
+    @ScaledMetric(relativeTo: .largeTitle) private var heroSize = 64.0
+
+    private var calendar: Calendar { .current }
+    /// Song blue is too dark on a dark surface, so bars use a lighter blue there.
+    private var barColor: Color {
+      scheme == .dark ? Color(red: 0.45, green: 0.55, blue: 1.0) : .song
+    }
+
+    private var axisFormat: Date.FormatStyle {
+      period == .week ? .dateTime.weekday(.narrow) : .dateTime.day().month(.abbreviated)
+    }
+
+    /// Label every day in a week, otherwise about five evenly spaced days.
+    private func labelStep(_ days: [DailyWords]) -> Int {
+      period == .week ? 1 : max(1, (days.count + 4) / 5)
+    }
+
+    private static func count(_ value: Int, _ noun: String) -> String {
+      "\(value) \(noun)\(value == 1 ? "" : "s")"
+    }
+
+    var body: some View {
+      NavigationStack {
+        ScrollView {
+          VStack(spacing: 20) {
+            Picker("Period", selection: $period) {
+              ForEach(StatsPeriod.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            if !problem.isEmpty {
+              Text(problem).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let takes {
+              content(for: takes)
+            } else if problem.isEmpty {
+              ProgressView().padding(.top, 48)
+            }
+          }
+          .padding(20)
+        }
+        .navigationTitle("Stats")
+        .toolbar {
+          ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+        .task {
+          do {
+            takes = try recorder.library.store.entries()
+          } catch {
+            problem = error.localizedDescription
+          }
+        }
+      }
+    }
+
+    @ViewBuilder private func content(for takes: [Take]) -> some View {
+      let filtered = takes.filter { period.includes($0.date, now: now, calendar: calendar) }
+      if filtered.isEmpty {
+        ContentUnavailableView(
+          takes.isEmpty || period == .allTime
+            ? "No dictations yet" : "No dictations " + period.title.lowercased(),
+          systemImage: "chart.bar",
+          description: Text("Stats come from History on this device.")
+        )
+        .padding(.top, 48)
+      } else {
+        let stats = DictationStats.compute(from: filtered, now: now, calendar: calendar)
+        // The streak runs through today whatever the period, as in History.
+        let streak = DictationStats.compute(from: takes, now: now, calendar: calendar)
+          .currentStreakDays
+        let preset = DictationStats.mostUsedPreset(from: filtered)
+        let days = DictationStats.dailyWords(
+          from: takes, period: period, now: now, calendar: calendar)
+        let average = DictationStats.averageDailyWords(days, now: now, calendar: calendar)
+        let saved = Int(stats.estimatedMinutesSaved.rounded())
+        hero(stats: stats, saved: saved, preset: preset)
+        totals(stats: stats, streak: streak, days: days, average: average)
+        ShareLink(item: summary(stats: stats, saved: saved, streak: streak, preset: preset)) {
+          Label("Share", systemImage: "square.and.arrow.up")
+            .fontWeight(.semibold)
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(Color.song)
+      }
+    }
+
+    private func hero(stats: DictationStats, saved: Int, preset: String?) -> some View {
+      VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(stats.averageWPM.map(String.init) ?? "—")
+            .font(.system(size: heroSize, weight: .bold, design: .rounded))
+            .minimumScaleFactor(0.5).lineLimit(1)
+          Text("Words per minute").font(.subheadline.weight(.medium)).opacity(0.85)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+          "Words per minute: " + (stats.averageWPM.map(String.init) ?? "unavailable"))
+        let layout = typeSize.isAccessibilitySize
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+          : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 28))
+        layout {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("\(saved)").font(.system(.title, design: .rounded).weight(.semibold))
+              .lineLimit(1).minimumScaleFactor(0.7)
+            Text("Minutes saved").font(.caption).opacity(0.85)
+          }
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(Self.count(saved, "minute") + " saved")
+          if let preset {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(preset).font(.system(.title3, design: .rounded).weight(.semibold))
+                .lineLimit(2)
+              Text("Most used preset").font(.caption).opacity(0.85)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Most used preset: \(preset)")
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(22)
+      .foregroundStyle(.white)
+      .background(
+        LinearGradient(
+          colors: [Color.song, Color(red: 0.12, green: 0.15, blue: 0.63)],
+          startPoint: .topLeading, endPoint: .bottomTrailing),
+        in: RoundedRectangle(cornerRadius: 25))
+    }
+
+    private func metric(_ value: Int, _ title: String, spoken: String) -> some View {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("\(value)").font(.system(.title2, design: .rounded).weight(.semibold))
+          .lineLimit(1).minimumScaleFactor(0.7)
+        Text(title).font(.caption).foregroundStyle(.secondary)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(spoken)
+    }
+
+    private func totals(stats: DictationStats, streak: Int, days: [DailyWords], average: Double)
+      -> some View
+    {
+      VStack(alignment: .leading, spacing: 16) {
+        let layout = typeSize.isAccessibilitySize
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+          : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        layout {
+          metric(stats.totalWords, "Words", spoken: Self.count(stats.totalWords, "word"))
+          metric(stats.totalTakes, "Takes", spoken: Self.count(stats.totalTakes, "take"))
+          metric(streak, "Day streak", spoken: Self.count(streak, "day") + " in a row")
+        }
+        Divider()
+        Text(period == .allTime ? "Words per day, last 30 days" : "Words per day")
+          .font(.subheadline.weight(.medium))
+        Chart {
+          ForEach(days, id: \.day) { entry in
+            BarMark(x: .value("Day", entry.day, unit: .day), y: .value("Words", entry.words))
+              .foregroundStyle(barColor)
+              .cornerRadius(3)
+          }
+          if average > 0 {
+            RuleMark(y: .value("Average", average))
+              .foregroundStyle(.secondary)
+              .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+              .annotation(position: .top, alignment: .trailing) {
+                Text("Average").font(.caption2).foregroundStyle(.secondary)
+              }
+          }
+        }
+        .frame(height: 160)
+        .chartXAxis {
+          // A mark on every bar keeps adjacent marks one day apart, so a centered label sits
+          // under its own bar. Only every step-th day shows its label, and short spans never
+          // repeat a date or show tomorrow.
+          let step = labelStep(days)
+          AxisMarks(values: days.map(\.day)) { value in
+            if value.index % step == 0 {
+              AxisValueLabel(format: axisFormat, centered: true)
+            }
+          }
+        }
+        .accessibilityLabel("Words per day")
+        .accessibilityValue("Average " + Self.count(Int(average.rounded()), "word") + " a day")
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(20)
+      .background(.background.secondary, in: RoundedRectangle(cornerRadius: 25))
+    }
+
+    private func summary(stats: DictationStats, saved: Int, streak: Int, preset: String?)
+      -> String
+    {
+      var lines = ["Yapperly stats, \(period.title.lowercased())"]
+      if let wpm = stats.averageWPM { lines.append(Self.count(wpm, "word") + " per minute") }
+      lines.append(Self.count(saved, "minute") + " saved")
+      lines.append(Self.count(stats.totalWords, "word") + " in " + Self.count(stats.totalTakes, "take"))
+      lines.append(Self.count(streak, "day") + " in a row")
+      if let preset { lines.append("Most used preset: \(preset)") }
+      return lines.joined(separator: "\n")
+    }
+  }
+
   struct HistorySheet: View {
     let recorder: Recorder
     @Environment(\.dismiss) private var dismiss
     @State private var items = [Take]()
+    @State private var showingStats = false
     @State private var message = ""
     @State private var erase = false
     @State private var search = ""
@@ -280,7 +496,13 @@ import YapperCore
         }
         .searchable(text: $search)
         .navigationTitle("History")
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        .toolbar {
+          ToolbarItem(placement: .primaryAction) {
+            Button("Stats", systemImage: "chart.bar") { showingStats = true }
+          }
+          ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+        .sheet(isPresented: $showingStats) { StatsSheet(recorder: recorder) }
         .confirmationDialog("Delete saved text and recordings?", isPresented: $erase) {
           Button("Delete all", role: .destructive) {
             update {
