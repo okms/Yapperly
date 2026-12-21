@@ -453,9 +453,12 @@ public enum KeyboardWarmup {
     presetID: UUID?
   ) -> [URL] {
     var urls: [URL] = []
+    // One origin once: hosts compare without case, and HTTPS's default port equals none.
+    func origin(_ url: URL) -> String {
+      "\(url.host()?.lowercased() ?? ""):\(url.port ?? 443)"
+    }
     func add(_ url: URL?) {
-      guard let url, !urls.contains(where: { $0.host() == url.host() && $0.port == url.port })
-      else { return }
+      guard let url, !urls.contains(where: { origin($0) == origin(url) }) else { return }
       urls.append(url)
     }
     let route = provider.options.route

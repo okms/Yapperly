@@ -48,6 +48,26 @@ import YapperCore
     #expect(urls.map { $0.host() } == ["generativelanguage.googleapis.com"])
   }
 
+  @Test func sameOriginSpelledDifferentlyIsWarmedOnce() throws {
+    for base in ["https://API.OPENAI.COM/v1", "https://api.openai.com:443/v1"] {
+      let urls = KeyboardWarmup.urls(
+        provider: try provider(.openAIBatch), cleaner: try cleaner(.compatible, base: base),
+        presetID: nil)
+      #expect(urls.count == 1, "\(base)")
+    }
+    // Another port is another origin.
+    let other = KeyboardWarmup.urls(
+      provider: try provider(.openAIBatch),
+      cleaner: try cleaner(.compatible, base: "https://api.openai.com:8443/v1"), presetID: nil)
+    #expect(other.count == 2)
+  }
+
+  @Test func onDeviceSpeechStillWarmsItsCloudCleanupHost() throws {
+    let urls = KeyboardWarmup.urls(
+      provider: try provider(.apple), cleaner: try cleaner(.google), presetID: nil)
+    #expect(urls.map { $0.host() } == ["generativelanguage.googleapis.com"])
+  }
+
   @Test func presetThatSkipsCleanupWarmsNoTextHost() throws {
     let verbatim = WritingPreset(name: "Verbatim", instruction: "", enableCleanupOverride: false)
     var style = StudioStyle()

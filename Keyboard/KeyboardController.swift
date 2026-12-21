@@ -1282,7 +1282,7 @@ import YapperCore
       let id = try take.start(document: textDocumentProxy.documentIdentifier,
         fullAccess: hasFullAccess, hostBusy: Bridge.read() != nil, streaming: selected.options.route.isLive)
       provider = selected
-      if !selected.requiresSpeechAssets { Self.warm(selected, presetID: activePresetID) }
+      Self.warm(selected, presetID: activePresetID)
       if selected.options.cursorContext, textDocumentProxy.isSecureTextEntry != true,
         !Self.holdsSensitiveText(textDocumentProxy.textContentType ?? nil)
       {
@@ -1319,9 +1319,22 @@ import YapperCore
   /// requests carry no key or audio, and the Keychain reads stay off the tap.
   private nonisolated static func warm(_ provider: KeyboardProvider, presetID: UUID?) {
     Task.detached(priority: .utility) {
+      // An on-device take without cleanup reads no cleanup profile and sends nothing.
+      let cleans = Bridge.keyboardMenu?.cleans == true
       let urls = KeyboardWarmup.urls(
-        provider: provider, cleaner: Bridge.keyboardCleaner(), presetID: presetID)
+        provider: provider, cleaner: cleans ? Bridge.keyboardCleaner() : nil, presetID: presetID)
       for url in urls { Client.preconnect(to: url) }
+    }
+  }
+
+  /// Translation follows transcription, so its connection opens while the words are fetched.
+  private nonisolated static func warmTranslation() {
+    Task.detached(priority: .utility) {
+      if let translator = try? Bridge.keyboardTranslator(),
+        let url = KeyboardWarmup.url(for: translator)
+      {
+        Client.preconnect(to: url)
+      }
     }
   }
 
@@ -1370,21 +1383,12 @@ import YapperCore
     meter.clear()
     stopCapture?()
     stopCapture = nil
-    if translate {
-      // Translation follows transcription, so its connection opens while the words are fetched.
-      Task.detached(priority: .utility) {
-        if let translator = try? Bridge.keyboardTranslator(),
-          let url = KeyboardWarmup.url(for: translator)
-        {
-          Client.preconnect(to: url)
-        }
-      }
-    }
     do {
       let pcm = try take.finish(id: id, translate: translate)
       if let liveInput {
         refresh()
         guard take.id == id else { return }
+        if translate { Self.warmTranslation() }
         Bridge.keyboardNotice = .transcribing
         liveInput.finish()
         self.liveInput = nil
@@ -1397,6 +1401,7 @@ import YapperCore
       }
       refresh()
       guard take.id == id else { return }
+      if translate { Self.warmTranslation() }
       Bridge.keyboardNotice = .transcribing
       let context = takeContext
       let local = provider.requiresSpeechAssets
