@@ -1379,7 +1379,7 @@ import os
         ? batchFilter.consume(frame, rms: level)
         : nil
       try take.append(frame, id: id, filtered: filtered)
-      meter.receive(rms: level)
+      meter.receive(pcm: frame, rms: level)
       if first {
         waterfall?.markOnce(.firstFrame)
         refresh()
@@ -1678,23 +1678,29 @@ import os
   }
 }
 
+/// The keyboard's speech meter: the app's speech bars, in the label color.
 @MainActor private final class KeyboardWaveform: UIView {
-  private var history = MicrophoneHistory()
+  private let bars = SpeechBarsView()
 
-  func receive(rms: Float) {
-    history.append(rms: rms, scale: .keyboard)
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    bars.frame = bounds
+    bars.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    bars.barColor = .label
+    bars.scale = .keyboard
+    addSubview(bars)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+  func receive(pcm: Data, rms: Float) {
     if isHidden { isHidden = false }
-    setNeedsDisplay()
+    bars.push(pcm: pcm, level: rms)
   }
 
   func clear() {
-    history.reset()
+    bars.reset()
     isHidden = true
-    setNeedsDisplay()
-  }
-
-  override func draw(_ rect: CGRect) {
-    guard let context = UIGraphicsGetCurrentContext() else { return }
-    WaveformRenderer.draw(history, in: context, size: bounds.size, color: UIColor.label.cgColor)
   }
 }
