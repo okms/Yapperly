@@ -137,6 +137,12 @@ import YapperCore
       period == .week ? .dateTime.weekday(.narrow) : .dateTime.day().month(.abbreviated)
     }
 
+    /// Every day in a week, otherwise about five evenly spaced days.
+    private func axisDays(_ days: [DailyWords]) -> [Date] {
+      let step = period == .week ? 1 : max(1, (days.count + 4) / 5)
+      return days.enumerated().filter { $0.offset % step == 0 }.map(\.element.day)
+    }
+
     private static func count(_ value: Int, _ noun: String) -> String {
       "\(value) \(noun)\(value == 1 ? "" : "s")"
     }
@@ -222,6 +228,7 @@ import YapperCore
         layout {
           VStack(alignment: .leading, spacing: 2) {
             Text("\(saved)").font(.system(.title, design: .rounded).weight(.semibold))
+              .lineLimit(1).minimumScaleFactor(0.7)
             Text("Minutes saved").font(.caption).opacity(0.85)
           }
           .accessibilityElement(children: .ignore)
@@ -250,6 +257,7 @@ import YapperCore
     private func metric(_ value: Int, _ title: String, spoken: String) -> some View {
       VStack(alignment: .leading, spacing: 4) {
         Text("\(value)").font(.system(.title2, design: .rounded).weight(.semibold))
+          .lineLimit(1).minimumScaleFactor(0.7)
         Text(title).font(.caption).foregroundStyle(.secondary)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -270,7 +278,7 @@ import YapperCore
           metric(streak, "Day streak", spoken: Self.count(streak, "day") + " in a row")
         }
         Divider()
-        Text(period == .allTime ? "Words per day since your oldest saved take" : "Words per day")
+        Text(period == .allTime ? "Words per day, last 30 days" : "Words per day")
           .font(.subheadline.weight(.medium))
         Chart {
           ForEach(days, id: \.day) { entry in
@@ -289,12 +297,14 @@ import YapperCore
         }
         .frame(height: 160)
         .chartXAxis {
-          AxisMarks(values: .automatic(desiredCount: period == .week ? 7 : 5)) { _ in
-            AxisValueLabel(format: axisFormat)
+          // One label per chosen day, centered under its bar, so short spans never repeat a
+          // date or show tomorrow.
+          AxisMarks(values: axisDays(days)) { _ in
+            AxisValueLabel(format: axisFormat, centered: true)
           }
         }
         .accessibilityLabel("Words per day")
-        .accessibilityValue("Average \(Int(average.rounded())) words a day")
+        .accessibilityValue("Average " + Self.count(Int(average.rounded()), "word") + " a day")
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(20)
