@@ -5,7 +5,11 @@ import Foundation
 public struct DictationTimings: Sendable, Equatable {
   public let startToMic: Duration?
   public let micToFirstFrame: Duration?
+  /// Tap to the first captured audio frame, also where no microphone-start mark exists.
+  public let startToFirstFrame: Duration?
   public let liveHandshake: Duration?
+  /// Tap to the first words from the provider: a Live partial, or the first batch result.
+  public let startToFirstText: Duration?
   public let stopToEncode: Duration?
   public let stopToTranscript: Duration?
   public let postProcess: Duration?
@@ -18,7 +22,9 @@ public struct DictationTimings: Sendable, Equatable {
     route: Route,
     startToMic: Duration? = nil,
     micToFirstFrame: Duration? = nil,
+    startToFirstFrame: Duration? = nil,
     liveHandshake: Duration? = nil,
+    startToFirstText: Duration? = nil,
     stopToEncode: Duration? = nil,
     stopToTranscript: Duration? = nil,
     postProcess: Duration? = nil,
@@ -29,7 +35,9 @@ public struct DictationTimings: Sendable, Equatable {
     self.route = route
     self.startToMic = startToMic
     self.micToFirstFrame = micToFirstFrame
+    self.startToFirstFrame = startToFirstFrame
     self.liveHandshake = liveHandshake
+    self.startToFirstText = startToFirstText
     self.stopToEncode = stopToEncode
     self.stopToTranscript = stopToTranscript
     self.postProcess = postProcess
@@ -47,7 +55,9 @@ public struct DictationTimings: Sendable, Equatable {
     }
     add("start", startToMic)
     add("first", micToFirstFrame)
+    add("frame", startToFirstFrame)
     add("ws", liveHandshake)
+    add("text", startToFirstText)
     add("encode", stopToEncode)
     add("stop2tx", stopToTranscript)
     add("post", postProcess)
@@ -72,7 +82,7 @@ public struct DictationTimings: Sendable, Equatable {
 public struct DictationWaterfall: Sendable {
   public enum Stage: String, Sendable, CaseIterable {
     case trigger, accessChecked, micStarted, firstFrame, liveConnecting, liveReady,
-      stopped, encoded, transcriptionDone, postProcessDone, delivered
+      firstText, stopped, encoded, transcriptionDone, postProcessDone, delivered
   }
 
   public let route: Route
@@ -126,7 +136,9 @@ public struct DictationWaterfall: Sendable {
       route: route,
       startToMic: interval(.trigger, .micStarted),
       micToFirstFrame: interval(.micStarted, .firstFrame),
+      startToFirstFrame: interval(.trigger, .firstFrame),
       liveHandshake: interval(.liveConnecting, .liveReady),
+      startToFirstText: interval(.trigger, .firstText),
       stopToEncode: interval(.stopped, .encoded),
       stopToTranscript: interval(.stopped, .transcriptionDone),
       postProcess: interval(.transcriptionDone, .postProcessDone),
@@ -135,4 +147,37 @@ public struct DictationWaterfall: Sendable {
       total: total
     )
   }
+}
+
+#if canImport(Darwin)
+  import Darwin
+#endif
+
+/// How long ago the kernel started this process, for launch timing logs. Numbers only.
+public enum ProcessLaunch {
+  /// Wall-clock time from process start to `now`. Nil where the start time is unavailable, or
+  /// when `now` lies before it.
+  public static func elapsed(now: Date = Date()) -> Duration? {
+    guard let start = startDate else { return nil }
+    let seconds = now.timeIntervalSince(start)
+    guard seconds > 0 else { return nil }
+    return .milliseconds(Int64((seconds * 1000).rounded()))
+  }
+
+  /// Read once: the kernel's record of when this process started.
+  public static let startDate: Date? = {
+    #if canImport(Darwin)
+      var info = kinfo_proc()
+      var size = MemoryLayout<kinfo_proc>.stride
+      var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+      guard sysctl(&name, u_int(name.count), &info, &size, nil, 0) == 0, size > 0 else {
+        return nil
+      }
+      let started = info.kp_proc.p_un.__p_starttime
+      return Date(
+        timeIntervalSince1970: TimeInterval(started.tv_sec) + TimeInterval(started.tv_usec) / 1_000_000)
+    #else
+      return nil
+    #endif
+  }()
 }

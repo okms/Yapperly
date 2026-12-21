@@ -1,5 +1,6 @@
 import UIKit
 import YapperCore
+import os
 
 @MainActor final class KeyboardController: UIInputViewController {
   private struct ActionAppearance: Equatable {
@@ -79,6 +80,11 @@ import YapperCore
   private var liveInput: AsyncThrowingStream<Data, Error>.Continuation?
   private var deadline: Task<Void, Never>?
   private var lastDocumentID: UUID?
+  /// Stage instants of the current take, logged as milliseconds when its text is inserted.
+  private var waterfall: DictationWaterfall?
+  /// When this controller began loading, for the one open-to-ready log line.
+  private var loadStarted: ContinuousClock.Instant?
+  private static let timingLog = Logger(subsystem: "org.yapperly.keyboard", category: "timing")
   /// The app is recording or finishing a handoff, so the host text must not change underneath it.
   private var isHostBusy: Bool {
     guard let action = current?.action else { return false }
@@ -86,6 +92,7 @@ import YapperCore
   }
 
   override func viewDidLoad() {
+    loadStarted = .now
     super.viewDidLoad()
     let globe = UIButton(type: .system)
     globe.setImage(UIImage(systemName: "globe"), for: .normal)
@@ -615,6 +622,16 @@ import YapperCore
     startPoll()
   }
 
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    // Once per controller: load to on screen, and process start to on screen. Numbers only.
+    guard let started = loadStarted else { return }
+    loadStarted = nil
+    let process = ProcessLaunch.elapsed().map { "\(DictationTimings.milliseconds($0))ms" } ?? "none"
+    Self.timingLog.notice(
+      "open load=\(DictationTimings.milliseconds(started.duration(to: .now)))ms process=\(process, privacy: .public)")
+  }
+
   override func viewWillDisappear(_ animated: Bool) {
     cancelHoldDictation()
     setTrackpadActive(false, animated: false)
@@ -1105,6 +1122,7 @@ import YapperCore
   /// `hold` hands it on.
   private func release() {
     take.cancel()
+    waterfall = nil
     takeContext = nil
     batchFilter = PauseFilter()
     meter.clear()
@@ -1207,6 +1225,8 @@ import YapperCore
   private func startCapture(id: UUID) {
     guard take.id == id, hasFullAccess else { return }
     Bridge.keyboardNotice = .openingMicrophone
+    // Capture requested: from here to the first frame is the web page opening the microphone.
+    waterfall?.mark(.micStarted)
     let capture = VoiceCapture()
     stopCapture = { capture.stop() }
     // The take's provider carries the setting. Profiles published before it existed mean on.
@@ -1248,6 +1268,9 @@ import YapperCore
         for await transcript in updates {
           guard let self, !Task.isCancelled, self.take.id == id else { return }
           self.take.preview(transcript, id: id)
+          if !transcript.text.isEmpty || !transcript.draft.isEmpty {
+            self.waterfall?.markOnce(.firstText)
+          }
           self.liveText = [transcript.text, transcript.draft]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.joined(separator: " ")
@@ -1267,6 +1290,7 @@ import YapperCore
 
   @available(iOS 26.0, *)
   private func start() {
+    let tapped = ContinuousClock.now
     message = nil
     revert = nil
     undoneInsertion = nil
@@ -1282,6 +1306,7 @@ import YapperCore
       let id = try take.start(document: textDocumentProxy.documentIdentifier,
         fullAccess: hasFullAccess, hostBusy: Bridge.read() != nil, streaming: selected.options.route.isLive)
       provider = selected
+      waterfall = DictationWaterfall(route: selected.options.route, start: tapped)
       Self.warm(selected, presetID: activePresetID)
       if selected.options.cursorContext, textDocumentProxy.isSecureTextEntry != true,
         !Self.holdsSensitiveText(textDocumentProxy.textContentType ?? nil)
@@ -1354,6 +1379,7 @@ import YapperCore
       try take.append(frame, id: id, filtered: filtered)
       meter.receive(rms: level)
       if first {
+        waterfall?.markOnce(.firstFrame)
         refresh()
         guard take.id == id else { return }
         Bridge.keyboardNotice = .listening
@@ -1377,6 +1403,7 @@ import YapperCore
   @available(iOS 26.0, *)
   private func finish(_ id: UUID, translate: Bool = false) {
     guard take.id == id, take.phase == .listening, let provider else { return }
+    waterfall?.mark(.stopped)
     deadline?.cancel()
     deadline = nil
     batchFilter = PauseFilter()
@@ -1422,6 +1449,9 @@ import YapperCore
 
   private func deliver(_ text: String, id: UUID) {
     guard take.id == id else { return }
+    // Batch words arrive here. A streamed take marked its first partial earlier.
+    waterfall?.markOnce(.firstText)
+    waterfall?.mark(.transcriptionDone)
     refresh()
     guard take.id == id else { return }
     guard let spoken = take.beginTranslation(text, id: id) else {
@@ -1441,6 +1471,7 @@ import YapperCore
         work = Task { [weak self] in
           let polished = try? await job.value
           guard !Task.isCancelled else { return }
+          self?.waterfall?.mark(.postProcessDone)
           if let polished, !polished.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             self?.complete(polished, id: id)
           } else {
@@ -1467,6 +1498,7 @@ import YapperCore
     work = Task { [weak self] in
       let translated = try? await job.value
       guard !Task.isCancelled else { return }
+      self?.waterfall?.mark(.postProcessDone)
       if let translated {
         self?.complete(translated, id: id, translatedFrom: spoken, target: translator.target)
       } else {
@@ -1518,6 +1550,11 @@ import YapperCore
     let before = textDocumentProxy.documentContextBeforeInput
     let inserted = KeyboardText.dictation(finalText, before: before)
     textDocumentProxy.insertText(inserted)
+    if var finished = waterfall {
+      finished.mark(.delivered)
+      Self.timingLog.notice("take \(finished.timings().summary, privacy: .public)")
+    }
+    waterfall = nil
     undoneInsertion = nil
     activePresetID = nil
     activeHoldSession = nil
