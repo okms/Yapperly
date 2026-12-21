@@ -1,5 +1,6 @@
 #if os(iOS)
   import AVFoundation
+  import Charts
   import SwiftUI
   import UniformTypeIdentifiers
 #else
@@ -113,10 +114,213 @@ import YapperCore
 #endif
 
 #if os(iOS)
+  struct StatsSheet: View {
+    let recorder: Recorder
+    @Environment(\.dismiss) private var dismiss
+    @State private var takes = [Take]()
+    @State private var period: StatsPeriod = .week
+    @State private var now = Date()
+
+    private var calendar: Calendar { .current }
+
+    private var filteredTakes: [Take] {
+      takes.filter { period.includes($0.date, now: now, calendar: calendar) }
+    }
+
+    private var stats: DictationStats {
+      DictationStats.compute(
+        from: takes, period: period, baselineTypingWPM: 40, now: now, calendar: calendar)
+    }
+
+    private var chartDays: Int { period == .week ? 7 : 30 }
+
+    private var dailyWords: [DailyWords] {
+      DictationStats.dailyWords(
+        from: filteredTakes, days: chartDays, now: now, calendar: calendar)
+    }
+
+    private var averageDailyWords: Int {
+      Int(
+        (Double(dailyWords.reduce(0) { $0 + $1.words }) / Double(max(1, chartDays))).rounded())
+    }
+
+    private var axisFormat: Date.FormatStyle {
+      period == .week ? .dateTime.weekday(.narrow) : .dateTime.day()
+    }
+
+    private var wpmText: String {
+      stats.averageWPM.map(String.init) ?? "—"
+    }
+
+    private var shareSummary: String {
+      var lines = ["Yapperly stats — \(period.title)"]
+      lines.append(
+        stats.averageWPM.map { "\($0) words per minute" } ?? "Words per minute: —")
+      lines.append("\(Int(stats.estimatedMinutesSaved.rounded())) minutes saved")
+      lines.append("\(stats.totalWords) words across \(stats.totalTakes) takes")
+      lines.append("\(stats.currentStreakDays)-day streak")
+      if let preset = DictationStats.mostUsedPreset(from: filteredTakes) {
+        lines.append("Most used preset: \(preset)")
+      }
+      return lines.joined(separator: "\n")
+    }
+
+    private func metric(title: String, value: String, accessibility: String) -> some View {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(value)
+          .font(.system(size: 26, weight: .semibold, design: .rounded))
+          .lineLimit(1)
+          .minimumScaleFactor(0.7)
+        Text(title)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(accessibility)
+    }
+
+    var body: some View {
+      NavigationStack {
+        ScrollView {
+          VStack(spacing: 20) {
+            Picker("Period", selection: $period) {
+              ForEach(StatsPeriod.allCases, id: \.self) { period in
+                Text(period.title).tag(period)
+              }
+            }
+            .pickerStyle(.segmented)
+
+            if filteredTakes.isEmpty {
+              ContentUnavailableView(
+                "No dictations yet",
+                systemImage: "chart.bar",
+                description: Text("Stats come from History on this device.")
+              )
+              .padding(.top, 48)
+            } else {
+              VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(wpmText)
+                    .font(.system(size: 64, weight: .bold, design: .rounded))
+                  Text("Words per minute")
+                    .font(.subheadline.weight(.medium))
+                    .opacity(0.85)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Words per minute: \(wpmText)")
+
+                HStack(alignment: .top, spacing: 28) {
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text("\(Int(stats.estimatedMinutesSaved.rounded()))")
+                      .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    Text("Minutes saved")
+                      .font(.caption)
+                      .opacity(0.85)
+                  }
+                  .accessibilityElement(children: .ignore)
+                  .accessibilityLabel(
+                    "Minutes saved: \(Int(stats.estimatedMinutesSaved.rounded()))")
+
+                  if let preset = DictationStats.mostUsedPreset(from: filteredTakes) {
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(preset)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                      Text("Most used preset")
+                        .font(.caption)
+                        .opacity(0.85)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Most used preset: \(preset)")
+                  }
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(22)
+              .foregroundStyle(.white)
+              .background(
+                LinearGradient(
+                  colors: [Color.song, Color(red: 0.12, green: 0.15, blue: 0.63)],
+                  startPoint: .topLeading,
+                  endPoint: .bottomTrailing),
+                in: RoundedRectangle(cornerRadius: 25)
+              )
+
+              VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 16) {
+                  metric(
+                    title: "Total words", value: "\(stats.totalWords)",
+                    accessibility: "Total words: \(stats.totalWords)")
+                  metric(
+                    title: "Total takes", value: "\(stats.totalTakes)",
+                    accessibility: "Total takes: \(stats.totalTakes)")
+                  metric(
+                    title: "Current streak", value: "\(stats.currentStreakDays)",
+                    accessibility: "Current streak: \(stats.currentStreakDays) days")
+                }
+
+                Divider()
+
+                Chart {
+                  ForEach(dailyWords, id: \.day) { entry in
+                    BarMark(
+                      x: .value("Day", entry.day, unit: .day),
+                      y: .value("Words", entry.words)
+                    )
+                    .foregroundStyle(Color.song)
+                    .cornerRadius(3)
+                  }
+                  RuleMark(y: .value("Average", averageDailyWords))
+                    .foregroundStyle(.secondary)
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                }
+                .frame(height: 160)
+                .chartXAxis {
+                  AxisMarks(values: .automatic(desiredCount: period == .week ? 7 : 5)) { _ in
+                    AxisGridLine().hidden()
+                    AxisTick().hidden()
+                    AxisValueLabel(format: axisFormat)
+                  }
+                }
+                .accessibilityLabel("Words per day")
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(20)
+              .background(.background.secondary, in: RoundedRectangle(cornerRadius: 25))
+
+              ShareLink(item: shareSummary) {
+                Label("Share", systemImage: "square.and.arrow.up")
+                  .fontWeight(.semibold)
+                  .frame(maxWidth: .infinity, minHeight: 44)
+              }
+              .buttonStyle(.borderedProminent)
+              .tint(Color.song)
+            }
+          }
+          .padding(20)
+        }
+        .navigationTitle("Stats")
+        .toolbar {
+          ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+        .task {
+          do {
+            takes = try recorder.library.store.entries()
+          } catch {
+            takes = []
+          }
+        }
+      }
+    }
+  }
+
   struct HistorySheet: View {
     let recorder: Recorder
     @Environment(\.dismiss) private var dismiss
     @State private var items = [Take]()
+    @State private var showingStats = false
     @State private var message = ""
     @State private var erase = false
     @State private var search = ""
@@ -280,7 +484,13 @@ import YapperCore
         }
         .searchable(text: $search)
         .navigationTitle("History")
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        .toolbar {
+          ToolbarItem(placement: .primaryAction) {
+            Button("Stats", systemImage: "chart.bar") { showingStats = true }
+          }
+          ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+        .sheet(isPresented: $showingStats) { StatsSheet(recorder: recorder) }
         .confirmationDialog("Delete saved text and recordings?", isPresented: $erase) {
           Button("Delete all", role: .destructive) {
             update {
