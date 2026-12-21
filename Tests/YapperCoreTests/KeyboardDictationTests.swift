@@ -520,3 +520,15 @@ private actor KeyboardSocket: LiveTransport {
   let revert = KeyboardRevert(document: document, inserted: " Hi there.", original: " Hei der.")
   #expect(!revert.isUndo)
 }
+
+@Test func missingKeyboardDocumentCannotOwnATake() throws {
+  var take = KeyboardTake()
+  #expect(throws: KeyboardNotice.destination) {
+    try take.start(document: nil, fullAccess: true, hostBusy: false)
+  }
+  #expect(take.phase == .idle)
+  #expect(take.id == nil)
+  let document = UUID()
+  _ = try take.start(document: document, fullAccess: true, hostBusy: false)
+  #expect(take.document == document)
+}

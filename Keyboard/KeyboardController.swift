@@ -184,7 +184,7 @@ import os
     keyRow.onSpacebarHoldDictateEnded = { [weak self] in
       self?.endSpacebarHoldDictation()
     }
-    keyRow.documentIdentifier = { [weak self] in self?.textDocumentProxy.documentIdentifier ?? UUID() }
+    keyRow.documentIdentifier = { [weak self] in self?.currentDocumentID }
 
     body.axis = .vertical
     body.spacing = 8
@@ -258,9 +258,16 @@ import os
     keyRow.updateReturnKey(textDocumentProxy.returnKeyType ?? .default)
   }
 
+  // UIKit can return nil during textDidChange despite the nonoptional Swift declaration.
+  // Read the public Objective-C getter before bridging, so a missing NSUUID cannot trap.
+  private var currentDocumentID: UUID? {
+    let value = textDocumentProxy.perform(#selector(getter: UITextDocumentProxy.documentIdentifier))
+    return value?.takeUnretainedValue() as? UUID
+  }
+
   /// Cancels any in-flight key gesture when the host switches to another text document.
   private func syncDocument() {
-    let document = textDocumentProxy.documentIdentifier
+    let document = currentDocumentID
     guard lastDocumentID != document else { return }
     lastDocumentID = document
     cancelHoldDictation()
@@ -707,7 +714,7 @@ import os
     current = access ? Bridge.read() : nil
     if access, take.phase == .idle, !holding, viewIfLoaded?.window != nil,
       let job = current, job.action == .deliver,
-      Bridge.autoInsertHandoff,
+      Bridge.autoInsertHandoff, currentDocumentID != nil,
       textDocumentProxy.isSecureTextEntry != true,
       !Self.holdsSensitiveText(textDocumentProxy.textContentType ?? nil),
       let delivery = Bridge.claimDelivery(job.id)
@@ -720,7 +727,7 @@ import os
     if take.id != nil, !holding {
       if !access || revision != displayedRevision || current != nil {
         reset(.destination)
-      } else if take.document != textDocumentProxy.documentIdentifier, !hold(), take.id != nil {
+      } else if take.document != currentDocumentID, !hold(), take.id != nil {
         // Nothing was captured yet, so there is nothing to keep.
         reset(.destination)
       }
@@ -929,7 +936,8 @@ import os
   /// The result of a take that outlived its keyboard or its field, if it is still worth offering.
   private func heldOffer() -> KeyboardSalvage.Offer? {
     guard let held = HeldTake.current else { return nil }
-    if let offer = held.salvage.offer(in: textDocumentProxy.documentIdentifier) { return offer }
+    guard let document = currentDocumentID else { return nil }
+    if let offer = held.salvage.offer(in: document) { return offer }
     held.discard()
     return nil
   }
@@ -1031,11 +1039,12 @@ import os
   /// while the text is provably intact in the same document.
   @objc private func swapTranslation() {
     guard take.phase == .idle, canApplyEditingAction() else { refresh(); return }
+    guard let document = currentDocumentID else { return }
     let proxy = textDocumentProxy
     if let revert {
       if revert.isUndo {
         if let count = revert.deletions(
-          document: proxy.documentIdentifier, before: proxy.documentContextBeforeInput)
+          document: document, before: proxy.documentContextBeforeInput)
         {
           for _ in 0..<count { proxy.deleteBackward() }
           undoneInsertion = (document: revert.document, text: revert.inserted)
@@ -1051,7 +1060,7 @@ import os
         return
       }
       if let count = revert.deletions(
-        document: proxy.documentIdentifier, before: proxy.documentContextBeforeInput)
+        document: document, before: proxy.documentContextBeforeInput)
       {
         for _ in 0..<count { proxy.deleteBackward() }
         proxy.insertText(revert.original)
@@ -1068,7 +1077,7 @@ import os
       refresh()
       return
     }
-    if let undone = undoneInsertion, undone.document == proxy.documentIdentifier {
+    if let undone = undoneInsertion, undone.document == document {
       proxy.insertText(undone.text)
       revert = KeyboardRevert.undo(document: undone.document, inserted: undone.text)
       undoneInsertion = nil
@@ -1081,11 +1090,11 @@ import os
   }
 
   private func insertWithUndo(_ text: String, note: String? = nil) {
-    let document = textDocumentProxy.documentIdentifier
+    let document = currentDocumentID
     let before = textDocumentProxy.documentContextBeforeInput
     let inserted = KeyboardText.dictation(text, before: before)
     textDocumentProxy.insertText(inserted)
-    revert = KeyboardRevert.undo(document: document, inserted: inserted)
+    revert = document.map { KeyboardRevert.undo(document: $0, inserted: inserted) }
     revertTarget = nil
     undoneInsertion = nil
     showsTranslation = false
@@ -1305,7 +1314,7 @@ import os
       guard let revision, revision == Bridge.keyboardRevision else { throw KeyboardNotice.setup }
       self.revision = revision
       self.activePresetID = Bridge.keyboardMenu?.selectedPresetID
-      let id = try take.start(document: textDocumentProxy.documentIdentifier,
+      let id = try take.start(document: currentDocumentID,
         fullAccess: hasFullAccess, hostBusy: Bridge.read() != nil, streaming: selected.options.route.isLive)
       provider = selected
       waterfall = DictationWaterfall(route: selected.options.route, start: tapped)
@@ -1516,7 +1525,7 @@ import os
     failed: Bool = false
   ) {
     guard take.id == id else { return }
-    let document = textDocumentProxy.documentIdentifier
+    let document = currentDocumentID
     if let origin = take.document, origin != document,
       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     {
@@ -1528,7 +1537,7 @@ import os
       refresh()
       return
     }
-    guard let result = take.complete(text, id: id, document: document) else {
+    guard let document, let result = take.complete(text, id: id, document: document) else {
       reset(.noSpeech)
       refresh()
       return
