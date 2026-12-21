@@ -918,7 +918,9 @@ final class Recorder {
       let previewGate = LivePreviewGate()
       let onLiveUpdate: @Sendable (Transcript) -> Void = {
         [weak self, previewGate, incrementalCleaner] result in
-        if !result.text.isEmpty || !result.draft.isEmpty { waterfall.markOnce(.firstText) }
+        if !(result.text + result.draft).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          waterfall.markOnce(.firstText)
+        }
         guard previewGate.shouldDeliver(result) else { return }
         Task { @MainActor in
           guard let self, self.flow.id == id, self.original.isEmpty else { return }

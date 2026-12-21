@@ -1268,7 +1268,7 @@ import os
         for await transcript in updates {
           guard let self, !Task.isCancelled, self.take.id == id else { return }
           self.take.preview(transcript, id: id)
-          if !transcript.text.isEmpty || !transcript.draft.isEmpty {
+          if !(transcript.text + transcript.draft).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             self.waterfall?.markOnce(.firstText)
           }
           self.liveText = [transcript.text, transcript.draft]
